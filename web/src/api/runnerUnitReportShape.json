@@ -469,6 +469,11 @@
           "type": "int64"
         },
         {
+          "name": "duration_unavailable",
+          "type": "bool",
+          "omitempty": true
+        },
+        {
           "name": "validations",
           "type": "map:models.GraderResults"
         },

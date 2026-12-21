@@ -61,11 +61,12 @@ if ! jq -e -s --argjson status "$status" '
     (has("error_msg") | not) and
     ((has("checkpoints") | not) or (.checkpoints | type == "array" and length == 0)) and
     (.validations | type == "object" and length > 0) and
-    (.validations | keys) == (["_output_contains", $task_grader, "has_explanation", "no_errors"] | sort) and
+    (.validations | keys) == (["_behavior", "_output_contains", $task_grader, "has_explanation", "no_errors"] | sort) and
     all(.validations | to_entries[];
       .key == .value.identifier and
-      # Synthesized expectation results currently serialize an empty type.
-      (if .key == "_output_contains" then .value.type == ""
+      # Synthesized expectation results serialize an empty type, except _behavior.
+      (if .key == "_behavior" then .value.type == "behavior"
+       elif .key == "_output_contains" then .value.type == ""
        elif .key == $task_grader or .key == "has_explanation" then
         .value.type == "code"
        else .value.type == "text" end) and

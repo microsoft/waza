@@ -556,7 +556,8 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		HostLifecycle:      run.HostLifecycle,
 		CommandInvocations: run.CommandInvocations,
 		UserInputRequests:  models.UserInputRecordsOf(run.UserInputRequests),
-		DurationMS:         run.DurationMs,
+		DurationMS:         durationEvidence(run),
+		DurationPresent:    !run.DurationUnavailable,
 		SessionID:          run.SessionDigest.SessionID,
 		WorkspaceDir:       workspace,
 		SkillInvocations:   skillInvocations,
@@ -642,7 +643,18 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 	return &gradedRun, nil
 }
 
+func durationEvidence(run *models.RunResult) int64 {
+	// An unavailable duration is not timing evidence, whatever value was saved.
+	if run.DurationUnavailable {
+		return 0
+	}
+	return run.DurationMs
+}
+
 func preservedGradeInputs(spec *models.EvalSpec, task *models.TestCase) ([]string, error) {
+	if task.Expectation.BehaviorRules.HasRules() {
+		return nil, fmt.Errorf("preserved-state grading does not support expected.behavior; grade recorded outputs without --evidence-snapshot")
+	}
 	for _, check := range []struct {
 		name   string
 		values []string

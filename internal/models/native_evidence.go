@@ -2,6 +2,7 @@ package models
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,12 +54,14 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 	}
 	type alias RunResult
 	var decoded alias
+	var duration *int64
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if exact {
 		decoder.UseNumber()
 		wire := struct {
 			*alias
 			Transcript []exactTranscriptEvent `json:"transcript"`
+			Duration   *int64                 `json:"duration_ms"`
 		}{alias: &decoded}
 		if err := decoder.Decode(&wire); err != nil {
 			return err
@@ -69,6 +72,9 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 				decoded.Transcript[i] = TranscriptEvent(event)
 			}
 		}
+		// The wire field shadows the embedded one, so copy it for every run.
+		duration = wire.Duration
+		decoded.DurationMs = *cmp.Or(duration, &decoded.DurationMs)
 	} else {
 		if err := decoder.Decode(&decoded); err != nil {
 			return err
@@ -76,6 +82,7 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 		// Keep ordinary result readers' dynamic values unchanged. Only tool
 		// event arguments need their original JSON number tokens for regrading.
 		var wire struct {
+			Duration   *int64 `json:"duration_ms"`
 			ToolEvents []struct {
 				Args json.RawMessage `json:"args"`
 			} `json:"tool_events"`
@@ -83,6 +90,7 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 		if err := json.Unmarshal(data, &wire); err != nil {
 			return err
 		}
+		duration = wire.Duration
 		for i, event := range wire.ToolEvents {
 			if len(event.Args) > 0 {
 				args := json.NewDecoder(bytes.NewReader(event.Args))
@@ -98,6 +106,7 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 			return err
 		}
 	}
+	decoded.DurationUnavailable = decoded.DurationUnavailable || duration == nil
 	*run = RunResult(decoded)
 	return nil
 }

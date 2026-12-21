@@ -1839,7 +1839,7 @@
     {
       "file": "internal/evidence/explain.go",
       "function": "resolveResult",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "internal/evidence/manifest.go",
@@ -2444,12 +2444,12 @@
     {
       "file": "internal/harborimport/grade.go",
       "function": "gradeTrialResults",
-      "complexity": 24
+      "complexity": 18
     },
     {
       "file": "internal/harborimport/grade.go",
       "function": "hostSupport",
-      "complexity": 20
+      "complexity": 16
     },
     {
       "file": "internal/harborimport/grade.go",

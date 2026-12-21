@@ -40,7 +40,9 @@ type Context struct {
 	OutputPresent bool
 	Outcome       map[string]any
 	DurationMS    int64
-	Metadata      map[string]any
+	// DurationPresent distinguishes measured zero milliseconds from missing timing.
+	DurationPresent bool
+	Metadata        map[string]any
 
 	// WorkspaceDir is the sandbox folder we used for this session - it should contain any edits
 	// or other changes we've made. This can be useful for things like the [FileGrader],

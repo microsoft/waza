@@ -3454,6 +3454,7 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 		OutputPresent:      candidateOutputPresent(resp, nil),
 		Outcome:            make(map[string]any),
 		DurationMS:         resp.DurationMs,
+		DurationPresent:    true,
 		Metadata:           make(map[string]any),
 		WorkspaceDir:       resp.WorkspaceDir,
 		WorkspaceFiles:     resp.WorkspaceFiles,

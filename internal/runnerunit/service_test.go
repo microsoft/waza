@@ -37,6 +37,15 @@ func wire(t *testing.T, request runnercontract.Request) []byte {
 	return data
 }
 
+func TestTextRunnerRejectsBehaviorExpectation(t *testing.T) {
+	req := fixture(t)
+	require.NotEqual(t, "rejected", Validate(wire(t, req)).Status)
+	req.Input.Task += "  behavior: {max_iterations: 2}\n"
+	report := Validate(wire(t, req))
+	require.Equal(t, "rejected", report.Status)
+	require.Contains(t, report.Diagnostics[0].Message, "does not yet certify these expectation types")
+}
+
 type instrumented struct {
 	execution.AgentEngine
 	mode                          string

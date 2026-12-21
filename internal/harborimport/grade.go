@@ -120,16 +120,7 @@ func gradeTrialResults(ctx context.Context, tg *taskGraders, taskName string, re
 	if tg != nil {
 		expectation = tg.Expectation
 	}
-	hasExpectations := len(expectation.MustInclude)+len(expectation.MustExclude)+len(expectation.MayInclude) > 0
-	if hasExpectations && (ev.traj == nil || ev.multiStep || !ev.traj.OutputPresent) {
-		reason := "the trajectory has no usable agent text output, so expectations cannot be checked"
-		if ev.traj == nil || ev.multiStep {
-			reason = noTrajectoryReason(ev)
-		}
-		unsupported = append(unsupported, unsupportedGrader{"_expectations", "expectations", reason})
-		expectation = models.TaskExpectation{}
-		hasExpectations = false
-	}
+	expectation, hasExpectations, unsupported := admitExpectations(expectation, ev, unsupported)
 	if len(host) == 0 && !hasExpectations {
 		out.unsupported = unsupported
 		return out, nil
@@ -170,6 +161,26 @@ func gradeTrialResults(ctx context.Context, tg *taskGraders, taskName string, re
 	}
 	out.unsupported = unsupported
 	return out, err
+}
+
+func admitExpectations(exp models.TaskExpectation, ev trialEvidence, unsupported []unsupportedGrader) (models.TaskExpectation, bool, []unsupportedGrader) {
+	hasText := len(exp.MustInclude)+len(exp.MustExclude)+len(exp.MayInclude) > 0
+	if hasText && (ev.traj == nil || ev.multiStep || !ev.traj.OutputPresent) {
+		reason := "the trajectory has no usable agent text output, so expectations cannot be checked"
+		if ev.traj == nil || ev.multiStep {
+			reason = noTrajectoryReason(ev)
+		}
+		unsupported = append(unsupported, unsupportedGrader{"_expectations", "expectations", reason})
+		exp.MustInclude, exp.MustExclude, exp.MayInclude = nil, nil, nil
+		hasText = false
+	}
+	if rules := exp.BehaviorRules; rules.HasRules() {
+		if reason := behaviorSupport(ev, rules.MaxTokens, rules.MaxRounds, rules.MaxResponseTimeMs, "max_response_time_ms"); reason != "" {
+			unsupported = append(unsupported, unsupportedGrader{"_behavior", string(models.GraderKindBehavior), reason})
+			exp.BehaviorRules = models.BehaviorRules{}
+		}
+	}
+	return exp, hasText || exp.BehaviorRules.HasRules(), unsupported
 }
 
 // operationalErrors reports grader results whose details carry an
@@ -267,17 +278,27 @@ func hostSupport(cfg models.GraderConfig, ev trialEvidence, opts gradeOptions) s
 		if !ok {
 			return "unexpected behavior grader parameters"
 		}
-		if p.MaxTokens > 0 && ev.usage == nil {
-			return "max_tokens needs token usage, which Harbor did not report"
-		}
-		if p.MaxDurationMS > 0 && !ev.hasDur {
-			return "max_duration_ms needs agent execution timing, which Harbor did not report"
-		}
-		return ""
+		return behaviorSupport(ev, p.MaxTokens, 0, p.MaxDurationMS, "max_duration_ms")
 	case models.GraderKindPrompt:
 		return promptSupport(cfg, opts)
 	default:
 		return fmt.Sprintf("grader type %q is not supported for Harbor imports", cfg.Kind)
+	}
+}
+
+func behaviorSupport(ev trialEvidence, maxTokens, maxRounds int, maxDuration int64, durationField string) string {
+	switch {
+	case ev.multiStep || ev.traj == nil:
+		return noTrajectoryReason(ev)
+	case maxTokens > 0 && ev.usage == nil:
+		return "max_tokens needs token usage, which Harbor did not report"
+	case maxRounds > 0 && (ev.usage == nil || ev.usage.Turns == 0):
+		// ATIF reports zero turns when llm_call_count is incomplete.
+		return "max_iterations needs agent turn counts, which Harbor did not report"
+	case maxDuration > 0 && !ev.hasDur:
+		return durationField + " needs agent execution timing, which Harbor did not report"
+	default:
+		return ""
 	}
 }
 
@@ -647,6 +668,7 @@ func graderContext(tc *models.TestCase, ev trialEvidence, opts gradeOptions) *gr
 		Output:             traj.FinalOutput,
 		OutputPresent:      traj.OutputPresent,
 		DurationMS:         ev.durationMs,
+		DurationPresent:    ev.hasDur,
 		Metadata:           map[string]any{},
 		Session:            sessionDigest(traj, ev.usage),
 		ToolEvents:         traj.ToolEvents,

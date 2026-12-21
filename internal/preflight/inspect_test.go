@@ -220,15 +220,16 @@ func TestInspectHarborRejectsAgentDirectories(t *testing.T) {
 
 func TestInspectExpectationResultNameCollisions(t *testing.T) {
 	for _, tc := range []struct {
-		field, name     string
-		schemaSupported bool
+		field, name, inactive, active string
+		schemaSupported               bool
 	}{
-		{"output_contains", "_output_contains", true},
-		{"output_not_contains", "_output_not_contains", true},
-		{"output_contains_any", "_output_contains_any", false},
+		{"output_contains", "_output_contains", "[]", "['ready']", true},
+		{"output_not_contains", "_output_not_contains", "[]", "['ready']", true},
+		{"output_contains_any", "_output_contains_any", "[]", "['ready']", false},
+		{"behavior", "_behavior", "{}", "{max_iterations: 2}", true},
 	} {
 		for _, scope := range []string{"eval", "task"} {
-			for _, values := range []string{"[]", "['ready']"} {
+			for _, values := range []string{tc.inactive, tc.active} {
 				t.Run(tc.field+"/"+scope+"/"+values, func(t *testing.T) {
 					eval, task := validEval, validTask
 					if scope == "eval" {
@@ -242,8 +243,8 @@ func TestInspectExpectationResultNameCollisions(t *testing.T) {
 					require.True(t, report.Complete)
 					require.Equal(t, !tc.schemaSupported, report.Failed(false), "%+v", report.Diagnostics)
 					require.Equal(t, !tc.schemaSupported, hasDiagnostic(report, "task.schema", Invalid))
-					require.Equal(t, values != "[]", hasDiagnostic(report, "grader.result_collision", Unresolved))
-					require.Equal(t, values != "[]" || !tc.schemaSupported, report.Failed(true), "%+v", report.Diagnostics)
+					require.Equal(t, values == tc.active, hasDiagnostic(report, "grader.result_collision", Unresolved))
+					require.Equal(t, values == tc.active || !tc.schemaSupported, report.Failed(true), "%+v", report.Diagnostics)
 				})
 			}
 		}

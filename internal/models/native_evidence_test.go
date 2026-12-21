@@ -145,6 +145,33 @@ func TestNativeResultExactNumbersAndAdmission(t *testing.T) {
 	}
 }
 
+func TestNativeResultDurationPresenceWithoutTranscript(t *testing.T) {
+	cases := map[string]struct {
+		data        string
+		duration    int64
+		unavailable bool
+	}{
+		"recorded":         {`{"duration_ms":42}`, 42, false},
+		"recorded zero":    {`{"duration_ms":0}`, 0, false},
+		"absent":           {`{}`, 0, true},
+		"with transcript":  {`{"duration_ms":7,"transcript":[]}`, 7, false},
+		"explicitly unset": {`{"duration_ms":0,"duration_unavailable":true}`, 0, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			for _, decode := range []func(*models.RunResult, []byte) error{
+				(*models.RunResult).UnmarshalJSONExact,
+				func(run *models.RunResult, data []byte) error { return json.Unmarshal(data, run) },
+			} {
+				var run models.RunResult
+				require.NoError(t, decode(&run, []byte(tc.data)))
+				require.Equal(t, tc.duration, run.DurationMs)
+				require.Equal(t, tc.unavailable, run.DurationUnavailable)
+			}
+		})
+	}
+}
+
 func TestNativeResultRejectsHiddenAuthoredJSONAliases(t *testing.T) {
 	input, err := assurance.NewAuthoredOutput("subject", "case", "task", 1, nil)
 	require.NoError(t, err)

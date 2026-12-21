@@ -192,6 +192,16 @@ func supportedEval(s *models.EvalSpec) error {
 	return nil
 }
 
+func expectationDeferralReason(exp models.TaskExpectation) string {
+	if exp.BehaviorRules.HasRules() {
+		return "requires actor execution evidence; preserved in task_yaml"
+	}
+	if len(exp.MustInclude)+len(exp.MustExclude)+len(exp.MayInclude) != 0 {
+		return "requires final actor output; preserved in task_yaml"
+	}
+	return ""
+}
+
 func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestCase, m *Metadata, opts Options, platform string) error {
 	if task.FirstEventTimeoutSec != nil && *task.FirstEventTimeoutSec != 0 {
 		return errors.New("task first_event_timeout_seconds is not supported by Harbor")
@@ -302,11 +312,10 @@ func exportTask(dir, out, base string, spec *models.EvalSpec, task *models.TestC
 	if err := copySkills(spec, task, base, filepath.Join(dir, "environment", "skills"), out, privateAssets...); err != nil {
 		return err
 	}
-	// Preserve expectations for import; they require final actor output, not files.
-	if len(task.Expectation.MustInclude)+len(task.Expectation.MustExclude)+len(task.Expectation.MayInclude) > 0 {
+	if reason := expectationDeferralReason(task.Expectation); reason != "" {
 		m.DeferredGraders = append(m.DeferredGraders, DeferredGrader{
 			Grader: map[string]any{"name": "_expectations", "type": "expectations", "config": task.Expectation},
-			Reason: "requires final actor output; preserved in task_yaml",
+			Reason: reason,
 		})
 	}
 	timeout := spec.Config.TimeoutSec

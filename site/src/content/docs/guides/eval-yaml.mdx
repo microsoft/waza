@@ -1562,7 +1562,7 @@ expected:
 | `required_tools`       | string[] | Tools the agent must use during the task                     |
 | `forbidden_tools`      | string[] | Tools the agent must NOT use during the task                 |
 
-Each constraint that is set (non-zero / non-empty) contributes equally to the behavior efficiency score. If all constraints pass, the score is 1.0; each failure reduces it proportionally.
+Each configured constraint contributes equally to the `_behavior` score. Missing usage or timing does not satisfy a budget. Harbor imports report `_behavior` as unsupported when a configured constraint cannot be evaluated from the imported evidence.
 
 ## Hooks
 

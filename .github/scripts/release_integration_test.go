@@ -599,7 +599,7 @@ exit "$REPLAY_STATUS"
 				check := exec.CommandContext(t.Context(), "jq", "-e", `
 					.summary.succeeded == 4 and .summary.failed == 0 and (.tasks | length == 4) and
 					([.tasks[] | select(.test_id == "explain-python-recursion-001") | .runs[] |
-					select(.status == "passed" and (.validations | length == 4) and
+					select(.status == "passed" and (.validations | length == 5) and
 					all(.validations[]; .passed and (.details | has("evaluation_errors") | not)))] | length == 3)`, direct)
 				if output, err := check.CombinedOutput(); err != nil {
 					t.Fatalf("production overwrite not exercised: %v\n%s", err, output)
