@@ -332,7 +332,23 @@ oversize` error. That route is to split the PR into a
 [stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
 lane stays limited to CODEOWNERS paths. The published check for that attempt
 still reads "No eligible verdict"; the run link shows the oversize error. The
-reviewer rejects LFS pointer changes. An incomplete review and a
+reviewer rejects LFS pointer changes. A binary file may change only at a
+regular non-executable path under `docs/images/`, `site/public/images/` or
+`web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
+whose structure parses with nonempty image data and nothing after its end
+marker; any other binary,
+including SVG, symlinks and appended payloads, fails the job. The check does
+not decode pixels: the guarantee is a well-formed raster with nothing
+appended, and valid images can carry arbitrary bytes in ancillary chunks
+anyway, so decoding would add parser surface without strengthening it.
+Allowed images
+are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
+section, one JSON record per file with its path, old and new blob IDs and
+sizes (`null` for an absent side). A PR whose only changes are binary still
+fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
+the complete reviewed text. The publisher rebuilds that text from the bound
+commits and rejects a verdict whose digest differs, so a verdict covers only
+the manifest it reviewed. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
@@ -363,8 +379,14 @@ only parent to be that base. For each member, the PR must still be open,
 non-draft and on `main` at the queued head. Every App check on that head must
 carry a v1 binding for that PR and head, and the newest by attempt start time
 must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
-evaluation. It writes `success` only if nothing changed, and otherwise
-`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+evaluation. It writes `success` if nothing changed, or if the group only shrank
+because earlier members merged: every missing member must be merged at its
+queued head with its merge commit on live `main`, the first evaluation's base
+must still be on `main`, and the remaining members, heads and receipts must be
+unchanged and passing. Any other change writes `failure`. If `main` moves while
+a plan fails, for example because a member merged mid-evaluation, the publisher
+plans again, up to three attempts. It checks for a newer
+attempt again just before writing and never overwrites one. All reads use `GITHUB_TOKEN`;
 the App token only writes the check. The `queue` job in
 `independent-review-publish.yml` runs this publisher.
 

@@ -863,7 +863,7 @@ waza init my-project --no-skill
 
 ### `waza new skill <skill-name>`
 
-Create a new skill with scaffolded structure and evaluation suite. Detects workspace context and adapts output. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases.
+Create a new skill with scaffolded structure and evaluation suite. Detects workspace context and adapts output. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases. New skill names must be at most 64 characters of lowercase letters, digits, and single hyphens, with no leading or trailing hyphen; existing skills with a `SKILL.md` keep their names.
 
 | Flag | Short | Description |
 |------|-------|-------------|
@@ -1438,7 +1438,7 @@ waza models --json
 
 ### `waza cache clear`
 
-Clear all cached evaluation results to force re-execution on the next run.
+Clear cached evaluation results to force re-execution. `waza cache clear` validates and removes regular cache `.json` files up to 16 MiB each, then removes the directory only if empty. A refused entry is left in place, but earlier validated entries may already have been removed. Do not clear the cache while another process is updating it.
 
 | Flag | Description |
 |------|-------------|

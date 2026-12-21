@@ -714,7 +714,7 @@ waza init my-skills --no-skill
 
 ### `waza new skill [skill-name]`
 
-Create a new skill with its evaluation suite. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases.
+Create a new skill with its evaluation suite. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases. New skill names must be at most 64 characters of lowercase letters, digits, and single hyphens, with no leading or trailing hyphen; existing skills with a `SKILL.md` keep their names.
 
 **Flags:**
 - `--template, -t` — Template pack (coming soon)

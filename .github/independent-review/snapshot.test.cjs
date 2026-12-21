@@ -1,13 +1,42 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { crc32, deflateSync } = require('node:zlib');
+const { reviewSha256 } = require('./verdict-v1.cjs');
 const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
+const chunk = (type, data) => {
+  const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+  bytes.writeUInt32BE(data.length);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4, 8 + data.length)), 8 + data.length);
+  return bytes;
+};
+// Minimal real images: a 1x1 grayscale PNG whose IDAT inflates to one filtered scanline, and Pillow-encoded 1x1 images.
+const png = (seed, image = chunk('IDAT', deflateSync(Buffer.from([0, 0])))) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+  chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])), chunk('tEXt', Buffer.from(`seed\0${seed}`)), image, chunk('IEND', Buffer.alloc(0))]);
+const jpeg = Buffer.from(`ffd8ffe000104a46494600010100000100010000ffdb004300${'ff'.repeat(64)}ffc0000b080001000101011100` +
+  'ffc40014000100000000000000000000000000000003ffc40014100100000000000000000000000000000000ffda0008010100003f0037ffd9', 'hex');
+const gif = Buffer.from('474946383761010001008000000000000000002c000000000100010000080400010404003b', 'hex');
+const vp8l = Buffer.from('2f00000000071011fd0f4444ff03', 'hex');
+const riff = (...chunks) => {
+  const body = Buffer.concat([Buffer.from('WEBP'), ...chunks.map(([type, data]) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(data.length);
+    return Buffer.concat([Buffer.from(type, 'latin1'), size, data, Buffer.alloc(data.length & 1)]);
+  })]);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(body.length);
+  return Buffer.concat([Buffer.from('RIFF'), size, body]);
+};
+const webp = riff(['VP8L', vp8l]);
+const lossy = riff(['VP8 ', Buffer.from('3001009d012a010001000cc0ce25a400037000feec670000', 'hex')]);
+const animated = (frame = riff(['VP8L', vp8l]).subarray(12)) => riff(['VP8X', Buffer.from('02000000000000000000', 'hex')],
+  ['ANIM', Buffer.alloc(6)], ['ANMF', Buffer.concat([Buffer.from('00000000000000000000000064000000', 'hex'), frame])]);
 
 test('captures immutable test-merge diffs without checking out the review target', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
@@ -54,14 +83,14 @@ test('captures immutable test-merge diffs without checking out the review target
   };
   const fetches = [], fetching = (...args) => args[0] === 'fetch' ? fetches.push(args) : git(...args);
   const input = await reviewInput(event, env, attested, fetching);
-  assert.deepEqual([input.source, input.authors, fetches.length], [source, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
+  assert.deepEqual([input.source, input.authors, fetches.length], [{ ...source, reviewSha256: reviewSha256(input.diff) }, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
   assert.ok(input.diff.includes(`+${text}\n`));
   const capturePull = (update = {}, routes = {}) => reviewInput(event, env, url =>
     Object.hasOwn(routes, url) ? routes[url] : url.includes('/pulls/') ? { ...live, ...update } : attested(url), fetching, () => {});
   await t.test('records the actual merge base and excludes main-only changes when the PR API base lags', async () => {
     const result = await capturePull({ merge_commit_sha: regenerated });
     assert.notEqual(advanced, live.base.sha);
-    assert.deepEqual(result.source, { ...source, base: advanced, target: regenerated });
+    assert.deepEqual(result.source, { ...source, base: advanced, target: regenerated, reviewSha256: reviewSha256(input.diff) });
     assert.equal(fetches.at(-1).at(-1), regenerated);
     assert.equal(result.diff, input.diff);
   });
@@ -188,6 +217,7 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
   git('init', '-q', '--initial-branch=main');
   git('config', 'core.autocrlf', 'false');
+  mkdirSync(join(cwd, 'docs', 'images'), { recursive: true });
   const commit = files => {
     for (const [file, text] of Object.entries(files)) {
       writeFileSync(join(cwd, file), text);
@@ -217,13 +247,13 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
     'node_modules/bare': { version: '1.0.0' }, 'node_modules/packed': { version: '1.0.0', inBundle: true },
     'node_modules/evil\n! ["forged"]': { ...entry('evil', '1.0.0'), resolved: tarball('evil', '1.0.0', 'cdn.example') }, ...filler('1.0.1') };
   const sum = lines => `${lines.join('\n')}\n`;
-  const base = commit({ 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
+  const base = commit({ 'docs/images/shot.png': png('a'), 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
     'go.sum': sum(['example.com/a v1.0.0 h1:old=', 'example.com/b v1.0.0 h1:same=']) });
   const magic = ':(glob)weird/package-lock.json';
   writeFileSync(join(cwd, 'magic.json'), lock({ 'node_modules/hidden': entry('hidden', '6.6.6') }));
   // Windows Git refuses NTFS-invalid names by default; the reviewer runs on Linux where this name is legal.
   git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${o('hash-object', '-w', 'magic.json')},${magic}`);
-  const head = commit({ 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
+  const head = commit({ 'docs/images/shot.png': png('b'), 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
     'go.sum': sum(['example.com/a v1.1.0 h1:new=', 'example.com/b v1.0.0 h1:moved=']) });
   const notices = t.mock.method(console, 'error', () => {});
   const raw = git('diff', '--no-color', base, head, '--');
@@ -250,6 +280,11 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
     `["+","node_modules/evil\\n! [\\"forged\\"]",{"version":"1.0.0","resolved":"${tarball('evil', '1.0.0', 'cdn.example')}","integrity":"${short('evil', '1.0.0')}"}]`,
   ]) assert.ok(lines.includes(record), record);
   assert.ok(!lines.some(line => line.startsWith('! ["forged"]') || line.includes('["no integrity","node_modules/packed"]')));
+  // Binary records are JSON objects after their own header, so no lockfile record line can be read as one.
+  const manifestAt = lines.findIndex(line => line.startsWith('waza-binary-summary-v1: '));
+  assert.ok(manifestAt > lines.findIndex(line => line.startsWith('waza-lockfile-summary-v1: ')));
+  assert.deepEqual(lines.slice(manifestAt + 1).map(line => line && JSON.parse(line).path), ['docs/images/shot.png', '']);
+  assert.ok(lines.slice(0, manifestAt).every(line => !line.startsWith('{')));
   const invalid = commit({ 'go.sum': Buffer.concat([Buffer.from(sum(Array.from({ length: 3000 }, (_, i) => `example.com/m${i} v1.0.0 h1:abc=`))), Buffer.from([0xff, 0x0a])]) });
   assert.throws(() => captureSnapshot(review(head, invalid), git), { oversize: true, message: /cannot be summarized/ });
   assert.equal(captureSnapshot(review(base, head), git), diff);
@@ -257,6 +292,76 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   assert.throws(() => captureSnapshot(review(invalid, v1), git),
     { oversize: true, message: /lockfiles cannot be summarized \(lockfile has no packages map\)/ });
   assert.ok(notices.mock.calls.some(call => /summarizing 3 lockfile\(s\)/.test(call.arguments[0])));
+});
+
+test('allowlisted raster images are reviewed through an exact blob manifest beside the unchanged text patch', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'core.protectNTFS', 'false');
+  const id = bytes => {
+    writeFileSync(join(cwd, 'blob.tmp'), bytes);
+    return o('hash-object', '-w', 'blob.tmp');
+  };
+  // Index entries carry modes and names a Windows checkout cannot hold, such as quotes, newlines and symlinks.
+  const tree = (entries, from) => {
+    if (from) git('read-tree', from);
+    for (const [path, entry] of Object.entries(entries)) {
+      if (!entry) git('update-index', '--force-remove', '--', path);
+      else git('update-index', '--add', '--cacheinfo', `${entry[0]},${id(entry[1])},${path}`);
+    }
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', 'change');
+    return o('rev-parse', 'HEAD');
+  };
+  const review = (base, head) => ({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base,
+    target: o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge'), run: '12', attempt: '3' });
+  const file = bytes => ['100644', bytes], odd = 'docs/images/q"u\note.webp';
+  const base = tree({ 'notes.txt': file('before\n'), 'docs/images/shot.png': file(png('a')), 'web/public/old.gif': file(gif) });
+  const head = tree({ 'notes.txt': file('after\n'), 'docs/images/shot.png': file(png('b')), 'web/public/old.gif': null,
+    'site/public/images/photo.jpg': file(jpeg), [odd]: file(webp), 'web/public/anim.webp': file(animated()),
+    'web/public/lossy.webp': file(lossy) });
+  const subject = review(base, head), diff = captureSnapshot(subject, git);
+  const [text, manifest] = diff.split(/^(?=waza-binary-summary-v1: )/m);
+  assert.equal(text, git('diff', '--no-color', '--function-context', base, subject.target, '--', 'notes.txt').toString());
+  const record = (path, before, after) => JSON.stringify({ path, oldBlob: before && id(before), newBlob: after && id(after),
+    oldSize: before?.length ?? null, newSize: after?.length ?? null });
+  assert.deepEqual(manifest.split('\n').slice(1), [record(odd, null, webp), record('docs/images/shot.png', png('a'), png('b')),
+    record('site/public/images/photo.jpg', null, jpeg), record('web/public/anim.webp', null, animated()),
+    record('web/public/lossy.webp', null, lossy), record('web/public/old.gif', gif, null), '']);
+  assert.ok(!diff.includes('\0') && !/^Binary files /m.test(diff) && !diff.includes('IHDR'));
+
+  const rejected = [['assets/shot.png', file(png('c'))], ['xdocs/images/shot.png', file(png('c'))],
+    ['web/publicity/shot.png', file(png('c'))], ['docs/images/icon.svg', file(Buffer.from('<svg>\0</svg>'))],
+    ['docs/images/run.png', ['100755', png('c')]], ['docs/images/link.png', ['120000', png('c')]],
+    ['docs/images/poly.png', file(Buffer.concat([png('c'), Buffer.from('PK\x03\x04\0')]))],
+    ['docs/images/cut.jpg', file(jpeg.subarray(0, -2))], ['docs/images/fake.gif', file(png('c'))],
+    ['docs/images/short.webp', file(webp.subarray(0, -1))], ['docs/images/crc.png', file(Buffer.concat([png('c').subarray(0, -1), Buffer.from([0])]))],
+    ['docs/images/blank.png', file(png('c', Buffer.alloc(0)))], ['docs/images/bare.jpg', file(Buffer.from('ffd8fffe000300ffd9', 'hex'))],
+    ['docs/images/blank.gif', file(Buffer.concat([gif.subarray(0, 13), Buffer.from([0x3b])]))],
+    ['docs/images/bogus.webp', file(riff(['VP8L', Buffer.concat([Buffer.from([0x2e]), vp8l.subarray(1)])]))],
+    ['docs/images/empty-idat.png', file(png('c', chunk('IDAT', Buffer.alloc(0))))],
+    ['docs/images/empty-headers.jpg', file(Buffer.from('ffd8ffc00002ffda0002ffd9', 'hex'))],
+    ['docs/images/empty-scan.jpg', file(Buffer.from(jpeg.toString('hex').replace('3f0037ffd9', '3f00ffd9'), 'hex'))],
+    ['docs/images/empty-data.gif', file(Buffer.from(gif.toString('hex').replace('08040001040400', '0800'), 'hex'))],
+    ['docs/images/empty-anmf.webp', file(riff(['VP8X', Buffer.alloc(10)], ['ANMF', Buffer.alloc(0)]))],
+    ['docs/images/empty-second.gif', file(Buffer.from(gif.toString('hex').replace('003b', `00${'2c000000000100010000080000'}3b`), 'hex'))],
+    ['docs/images/bad-second.webp', file(riff(['VP8L', vp8l], ['VP8L', Buffer.alloc(5)]))],
+    ['docs/images/empty-second.jpg', file(Buffer.from(jpeg.toString('hex').replace('ffd9', 'ffda0008010100003f00ffd9'), 'hex'))],
+    ['docs/images/header-anmf.webp', file(animated(Buffer.alloc(0)))], ['docs/images/empty-vp8l.webp', file(riff(['VP8L', Buffer.alloc(0)]))]];
+  for (const [path, entry] of rejected) {
+    assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': file(`${path}\n`), [path]: entry }, head)), git),
+      /is not an allowlisted raster image/, path);
+  }
+  assert.throws(() => captureSnapshot(review(head, tree({ 'docs/images/shot.png': file(png('c')) }, head)), git),
+    /Empty or binary diff/);
+  const near = file(`${'x'.repeat(96 * 1024 - 300)}\n`);
+  t.mock.method(console, 'error', () => {});
+  assert.ok(captureSnapshot(review(head, tree({ 'notes.txt': near }, head)), git));
+  assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': near, 'docs/images/shot.png': file(png('c')) }, head)), git),
+    { oversize: true });
 });
 
 test('failure annotations cannot start another workflow command', () => {

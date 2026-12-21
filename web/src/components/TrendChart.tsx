@@ -5,7 +5,12 @@ export interface DataPoint {
   value: number;
 }
 
-interface TrendChartProps {
+interface YAxisBounds {
+  minDomain?: number;
+  maxDomain?: number;
+}
+
+interface TrendChartProps extends YAxisBounds {
   title: string;
   data: DataPoint[];
   formatValue: (v: number) => string;
@@ -15,19 +20,110 @@ const PADDING = { top: 20, right: 16, bottom: 32, left: 56 };
 const CHART_HEIGHT = 200;
 const GRID_LINES = 5;
 
-function chartGeometry(data: DataPoint[], svgWidth: number) {
-  const plotW = svgWidth - PADDING.left - PADDING.right;
-  const plotH = CHART_HEIGHT - PADDING.top - PADDING.bottom;
+function clampMin(yMin: number, minVal: number, minDomain?: number): number {
+  return minDomain !== undefined
+    ? Math.min(minVal, Math.max(minDomain, yMin))
+    : yMin;
+}
+
+function clampMax(yMax: number, maxVal: number, maxDomain?: number): number {
+  return maxDomain !== undefined
+    ? Math.max(maxVal, Math.min(maxDomain, yMax))
+    : yMax;
+}
+
+function buildGridYValues(
+  yMin: number,
+  yMax: number,
+  gridLines: number,
+): number[] {
+  if (gridLines <= 1) return [yMin];
+  const yRange = yMax - yMin || 1;
+  return Array.from(
+    { length: gridLines },
+    (_, index) => yMin + (yRange * index) / (gridLines - 1),
+  );
+}
+
+function deduplicateByLabel(
+  values: readonly number[],
+  formatValue: (v: number) => string,
+): number[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const label = formatValue(value);
+    if (seen.has(label)) return false;
+    seen.add(label);
+    return true;
+  });
+}
+
+function computeYAxisDomain(
+  values: readonly number[],
+  gridLines: number,
+  bounds: YAxisBounds = {},
+  formatValue?: (v: number) => string,
+) {
   let minVal = Infinity;
   let maxVal = -Infinity;
-  for (const point of data) {
-    minVal = Math.min(minVal, point.value);
-    maxVal = Math.max(maxVal, point.value);
+  for (const value of values) {
+    minVal = Math.min(minVal, value);
+    maxVal = Math.max(maxVal, value);
   }
-  const range = maxVal - minVal || 1;
-  const yMin = minVal - range * 0.1;
-  const yMax = maxVal + range * 0.1;
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+    const yMin = bounds.minDomain ?? 0;
+    const yMax = bounds.maxDomain ?? yMin + 1;
+    const yRange = yMax - yMin || 1;
+    return {
+      yMin,
+      yMax,
+      yRange,
+      gridYValues: buildGridYValues(yMin, yMax, gridLines),
+    };
+  }
+
+  const { minDomain, maxDomain } = bounds;
+  const pad =
+    maxVal !== minVal
+      ? (maxVal - minVal) * 0.1
+      : minDomain !== undefined && maxDomain !== undefined
+        ? (maxDomain - minDomain) * 0.1
+        : Math.abs(minVal) * 0.1 || 1;
+
+  const yMin = clampMin(minVal - pad, minVal, minDomain);
+  const yMax = clampMax(maxVal + pad, maxVal, maxDomain);
+  let gridYValues = buildGridYValues(yMin, yMax, gridLines);
+
+  // Drop ticks whose labels repeat rather than widening the domain, which
+  // would push a constant series toward the baseline.
+  if (formatValue) {
+    gridYValues = deduplicateByLabel(gridYValues, formatValue);
+  }
+
   const yRange = yMax - yMin || 1;
+
+  return {
+    yMin,
+    yMax,
+    yRange,
+    gridYValues,
+  };
+}
+
+function chartGeometry(
+  data: DataPoint[],
+  svgWidth: number,
+  bounds: YAxisBounds,
+  formatValue: (v: number) => string,
+) {
+  const plotW = svgWidth - PADDING.left - PADDING.right;
+  const plotH = CHART_HEIGHT - PADDING.top - PADDING.bottom;
+  const { yMin, yRange, gridYValues } = computeYAxisDomain(
+    data.map((point) => point.value),
+    GRID_LINES,
+    bounds,
+    formatValue,
+  );
   const toX = (index: number) =>
     PADDING.left +
     (data.length === 1 ? plotW / 2 : (index / (data.length - 1)) * plotW);
@@ -50,10 +146,7 @@ function chartGeometry(data: DataPoint[], svgWidth: number) {
     areaPath: data.length
       ? `${linePath} L ${toX(data.length - 1)} ${PADDING.top + plotH} L ${toX(0)} ${PADDING.top + plotH} Z`
       : "",
-    gridYValues: Array.from(
-      { length: GRID_LINES },
-      (_, index) => yMin + (yRange * index) / (GRID_LINES - 1),
-    ),
+    gridYValues,
   };
 }
 
@@ -61,6 +154,8 @@ export default function TrendChart({
   title,
   data,
   formatValue,
+  minDomain,
+  maxDomain,
 }: TrendChartProps) {
   const markerId = `trend-point-${useId().replace(/:/g, "")}`;
   const svgRef = useRef<SVGSVGElement>(null);
@@ -85,8 +180,8 @@ export default function TrendChart({
   }, []);
 
   const geometry = useMemo(
-    () => chartGeometry(data, svgWidth),
-    [data, svgWidth],
+    () => chartGeometry(data, svgWidth, { minDomain, maxDomain }, formatValue),
+    [data, svgWidth, minDomain, maxDomain, formatValue],
   );
 
   if (data.length === 0) {
