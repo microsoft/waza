@@ -1,10 +1,10 @@
 package cache
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,7 +18,10 @@ import (
 	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/mcpmock"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/rootedfile"
 )
+
+const maxClearEntryBytes = 16 << 20
 
 // Cache provides caching for evaluation results
 type Cache struct {
@@ -613,60 +616,67 @@ func (c *Cache) Clear() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Check if directory exists
-	if _, err := os.Stat(c.dir); os.IsNotExist(err) {
+	root, err := os.OpenRoot(c.dir)
+	if os.IsNotExist(err) {
 		return nil
 	}
-
-	// Safety check: verify this is a waza cache directory before removing
-	// Check for presence of at least one .json cache file or empty directory
-	entries, err := os.ReadDir(c.dir)
 	if err != nil {
-		return fmt.Errorf("reading cache directory: %w", err)
+		return fmt.Errorf("opening cache directory: %w", err)
 	}
-
-	// If directory is not empty, verify it contains only cache files
-	if len(entries) > 0 {
-		hasValidCache := false
-		for _, entry := range entries {
-			if entry.IsDir() {
-				return fmt.Errorf("cache directory contains subdirectories - refusing to delete for safety")
-			}
-			if filepath.Ext(entry.Name()) != ".json" {
-				return fmt.Errorf("cache directory contains non-cache files - refusing to delete for safety")
-			}
-			if !isValidCacheFile(filepath.Join(c.dir, entry.Name())) {
-				return fmt.Errorf("cache directory contains non-cache JSON file %q - refusing to delete for safety", entry.Name())
-			}
-			hasValidCache = true
-		}
-		if !hasValidCache {
-			return fmt.Errorf("no valid cache files found in directory - refusing to delete for safety")
-		}
+	if err := errors.Join(validateClearEntries(root), root.Close()); err != nil {
+		return fmt.Errorf("validating cache directory: %w", err)
 	}
 
 	return os.RemoveAll(c.dir)
 }
 
-// isValidCacheFile reports whether path contains a serialized Waza TestOutcome cache entry.
-func isValidCacheFile(path string) bool {
-	data, err := os.ReadFile(path)
+func validateClearEntries(root *os.Root) error {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return fmt.Errorf("reading cache directory: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return fmt.Errorf("cache directory contains subdirectories - refusing to delete for safety")
+		}
+		if filepath.Ext(entry.Name()) != ".json" {
+			return fmt.Errorf("cache directory contains non-cache files - refusing to delete for safety")
+		}
+		if !isValidCacheFile(root, entry.Name()) {
+			return fmt.Errorf("cache directory contains non-cache JSON file %q - refusing to delete for safety", entry.Name())
+		}
+	}
+	return nil
+}
+
+// isValidCacheFile accepts only bounded, regular files containing a Waza TestOutcome.
+func isValidCacheFile(root *os.Root, name string) bool {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxClearEntryBytes {
+		return false
+	}
+	file, err := rootedfile.Open(root, name)
 	if err != nil {
 		return false
 	}
+	defer file.Close() //nolint:errcheck // read-only handle
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxClearEntryBytes+1))
+	if err != nil || len(data) > maxClearEntryBytes {
+		return false
+	}
+	return isCacheOutcome(data)
+}
 
+func isCacheOutcome(data []byte) bool {
+	if err := models.ValidateCacheOutcomeJSON(data); err != nil {
+		return false
+	}
 	var outcome models.TestOutcome
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&outcome); err != nil {
-		return false
-	}
-	// Reject trailing tokens after the JSON object.
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return false
-	}
-
-	if outcome.TestID == "" {
+	if err := json.Unmarshal(data, &outcome); err != nil || outcome.TestID == "" {
 		return false
 	}
 	switch outcome.Status {

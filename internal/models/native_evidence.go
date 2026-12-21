@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/jsonutil"
 )
 
@@ -109,16 +111,10 @@ func ValidateNativeJSONAdmission(data []byte, target any) error {
 	if kind == nil {
 		return errors.New("evidence: native JSON admission requires a target type")
 	}
-	if !utf8.Valid(data) {
-		return errors.New("JSON is not UTF-8")
-	}
-	if err := jsonutil.ValidateUnicodeEscapes(data); err != nil {
+	if err := validateNativeJSONSyntax(data); err != nil {
 		return err
 	}
-	if !json.Valid(data) {
-		return errors.New("invalid JSON")
-	}
-	profile, err := inspectNativeJSONMembers(data, kind, 0)
+	profile, err := inspectNativeJSONMembers(data, kind, 0, false)
 	if err != nil {
 		return err
 	}
@@ -128,9 +124,32 @@ func ValidateNativeJSONAdmission(data []byte, target any) error {
 	return nil
 }
 
+// ValidateCacheOutcomeJSON rejects unknown typed fields before custom result
+// unmarshallers can discard them. Dynamic arguments remain opaque.
+func ValidateCacheOutcomeJSON(data []byte) error {
+	if err := validateNativeJSONSyntax(data); err != nil {
+		return err
+	}
+	_, err := inspectNativeJSONMembers(data, reflect.TypeFor[TestOutcome](), 0, true)
+	return err
+}
+
+func validateNativeJSONSyntax(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("JSON is not UTF-8")
+	}
+	if err := jsonutil.ValidateUnicodeEscapes(data); err != nil {
+		return err
+	}
+	if !json.Valid(data) {
+		return errors.New("invalid JSON")
+	}
+	return nil
+}
+
 // Raw members retain every occurrence; a last-key-wins header could hide
 // evidence behind a later null, empty task list or baseline overwrite.
-func inspectNativeJSONMembers(data []byte, kind reflect.Type, depth int) (bool, error) {
+func inspectNativeJSONMembers(data []byte, kind reflect.Type, depth int, rejectUnknown bool) (bool, error) {
 	for kind.Kind() == reflect.Pointer {
 		kind = kind.Elem()
 	}
@@ -179,10 +198,8 @@ func inspectNativeJSONMembers(data []byte, kind reflect.Type, depth int) (bool, 
 			if kind.Kind() == reflect.Struct {
 				memberKind = fields[key]
 				if memberKind == nil {
-					for name := range fields {
-						if strings.EqualFold(key, name) {
-							return false, fmt.Errorf("evidence: native JSON key %q must use exact spelling %q", key, name)
-						}
+					if err := validateUnknownJSONKey(key, fields, rejectUnknown); err != nil {
+						return false, err
 					}
 				}
 			} else {
@@ -208,7 +225,7 @@ func inspectNativeJSONMembers(data []byte, kind reflect.Type, depth int) (bool, 
 			!bytes.Equal(bytes.TrimSpace(member), []byte("null")) {
 			profile = true
 		}
-		nested, err := inspectNativeJSONMembers(member, memberKind, depth+1)
+		nested, err := inspectNativeJSONMember(member, memberKind, depth+1, rejectUnknown)
 		if err != nil {
 			return false, err
 		}
@@ -218,6 +235,54 @@ func inspectNativeJSONMembers(data []byte, kind reflect.Type, depth int) (bool, 
 		return false, err
 	}
 	return profile, nil
+}
+
+func inspectNativeJSONMember(data []byte, kind reflect.Type, depth int, rejectUnknown bool) (bool, error) {
+	if rejectUnknown && kind == reflect.TypeFor[*copilot.ToolExecutionCompleteResult]() {
+		if err := validateCacheToolResultJSON(data); err != nil {
+			return false, err
+		}
+	}
+	return inspectNativeJSONMembers(data, kind, depth, rejectUnknown)
+}
+
+// SDK union variants supply their wire discriminators through custom marshalers.
+func validateCacheToolResultJSON(data []byte) error {
+	var result *copilot.ToolExecutionCompleteResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	var before, after any
+	if err := json.Unmarshal(data, &before); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(encoded, &after); err != nil {
+		return err
+	}
+	if !preservesJSONMembers(before, after) {
+		return errors.New("unknown cache tool result JSON member")
+	}
+	return nil
+}
+
+func preservesJSONMembers(before, after any) bool {
+	switch source := before.(type) {
+	case map[string]any:
+		target, _ := after.(map[string]any)
+		for key, child := range source {
+			if member, exists := target[key]; !exists || !preservesJSONMembers(child, member) {
+				return false
+			}
+		}
+	case []any:
+		target, _ := after.([]any)
+		return slices.EqualFunc(source, target, preservesJSONMembers)
+	}
+	return true
 }
 
 // ValidateNativeJSONKeys permits same-major unknown fields but never aliases
@@ -254,10 +319,8 @@ func validateNativeJSONKeys(value any, kind reflect.Type) error {
 				}
 				continue
 			}
-			for name := range fields {
-				if strings.EqualFold(key, name) {
-					return fmt.Errorf("evidence: native JSON key %q must use exact spelling %q", key, name)
-				}
+			if err := validateUnknownJSONKey(key, fields, false); err != nil {
+				return err
 			}
 		}
 	case reflect.Slice, reflect.Array:
@@ -275,6 +338,18 @@ func validateNativeJSONKeys(value any, kind reflect.Type) error {
 					return err
 				}
 			}
+		}
+	}
+	return nil
+}
+
+func validateUnknownJSONKey(key string, fields map[string]reflect.Type, rejectUnknown bool) error {
+	if rejectUnknown {
+		return fmt.Errorf("unknown cache JSON field %q", key)
+	}
+	for name := range fields {
+		if strings.EqualFold(key, name) {
+			return fmt.Errorf("evidence: native JSON key %q must use exact spelling %q", key, name)
 		}
 	}
 	return nil
