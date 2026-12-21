@@ -88,15 +88,8 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 
 	// If --output-dir is specified, chdir so scaffolding writes there
 	if outputDir != "" {
-		// A directory that does not exist yet cannot hold an existing skill, so reject
-		// a non-spec name before creating it.
-		if _, err := os.Stat(outputDir); initialName != "" && errors.Is(err, fs.ErrNotExist) {
-			if err := checkSpecName(initialName); err != nil {
-				return err
-			}
-		}
-		if err := os.MkdirAll(outputDir, 0o755); err != nil {
-			return fmt.Errorf("creating output directory: %w", err)
+		if err := createOutputDir(outputDir, initialName); err != nil {
+			return err
 		}
 		origDir, err := os.Getwd()
 		if err != nil {
@@ -651,4 +644,19 @@ mock or unknown executors. Existing workflows are never overwritten.
 
 - [Waza Documentation](https://github.com/microsoft/waza)
 `, scaffold.TitleCase(name), name)
+}
+
+// createOutputDir creates outputDir for scaffolding. A directory that does not
+// exist yet cannot hold an existing skill, so a non-spec name is rejected before
+// the directory is created.
+func createOutputDir(outputDir, initialName string) error {
+	if _, err := os.Stat(outputDir); initialName != "" && errors.Is(err, fs.ErrNotExist) {
+		if err := checkSpecName(initialName); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return fmt.Errorf("creating output directory: %w", err)
+	}
+	return nil
 }
