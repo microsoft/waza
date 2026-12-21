@@ -588,7 +588,7 @@ func admitIsolationSpecs(specPaths []string) error {
 		inspectedSpec, inspectErr := models.InspectEvalSpecForAdmission(path)
 		if inspectErr != nil {
 			return recordPreModelRunAbort(
-				fmt.Errorf("failed to inspect spec: %w", inspectErr),
+				&runSpecLoadError{path: path, err: fmt.Errorf("failed to inspect spec: %w", inspectErr)},
 				skillSpecPath{evalSpecPath: path},
 				inspectedSpec,
 			)
@@ -596,7 +596,7 @@ func admitIsolationSpecs(specPaths []string) error {
 		spec, err := models.LoadEvalSpec(path)
 		if err != nil {
 			return recordPreModelRunAbort(
-				fmt.Errorf("failed to load spec: %w", err),
+				&runSpecLoadError{path: path, err: fmt.Errorf("failed to load spec: %w", err)},
 				skillSpecPath{evalSpecPath: path},
 				inspectedSpec,
 			)

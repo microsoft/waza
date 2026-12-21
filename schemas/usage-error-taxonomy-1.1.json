@@ -1,0 +1,147 @@
+{
+  "kind": "waza.usage-error-telemetry-taxonomy",
+  "schema_version": "1.0",
+  "taxonomy_version": "1.1",
+  "extends": {
+    "taxonomy_version": "1.0",
+    "path": "usage-error-taxonomy-1.0.json",
+    "rule": "Taxonomy 1.0 entries are unchanged and keep emitting taxonomy_version 1.0 on schema 1.2. This file adds only the entries below, emitted as taxonomy_version 1.1 on schema 1.3, so existing groups never split."
+  },
+  "activation": {
+    "scope": "cli-only",
+    "endpoint": "existing approved APIM /v1/events",
+    "retention_table": "WazaUsage_CL",
+    "live": false,
+    "deployment_order": "The collector must validate and store schema 1.3 before any CLI emits it. A collector that rejects 1.3 would drop the whole usage event."
+  },
+  "body": {
+    "encoding": "utf-8-json",
+    "maximum_bytes": 4096
+  },
+  "identity": "Unchanged from taxonomy 1.0: event_id is a random UUIDv4 per occurrence, retries reuse the exact bytes, and installation_id is never a grouping key or shown on group or PM surfaces.",
+  "privacy": "Unchanged from taxonomy 1.0. No message, path, argument, URL, reference, module name, identifier or hash is sent.",
+  "eligibility": {
+    "admit": "A fault is eligible only when an exact walk of the error tree finds exactly one distinct admitted cause, proven by errors.Is on a sentinel or an exact typed assertion. Never classify by error text.",
+    "exclude": ["arbitrary error", "permission or I/O failure other than a missing spec file", "two or more distinct admitted causes in one error tree", "cancellation", "test or eval assertion failure", "success"],
+    "wire_rule": "Excluded and unknown causes omit taxonomy_version, error_code and error_stage and are sent as the unchanged schema 1.0 event."
+  },
+  "entries": [
+    {
+      "taxonomy_version": "1.1",
+      "error_code": "run_spec_not_found",
+      "error_stage": "input",
+      "category": "eval_spec",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "sentinel",
+        "value": "fs.ErrNotExist inside *cmd/waza.runSpecLoadError",
+        "package": "github.com/microsoft/waza/cmd/waza",
+        "boundary": "cmd/waza.loadRunSpecForCommandWith, shared by loadRunSpecForCommand and inspectRunSpecForCommand"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "run",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.1",
+          "error_code": "run_spec_not_found",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.1",
+      "error_code": "run_spec_invalid",
+      "error_stage": "input",
+      "category": "eval_spec",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "sentinel",
+        "value": "models.ErrInvalidEvalSpec inside *cmd/waza.runSpecLoadError",
+        "package": "github.com/microsoft/waza/internal/models",
+        "boundary": "models.parseEvalSpec YAML decode and schema validation returns, reached through cmd/waza.loadRunSpecForCommandWith"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "run",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.1",
+          "error_code": "run_spec_invalid",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.1",
+      "error_code": "run_module_offline_unavailable",
+      "error_stage": "input",
+      "category": "registry_module",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "typed_error",
+        "value": "*registry.OfflineCacheUnavailableError",
+        "package": "github.com/microsoft/waza/internal/registry",
+        "boundary": "registry resolution during waza run, returned by the run command RunE"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "run",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.1",
+          "error_code": "run_module_offline_unavailable",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    },
+    {
+      "taxonomy_version": "1.1",
+      "error_code": "run_program_grader_untrusted",
+      "error_stage": "input",
+      "category": "registry_trust",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {
+        "kind": "typed_error",
+        "value": "*registry.ProgramGraderTrustError",
+        "package": "github.com/microsoft/waza/internal/registry",
+        "boundary": "registry resolution during waza run, returned by the run command RunE"
+      },
+      "coordinates": [
+        {
+          "event": "command_completed",
+          "command": "run",
+          "surface": null,
+          "outcome": "runtime_error",
+          "taxonomy_version": "1.1",
+          "error_code": "run_program_grader_untrusted",
+          "error_stage": "input",
+          "classification": "expected_configuration"
+        }
+      ]
+    }
+  ],
+  "authoritative_emission": {
+    "direct_command": "Each fault is classified once, on the waza run command_completed event. waza run benchmark execution_completed events stay 1.0."
+  },
+  "grouping": {
+    "tuple": ["taxonomy_version", "command", "error_code", "error_stage"],
+    "excluded": ["schema_version", "waza_version", "timestamp", "event_id", "installation_id"],
+    "static_only": "category, severity, and classification are looked up from this taxonomy by tuple and are not event fields."
+  },
+  "wire": {
+    "shape": "Schema 1.3 is the usage-telemetry 1.0 command_completed event with required taxonomy_version 1.1, error_code and error_stage. It replaces, not accompanies, the 1.0 event it would otherwise have been.",
+    "usage_counts": "A 1.3 event is an ordinary usage occurrence; usage queries must accept schema_version 1.0, 1.1, 1.2 and 1.3 alike.",
+    "taxonomy_version": "Carried on the wire as the constant \"1.1\". The collector stores it as sent and uses it in the group key; it must not infer it from schema_version or waza_version."
+  }
+}

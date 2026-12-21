@@ -1,0 +1,239 @@
+{
+  "kind": "waza.usage-error-groups-conformance",
+  "schema_version": "1.0",
+  "canonicalization": "UTF-8 JSON with LF newlines; SHA-256 is computed over exact raw bytes",
+  "artifacts": [
+    {
+      "path": "../../usage-error-groups-1.0.schema.json",
+      "sha256": "1d04dd55dce185287d7f4a83e99cbea83f7d89fae7249c76877821d893c4d234"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.0.json",
+      "sha256": "68ef457439419060c217c5d103dc2f3526c86a7c9baa21e7e85ff484e05e414d"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.1.json",
+      "sha256": "b15e929e9e63c663359617a8624b0ed269aaf6eb8e0d28fefac072af04bd3f75"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "invalid-after-generated.json",
+      "expected": "invalid",
+      "error": "error groups snapshot dates are invalid or outside its window",
+      "sha256": "90d3cbc43a931e5ef950f9ae90ed1f25c1cb1480a0268e6a5a4a99e8a7e10e67"
+    },
+    {
+      "path": "invalid-before-window.json",
+      "expected": "invalid",
+      "error": "error groups snapshot dates are invalid or outside its window",
+      "sha256": "f55ac4f62f9d0ad34969eda33470f373aeb5977f871cfa5230d8fcae84cab7cc"
+    },
+    {
+      "path": "invalid-below-minimum.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "8e486a30e6d7bbf4d99c18ed5f0f2233e997ae5dcc5577c34efc15c62f6108fb"
+    },
+    {
+      "path": "invalid-body-8193.json",
+      "expected": "invalid",
+      "error": "error groups snapshot exceeds 8192 bytes",
+      "sha256": "800afeb115afc57fbd0bc5df1e91df8f07c706f4e8b643108f1be9fbefbd029d"
+    },
+    {
+      "path": "invalid-case-aliased-member.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "f02c919ba3725454761e94da36d68358f3a71d998d06194b5a8465bc24513f8c"
+    },
+    {
+      "path": "invalid-coordinate-pairing.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "230b18e137ec1a13b35083417d51ddb5fe88bb3e45bb29b18e37fcd822cd0202"
+    },
+    {
+      "path": "invalid-duplicate-group.json",
+      "expected": "invalid",
+      "error": "error groups snapshot repeats a group",
+      "sha256": "b50c31ab13eac340394a9fbdc09889b488f1c1e293705ef19f452fcb91024edf"
+    },
+    {
+      "path": "invalid-duplicate-member.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "8c5b91b738b8e555e5b9ab48b5d3c5a1b009205004959d5aa5a3c604cc9e4873"
+    },
+    {
+      "path": "invalid-exponent-overflow.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "6dd2e707ae122967fbc3383ef907406140f098157f36e2a0c356971df69e184a"
+    },
+    {
+      "path": "invalid-first-after-last.json",
+      "expected": "invalid",
+      "error": "error groups snapshot dates are invalid or outside its window",
+      "sha256": "d24c0004902f9b56f6280bf717d8f4539c839dae9cafd8629add874e71867c86"
+    },
+    {
+      "path": "invalid-first-seen-datetime.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "ede03856c446b262d1a72e2e2d8206e184cb67aa988b3febdd725dfcf027d200"
+    },
+    {
+      "path": "invalid-fractional-occurrences.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "83b98521a9d5ce67ed9623bee8bf5630e957be58b54932a653f33a7b8d77490c"
+    },
+    {
+      "path": "invalid-free-text.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "77438a0cdb269e1f766eaf10b2985b07c48285165be2d0b42cf6a4d73d140e3e"
+    },
+    {
+      "path": "invalid-generated-at-offset.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "eb9243c88919a079a41871e3131f0ab9de3a623ccb7cd34f2a2470f719213d25"
+    },
+    {
+      "path": "invalid-impossible-date.json",
+      "expected": "invalid",
+      "error": "error groups snapshot dates are invalid or outside its window",
+      "sha256": "3fb7da841ba45231ee3b1db529ce57d19d794716f1a614e0eccb055f76659906"
+    },
+    {
+      "path": "invalid-impossible-generated-at.json",
+      "expected": "invalid",
+      "error": "error groups snapshot dates are invalid or outside its window",
+      "sha256": "e8c0d90177994da540864c1edec3cbc17d2d37e46aec86e69bd48fbd2fdd9e76"
+    },
+    {
+      "path": "invalid-missing-groups.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "c7975de5f0a0e41c24e1de9d6ef341817499719225fa219c269cfbb38b0c314c"
+    },
+    {
+      "path": "invalid-occurrences-overflow.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "9ddf120d4bd9e0ffe14b1b54c0f1209467553e76612726712e2d36fb5e738f1c"
+    },
+    {
+      "path": "invalid-schema-version.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "de1cdb3f5e5f1476e47f95b73a8810383294c14bf30bd2870479c9fea3d176cf"
+    },
+    {
+      "path": "invalid-stage-pairing.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "b262f0d52b295f9580442a653f43d591510b8c26025e5f887a9bff358be56db6"
+    },
+    {
+      "path": "invalid-trailing-data.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "5c54481451a0f2a40eeb3161e37d12c2266be2790fb556b98b62513f21007e76"
+    },
+    {
+      "path": "invalid-unknown-code.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "f3dbe22c9ac539bfa5f20aa2f6c9fce7de2592fd5ead0f14cdd8b7fa1f9e2696"
+    },
+    {
+      "path": "invalid-unknown-group-field.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "c8aa81a4b5d2c7e8c1fd51f88150bd2ca3088919c74bb96352f02af49750dace"
+    },
+    {
+      "path": "invalid-versions.json",
+      "expected": "invalid",
+      "error": "error groups snapshot is not strict JSON",
+      "sha256": "70058992d653e1c104f2631a307695bd16b2462b6a3e101c668a9295b1875685"
+    },
+    {
+      "path": "invalid-window-over-90.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "718104a8795bb96e102aaaf26be277b754be1aade3356abfd3a95cd2446e8b79"
+    },
+    {
+      "path": "invalid-window-zero.json",
+      "expected": "invalid",
+      "error": "error groups snapshot does not satisfy schema 1.0",
+      "sha256": "38393f755d4dcb2555c9df338610d8c227a73464409b50c9f02bda58804c6aac"
+    },
+    {
+      "path": "valid-body-8192.json",
+      "expected": "valid",
+      "window_days": 30,
+      "occurrences": [
+        40,
+        12,
+        5,
+        2147483647
+      ],
+      "sha256": "f5d89a976ec2ecdda0931d470a25054bb7ad22b48ea60ec16fe4c50fc0f5cbb8"
+    },
+    {
+      "path": "valid-empty.json",
+      "expected": "valid",
+      "window_days": 1,
+      "occurrences": [],
+      "sha256": "ae467c96f6b35e0e62fdb26f55d91fd93876a8010ddae27d8e48285cca0640d2"
+    },
+    {
+      "path": "valid-every-coordinate.json",
+      "expected": "valid",
+      "window_days": 1,
+      "occurrences": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "sha256": "27b7dbbb2ed2de1556c3114045622546f3588d8497ba3a6775814e5900cbb729"
+    },
+    {
+      "path": "valid-groups.json",
+      "expected": "valid",
+      "window_days": 30,
+      "occurrences": [
+        40,
+        12,
+        5,
+        2147483647
+      ],
+      "sha256": "34f7b77ec1a4dac6a0a543e2f34611562a52caefa5c5b251a93201ad0db9cd06"
+    },
+    {
+      "path": "valid-integer-spellings.json",
+      "expected": "valid",
+      "window_days": 30,
+      "occurrences": [
+        40,
+        12,
+        5,
+        2147483647
+      ],
+      "sha256": "2b5eab18ac0cbb186bebb4ffafd8e205fd2841dba2ebc26b5bb1c17da432ca90"
+    }
+  ]
+}

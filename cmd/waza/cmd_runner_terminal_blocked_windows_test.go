@@ -107,6 +107,7 @@ func buildRunnerTerminalTimingCLI(t *testing.T) (string, string) {
 	require.NoError(t, err, "%s", output)
 	t.Logf("source-bound production CLI timing build: elapsed=%s original_sha256=%x overlay_sha256=%x",
 		time.Since(started), sha256.Sum256(source), sha256.Sum256(overlay))
+	admitCompiledCLI(t, binary)
 	return binary, nonce
 }
 
