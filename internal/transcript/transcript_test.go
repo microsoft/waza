@@ -217,6 +217,7 @@ func TestBuildTaskTranscriptSingleRunKeepsLegacyShape(t *testing.T) {
 	tc := &models.TestCase{TestID: "tc-1", DisplayName: "One"}
 	outcome := models.TestOutcome{Status: models.StatusPassed, Runs: []models.RunResult{{
 		RunNumber: 1, Status: models.StatusPassed, FinalOutput: "",
+		Transcript:  []models.TranscriptEvent{},
 		Validations: map[string]models.GraderResults{"g": {Name: "g", Passed: true}},
 	}}}
 
@@ -226,6 +227,7 @@ func TestBuildTaskTranscriptSingleRunKeepsLegacyShape(t *testing.T) {
 	for _, key := range []string{"final_output", "transcript", "validations", "session"} {
 		require.Contains(t, raw, key)
 	}
+	require.JSONEq(t, "null", string(raw["transcript"]))
 }
 
 func TestBuildTaskTranscriptMultipleRunsKeepsTrialsSeparate(t *testing.T) {

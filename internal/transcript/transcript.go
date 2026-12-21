@@ -86,7 +86,7 @@ func BuildTaskTranscript(tc *models.TestCase, outcome models.TestOutcome, startT
 	case 1:
 		run := outcome.Runs[0]
 		t.FinalOutput = run.FinalOutput
-		t.Transcript = run.Transcript
+		t.Transcript = append(t.Transcript, run.Transcript...)
 		for k, v := range run.Validations {
 			t.Validations[k] = v
 		}
