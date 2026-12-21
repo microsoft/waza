@@ -609,6 +609,10 @@ func (c *Cache) Put(key string, outcome *models.TestOutcome) error {
 
 // Clear removes all cached results
 func (c *Cache) Clear() error {
+	return c.clear(removeClearEntries)
+}
+
+func (c *Cache) clear(removeEntries func(*os.Root) error) error {
 	if c.dir == "" {
 		return nil
 	}
@@ -623,14 +627,39 @@ func (c *Cache) Clear() error {
 	if err != nil {
 		return fmt.Errorf("opening cache directory: %w", err)
 	}
-	if err := errors.Join(validateClearEntries(root), root.Close()); err != nil {
-		return fmt.Errorf("validating cache directory: %w", err)
+	if err := errors.Join(clearRoot(root, c.dir, removeEntries), root.Close()); err != nil {
+		return fmt.Errorf("clearing cache directory: %w", err)
 	}
 
-	return os.RemoveAll(c.dir)
+	return os.Remove(c.dir)
 }
 
-func validateClearEntries(root *os.Root) error {
+func clearRoot(root *os.Root, path string, removeEntries func(*os.Root) error) error {
+	info, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if err := confirmClearDirectory(path, info); err != nil {
+		return err
+	}
+	if err := removeEntries(root); err != nil {
+		return err
+	}
+	return confirmClearDirectory(path, info)
+}
+
+func confirmClearDirectory(path string, original fs.FileInfo) error {
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(original, current) {
+		return fmt.Errorf("cache directory %q changed - refusing to delete for safety", path)
+	}
+	return nil
+}
+
+func removeClearEntries(root *os.Root) error {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return fmt.Errorf("reading cache directory: %w", err)
@@ -642,33 +671,48 @@ func validateClearEntries(root *os.Root) error {
 		if filepath.Ext(entry.Name()) != ".json" {
 			return fmt.Errorf("cache directory contains non-cache files - refusing to delete for safety")
 		}
-		if !isValidCacheFile(root, entry.Name()) {
+		info := validCacheEntry(root, entry.Name())
+		if info == nil {
 			return fmt.Errorf("cache directory contains non-cache JSON file %q - refusing to delete for safety", entry.Name())
+		}
+		if err := removeClearEntry(root, entry.Name(), info); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// isValidCacheFile accepts only bounded, regular files containing a Waza TestOutcome.
-func isValidCacheFile(root *os.Root, name string) bool {
+func removeClearEntry(root *os.Root, name string, validated fs.FileInfo) error {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(validated, info) || info.Size() != validated.Size() || !info.ModTime().Equal(validated.ModTime()) {
+		return fmt.Errorf("cache file %q changed - refusing to delete for safety", name)
+	}
+	return root.Remove(name)
+}
+
+// validCacheEntry accepts only bounded, regular files containing a Waza TestOutcome.
+func validCacheEntry(root *os.Root, name string) fs.FileInfo {
 	info, err := root.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxClearEntryBytes {
-		return false
+		return nil
 	}
 	file, err := rootedfile.Open(root, name)
 	if err != nil {
-		return false
+		return nil
 	}
 	defer file.Close() //nolint:errcheck // read-only handle
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return false
+		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxClearEntryBytes+1))
-	if err != nil || len(data) > maxClearEntryBytes {
-		return false
+	if err != nil || len(data) > maxClearEntryBytes || !isCacheOutcome(data) {
+		return nil
 	}
-	return isCacheOutcome(data)
+	return info
 }
 
 func isCacheOutcome(data []byte) bool {

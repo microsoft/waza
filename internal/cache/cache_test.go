@@ -899,7 +899,32 @@ func TestCache_Clear_SafetyChecks(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0o600))
 			requireCacheClearKeeps(t, path, tt.data)
 			_, cached := c.Get("key1")
-			require.True(t, cached)
+			require.False(t, cached, "validated entries encountered before the refusal are removed")
+		})
+	}
+}
+
+func TestCache_ClearKeepsLateEntries(t *testing.T) {
+	for _, name := range []string{"notes.json", filepath.Join("subdir", "notes.json")} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(dir)
+			require.NoError(t, c.Put("key1", &models.TestOutcome{TestID: "test", Status: models.StatusPassed}))
+			const data = "keep this user data"
+			err := c.clear(func(root *os.Root) error {
+				if err := removeClearEntries(root); err != nil {
+					return err
+				}
+				require.NoFileExists(t, c.cachePath("key1"))
+				require.NoError(t, root.MkdirAll(filepath.Dir(name), 0o700))
+				return root.WriteFile(name, []byte(data), 0o600)
+			})
+			var pathErr *os.PathError
+			require.ErrorAs(t, err, &pathErr)
+			require.Equal(t, dir, pathErr.Path)
+			saved, err := os.ReadFile(filepath.Join(dir, name))
+			require.NoError(t, err)
+			require.Equal(t, data, string(saved))
 		})
 	}
 }

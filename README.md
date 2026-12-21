@@ -1438,7 +1438,7 @@ waza models --json
 
 ### `waza cache clear`
 
-Clear all cached evaluation results to force re-execution on the next run. As a safety check, `waza cache clear` leaves the directory and its files intact unless it is empty or contains only regular `.json` files that are valid Waza cache entries, at most 16 MiB each. Do not clear the cache while another process is updating it.
+Clear cached evaluation results to force re-execution. `waza cache clear` validates and removes regular cache `.json` files up to 16 MiB each, then removes the directory only if empty. A refused entry is left in place, but earlier validated entries may already have been removed. Do not clear the cache while another process is updating it.
 
 | Flag | Description |
 |------|-------------|

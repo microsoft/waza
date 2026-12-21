@@ -1750,7 +1750,7 @@ waza cache clear [--cache-dir=.waza-cache]
 
 #### waza cache clear
 
-Clear all cached evaluation results. As a safety check, `waza cache clear` leaves the directory and its files intact unless it is empty or contains only regular `.json` files that are valid Waza cache entries, at most 16 MiB each. Do not clear the cache while another process is updating it.
+`waza cache clear` validates and removes regular cache `.json` files up to 16 MiB each, then removes the directory only if empty. A refused entry is left in place, but earlier validated entries may already have been removed. Do not clear the cache while another process is updating it.
 
 The cache stores test outcomes to speed up repeated evaluations with the same inputs. Cached results are keyed by spec configuration, task definition, model, fixture file contents, and the bytes of consumed inputs: every file under the configured skill directories, by relative path and content (following symlinks; skipping `.git`, the run's cache, transcript and snapshot locations, the `--output` file and its per-model, per-skill and summary variants, JUnit reporter files, the timestamped run directories and `.partial` files of `--output-dir`, and session log files), the selected skill or agent definition and its directory, instruction files, and `inputs.context.fixture` contents. Editing any of them in place causes a cache miss; if one cannot be read, the task runs uncached.
 
