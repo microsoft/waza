@@ -337,5 +337,7 @@ func RegradeOutcome(original *models.EvaluationOutcome, gradedOutcomes []models.
 	result.Digest = BuildDigest(gradedOutcomes, original.Digest.DurationMs, runsPerTest)
 	result.Measures = make(map[string]models.MeasureResult)
 	result.TestOutcomes = gradedOutcomes
+	// Regraded tasks carry no paired skill impact, so a saved aggregate would be stale.
+	result.SkillImpactSummary = nil
 	return result
 }

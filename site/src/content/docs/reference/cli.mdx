@@ -2774,11 +2774,14 @@ in each arm's `runs[]`. Pair states (first match wins):
 `skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports
 wins, ties, losses, both pass rates, `mean_score_delta`, and the sample
 `score_delta_std_dev` (omitted below two pairs). `low_sample` is `true` below five
-complete pairs. With no complete pairs,
+complete pairs. Top-level `skill_impact_summary` sums the counts across tasks but weights
+each task equally for pass rates, mean, and SD (spread of task means). It is `low_sample`
+when fewer than five tasks contribute or any task is low-sample. With no complete pairs,
 `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks
 use `pairwise_judged` and keep their verdicts in `pairwise_summary`. These figures are
 descriptive: waza reports no significance test, and the `--baseline` exit code is
-unchanged.
+unchanged. The console SKILL IMPACT report prints one `trials:` line per task and an
+overall `Paired trials` line.
 
 ### prompt Grader with Pairwise Mode
 

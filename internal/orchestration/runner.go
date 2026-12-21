@@ -959,7 +959,7 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 		}
 	}
 
-	// Print comparison report
+	withSkills.SkillImpactSummary = summarizeSkillImpactTrials(withSkills.TestOutcomes)
 	r.printSkillImpactReport(withSkills, withoutSkills)
 
 	// Return merged outcome (use withSkills as the primary result)
@@ -1133,6 +1133,7 @@ func (r *EvalRunner) printSkillImpactReport(withSkills, withoutSkills *models.Ev
 		if p := impact.PairwiseSummary; p != nil {
 			fmt.Printf("  • %-30s %s  pairwise: %d win / %d tie / %d loss / %d inconsistent\n",
 				to.DisplayName, status, p.SkillWins, p.Ties, p.BaselineWins, p.Inconsistent)
+			printTrialSummary("    trials", impact.Trials)
 			continue
 		}
 		fmt.Printf("  • %-30s %s  %.0f%% → %.0f%% (%+.0fpp)\n",
@@ -1142,9 +1143,13 @@ func (r *EvalRunner) printSkillImpactReport(withSkills, withoutSkills *models.Ev
 			impact.PassRateWithSkills*100,
 			impact.Delta*100,
 		)
+		printTrialSummary("    trials", impact.Trials)
 	}
 
 	fmt.Println()
+	if s := withSkills.SkillImpactSummary; s != nil {
+		printTrialSummary("Paired trials (equal task weight)", &models.SkillImpactTrials{Summary: *s})
+	}
 	if verdict.Score > 0 {
 		fmt.Printf("Verdict: Skills have POSITIVE IMPACT (improved %d/%d tasks)\n", improved, len(withSkills.TestOutcomes))
 	} else if verdict.Score < 0 {
