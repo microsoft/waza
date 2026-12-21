@@ -24,12 +24,7 @@ test('documented Squad regressions run in a genuine linked Git worktree', (t) =>
     '.github/scripts/squad-state.test.cjs',
     '.github/scripts/squad-casting.mjs',
     '.github/scripts/squad-casting.test.cjs',
-    '.github/scripts/squad-triage.cjs',
-    '.github/scripts/squad-triage.test.cjs',
     '.github/scripts/squad-governance.test.cjs',
-    '.github/workflows/squad-triage.yml',
-    '.github/workflows/squad-heartbeat.yml',
-    '.github/workflows/squad-issue-assign.yml',
     '.github/workflows/sync-squad-labels.yml',
     'docs/RELEASE-MEDIA.md',
     'docs/templates/release-media-task.md',
@@ -130,7 +125,6 @@ test('documented Squad regressions run in a genuine linked Git worktree', (t) =>
       '.github/scripts/ralph-triage.test.cjs',
       '.github/scripts/squad-state.test.cjs',
       '.github/scripts/squad-casting.test.cjs',
-      '.github/scripts/squad-triage.test.cjs',
       '.github/scripts/squad-governance.test.cjs',
     ], {
       cwd: checkout,
@@ -142,7 +136,7 @@ test('documented Squad regressions run in a genuine linked Git worktree', (t) =>
     assert.equal(result.status, 0, `${lineEnding}\n${result.error ?? ''}\n${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /# Subtest: all delivered casting mutation procedures/);
     assert.match(result.stdout, /# Subtest: casting procedures publish actual locked SDK transactions/);
-    assert.match(result.stdout, /# Subtest: production triage workflow preserves its event/);
+    assert.match(result.stdout, /# Subtest: label sync does not create squad:copilot or assign the coding agent/);
     assert.match(result.stdout, /# fail 0/);
     if (env.SQUAD_SDK_READER) assert.match(result.stdout, /# skipped 0/);
     const totals = result.stdout.match(/# tests (\d+)/);

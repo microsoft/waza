@@ -27,6 +27,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
 
 jobs:
+  fixture-eol:
+    name: Fixture checkout bytes
+    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/check-fixture-eol.py
+      - run: python3 .github/scripts/check-fixture-eol-test.py
+
   pr-scope:
     if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null)
     uses: ./.github/workflows/pr-completeness-plan.yml
@@ -48,6 +62,7 @@ jobs:
       pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   windows-test-shards:
+    needs: [fixture-eol]
     if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-windows-shards.yml
     with:
@@ -265,6 +280,7 @@ jobs:
     strategy:
       matrix:
         os: [windows-latest]
+    needs: [fixture-eol]
     defaults:
       run:
         working-directory: ./
@@ -526,7 +542,7 @@ jobs:
 
   affected-tests:
     name: Affected Go tests (${{ matrix.os }})
-    needs: [pr-scope]
+    needs: [pr-scope, fixture-eol]
     if: (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

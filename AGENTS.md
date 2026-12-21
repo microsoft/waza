@@ -490,7 +490,7 @@ If native smoke was skipped, dispatch native-platform evidence separately and
 describe a same-source rebuild as such, not as testing the published bytes.
 Update registry-version guidance with the registry entry, and relabel the
 release article only after publication is verified. Record source/tag SHA,
-asset details, and relevant run IDs. The Pages fallback and its trigger
+asset details, and relevant run IDs. The Pages publication gate and its trigger
 conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 Main is squash-only; required checks must pass on the current PR head. PR

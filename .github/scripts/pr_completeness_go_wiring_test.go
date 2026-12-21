@@ -245,7 +245,7 @@ func TestGoCompletenessReceiptWiring(t *testing.T) {
 		{"affected-tests", "fast-gate", "if: always() && " + goCompletenessEvent + "\n        id: receipt", "if: " + goCompletenessEvent + "\n        id: receipt"},
 		{"fast-gate", "lint", "        id: requirements\n", ""},
 		{"fast-gate", "lint", "if: always() && " + goCompletenessEvent + "\n        id: receipt", "if: " + goCompletenessEvent + "\n        id: receipt"},
-		{"affected-tests", "fast-gate", "    needs: [pr-scope]", "    needs: []"},
+		{"affected-tests", "fast-gate", "    needs: [pr-scope, fixture-eol]", "    needs: []"},
 		{"affected-tests", "fast-gate", "    if: " + goFastTier + " && " + goValidationIf, "    if: " + goValidationIf},
 		{"affected-tests", "fast-gate", "        os: [ubuntu-latest, windows-latest]", "        os: [ubuntu-latest]"},
 	} {
