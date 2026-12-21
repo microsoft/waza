@@ -254,6 +254,13 @@ type TestOutcome struct {
 	SkillImpact *SkillImpactMetric `json:"skill_impact,omitempty"`
 }
 
+// HasOperationalError checks task and trial status for recorded execution errors.
+func (t TestOutcome) HasOperationalError() bool {
+	return t.Status == StatusError || slices.ContainsFunc(t.Runs, func(r RunResult) bool {
+		return r.Status == StatusError
+	})
+}
+
 // DependencyMode records the configured mode for a declared dependency.
 // It describes configuration, not proof that the dependency was invoked.
 type DependencyMode struct {

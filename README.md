@@ -1189,6 +1189,8 @@ release policy, `gate` also lists tasks that regressed from passed in every
 output format (`--on-task-regression allow|warn|fail`, default `allow`) and
 reports when the baseline and current results differ in eval name, skill,
 model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Use `--require-complete` to reject operational errors, incomplete execution,
+or unavailable trial coverage in the candidate even when its pass rate holds.
 Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected

@@ -21,7 +21,7 @@ const (
 	GateExitPass = 0
 	// GateExitRegression means the aggregate pass rate dropped more than the
 	// configured threshold, or a task-set, task-regression or comparability
-	// policy was set to fail and tripped.
+	// policy was set to fail and tripped, or strict completeness was not met.
 	GateExitRegression = 1
 	// GateExitGoldenFailure means one or more golden tasks did not pass in
 	// the current run. Takes precedence over a plain regression.
@@ -77,6 +77,7 @@ type gateOptions struct {
 	onRemovedTasks   string
 	onTaskRegression string
 	onIncomparable   string
+	requireComplete  bool
 	format           string
 }
 
@@ -108,12 +109,13 @@ type GateReport struct {
 	OnTaskRegression string `json:"on_task_regression,omitempty"`
 	// Comparability and OnIncomparable are omitted under --on-incomparable
 	// allow, which skips the check entirely.
-	Comparability  *GateComparability `json:"comparability,omitempty"`
-	OnIncomparable string             `json:"on_incomparable,omitempty"`
-	Warnings       []string           `json:"warnings,omitempty"`
-	Errors         []string           `json:"errors,omitempty"`
-	ExitCode       int                `json:"exit_code"`
-	Outcome        string             `json:"outcome"`
+	Comparability           *GateComparability `json:"comparability,omitempty"`
+	OnIncomparable          string             `json:"on_incomparable,omitempty"`
+	OperationalCompleteness *GateCompleteness  `json:"operational_completeness,omitempty"`
+	Warnings                []string           `json:"warnings,omitempty"`
+	Errors                  []string           `json:"errors,omitempty"`
+	ExitCode                int                `json:"exit_code"`
+	Outcome                 string             `json:"outcome"`
 }
 
 // TaskRegression is a task whose status went from passed in the baseline to
@@ -178,7 +180,7 @@ Exit codes (stable):
   0  pass — all gates satisfied
   1  regression — aggregate pass rate dropped beyond --max-regression-pct,
      or a task-set, --on-task-regression or --on-incomparable policy was set
-     to "fail" and tripped
+     to "fail" and tripped, or --require-complete rejected candidate execution
   2  golden failure — one or more "golden: true" tasks did not pass
   3  configuration error — bad flags or unreadable input files
 
@@ -195,10 +197,14 @@ config.runs_per_test. A value missing from either file is reported as
 unavailable, never as a match or mismatch. --on-incomparable (default "warn")
 decides whether a mismatch warns or fails; "allow" skips the check.
 
+--require-complete rejects operational errors, incomplete execution or
+unavailable trial coverage in the candidate. A completed failing trial is
+quality evidence, not an operational error.
+
 Explicit --release-policy and --collection-dir select a separate fixed-design
 paired-collection assessment. Rejected, invalid, incomplete or inconclusive
 selected policies exit 1 with distinct decision dimensions. Do not combine
-this mode with legacy baseline/current/threshold/golden/task-set flags.
+this mode with ordinary baseline/current/threshold/golden/task-set/completeness flags.
 Without explicit policy selection all default gate behavior/exits above remain.`,
 		Example: `  # Fail the build on ANY drop in pass rate (default --max-regression-pct=0),
   # or if any golden task fails.
@@ -223,7 +229,7 @@ Without explicit policy selection all default gate behavior/exits above remain.`
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts.releaseSelected = cmd.Flags().Changed("release-policy") || cmd.Flags().Changed("collection-dir") || assurance.assessmentSelected(cmd)
 			if opts.releaseSelected || opts.releasePolicy != "" || opts.collectionDir != "" {
-				for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks", "on-task-regression", "on-incomparable"} {
+				for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks", "on-task-regression", "on-incomparable", "require-complete"} {
 					if cmd.Flags().Changed(flag) {
 						return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected release policy cannot be combined with legacy --%s", flag)}
 					}
@@ -254,6 +260,7 @@ Without explicit policy selection all default gate behavior/exits above remain.`
 		"Policy when a task passed in baseline and did not pass in current: allow|warn|fail.")
 	f.StringVar(&opts.onIncomparable, "on-incomparable", opts.onIncomparable,
 		"Policy when eval_name, skill, model_id or runs_per_test differ: allow|warn|fail (allow skips the check).")
+	f.BoolVar(&opts.requireComplete, "require-complete", false, "Reject operational errors, incomplete candidate execution, or unavailable trial coverage.")
 	f.StringVarP(&opts.format, "format", "f", opts.format,
 		"Output format: human|json|markdown|github-actions.")
 
@@ -342,14 +349,15 @@ func isValidPolicy(p string) bool {
 // final exit code. It does not perform any I/O.
 func buildGateReport(opts *gateOptions, baseline, current *models.EvaluationOutcome) *GateReport {
 	r := &GateReport{
-		BaselineFile:     opts.baselinePath,
-		CurrentFile:      opts.currentPath,
-		BaselinePassRate: baseline.Digest.SuccessRate,
-		CurrentPassRate:  current.Digest.SuccessRate,
-		MaxRegressionPct: opts.maxRegressionPct,
-		GoldenMustPass:   opts.goldenMustPass,
-		OnNewTasks:       opts.onNewTasks,
-		OnRemovedTasks:   opts.onRemovedTasks,
+		OperationalCompleteness: assessGateCompleteness(opts.requireComplete, current),
+		BaselineFile:            opts.baselinePath,
+		CurrentFile:             opts.currentPath,
+		BaselinePassRate:        baseline.Digest.SuccessRate,
+		CurrentPassRate:         current.Digest.SuccessRate,
+		MaxRegressionPct:        opts.maxRegressionPct,
+		GoldenMustPass:          opts.goldenMustPass,
+		OnNewTasks:              opts.onNewTasks,
+		OnRemovedTasks:          opts.onRemovedTasks,
 	}
 
 	r.PassRateDelta = r.CurrentPassRate - r.BaselinePassRate
@@ -452,11 +460,13 @@ func buildGateReport(opts *gateOptions, baseline, current *models.EvaluationOutc
 }
 
 // decideGateOutcome sets the exit code and outcome. Order matters:
-// golden > incomparable > aggregate regression > task regression > task-set.
+// golden > completeness > incomparable > aggregate regression > task regression > task-set.
 func decideGateOutcome(r *GateReport, opts *gateOptions) {
 	switch {
 	case opts.goldenMustPass && len(r.GoldenFailures) > 0:
 		r.ExitCode, r.Outcome = GateExitGoldenFailure, gateOutcomeGoldenFailure
+	case r.OperationalCompleteness != nil && r.OperationalCompleteness.Status != gateComplete:
+		r.ExitCode, r.Outcome = GateExitRegression, r.OperationalCompleteness.Status
 	case opts.onIncomparable == gatePolicyFail && r.Comparability != nil && r.Comparability.Status == gateIncomparable:
 		r.ExitCode, r.Outcome = GateExitRegression, gateOutcomeIncomparable
 	case r.RegressionExceeds:
@@ -683,6 +693,9 @@ func renderGateHuman(out io.Writer, r *GateReport) {
 	fprintln(out)
 	renderTaskRegressionsHuman(out, r)
 	renderComparabilityHuman(out, r)
+	if c := r.OperationalCompleteness; c != nil {
+		fprintf(out, "  operational completeness: %s\n", c.description())
+	}
 
 	if len(r.NewTasks) > 0 {
 		fprintf(out, "  new tasks (%s): %s\n", r.OnNewTasks, strings.Join(r.NewTasks, ", "))
@@ -770,6 +783,9 @@ func renderGateMarkdown(out io.Writer, r *GateReport) {
 	}
 	renderTaskRegressionsMarkdown(out, r)
 	renderComparabilityMarkdown(out, r)
+	if c := r.OperationalCompleteness; c != nil {
+		fprintf(out, "\n- Operational completeness: %s\n", c.description())
+	}
 
 	if len(r.NewTasks) > 0 {
 		fprintf(out, "\n- New tasks (policy `%s`): %s\n", r.OnNewTasks, mdCodeList(r.NewTasks))
@@ -869,6 +885,13 @@ func renderGateGitHubActions(out io.Writer, r *GateReport) {
 	}
 	renderTaskRegressionsGitHubActions(out, r)
 	renderComparabilityGitHubActions(out, r)
+	if c := r.OperationalCompleteness; c != nil {
+		level := "notice"
+		if c.Status != gateComplete {
+			level = "error"
+		}
+		fprintf(out, "::%s title=Waza operational completeness::%s\n", level, c.description())
+	}
 	for _, w := range r.Warnings {
 		fprintf(out, "::warning title=Waza gate::%s\n", sanitizeGHA(w))
 	}
