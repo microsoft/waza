@@ -60,6 +60,11 @@ extra-key view; this preserves its value types when the canonical event alone
 cannot reveal them. Conflicting fields or projections, competing aliases, and
 duplicate identities stop grading rather than producing a score. Explicit
 free-form or array arguments have no named keys, matching the live decoder.
+Live capture retains each start even when the SDK reuses a tool call ID, so
+argument checks consuming that ID produce an error regardless of start order,
+both during the run and when regraded. Completions are assigned to the earliest
+still-open start with that ID; overlapping duplicates make that assignment
+ambiguous, not proof of which call completed.
 For a live call with null or omitted arguments, an empty recorded projection
 and its matching tool event establish that no named arguments were supplied.
 Historical results can use supported typed fields and unambiguous string extras;

@@ -17,7 +17,7 @@ func effRun(in, out, durationMs int, credits *float64, calls int, failed ...bool
 	run.Usage = &models.UsageStats{InputTokens: in, OutputTokens: out, AICredits: credits, Provider: "copilot"}
 	run.SessionDigest = models.SessionDigest{ToolCallCount: calls, SessionID: "actor"}
 	for _, f := range failed {
-		run.ToolEvents = append(run.ToolEvents, models.ToolEvent{Success: !f})
+		run.ToolEvents = append(run.ToolEvents, models.ToolEvent{Success: !f, Error: map[bool]string{true: "boom"}[f]})
 	}
 	return run
 }
@@ -25,11 +25,11 @@ func effRun(in, out, durationMs int, credits *float64, calls int, failed ...bool
 func TestPairEfficiency_ZeroMissingAndMixedAvailability(t *testing.T) {
 	credits := 0.2
 	candidate := effRun(100, 50, 900, &credits, 2, false, true)
-	baseline := effRun(200, 50, 0, nil, 0)
+	baseline := effRun(200, 0, 0, nil, 0)
 	baseline.DurationUnavailable = true
 
 	eff := pairEfficiency(&candidate, &baseline, false)
-	assert.Equal(t, map[string]string{"ai_credits": effNotReported, "duration_ms": effNotReported}, eff.Unavailable)
+	assert.Equal(t, map[string]string{"ai_credits": effNotReported, "duration_ms": effNotReported, "output_tokens": effNotReported}, eff.Unavailable, "a missing output count is not a measured zero")
 	in := eff.Measures["input_tokens"]
 	assert.Equal(t, -100.0, in.Delta)
 	require.NotNil(t, in.RelativeDelta)
@@ -55,8 +55,12 @@ func TestPairEfficiency_UnavailableReasons(t *testing.T) {
 			return false
 		}, "input_tokens", effGraderSharedSession},
 		"incomplete events": {func(c, _ *models.RunResult) bool { c.SessionDigest.ToolCallCount = 3; return false }, "tool_errors", effIncompleteToolEvent},
-		"retried":           {func(_, b *models.RunResult) bool { b.Attempts = 2; return false }, "tool_calls", effRetried},
-		"cached":            {func(_, _ *models.RunResult) bool { return true }, "duration_ms", effCached},
+		"start without completion": {func(c, _ *models.RunResult) bool {
+			c.ToolEvents[0] = models.ToolEvent{ToolName: "bash"}
+			return false
+		}, "tool_errors", effIncompleteToolEvent},
+		"retried": {func(_, b *models.RunResult) bool { b.Attempts = 2; return false }, "tool_calls", effRetried},
+		"cached":  {func(_, _ *models.RunResult) bool { return true }, "duration_ms", effCached},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate, baseline := effRun(10, 5, 100, nil, 1, false), effRun(10, 5, 100, nil, 1, false)
@@ -103,4 +107,21 @@ func TestSkillImpactEfficiency_TaskAndEvalSummaries(t *testing.T) {
 	assert.Equal(t, "    efficiency: input_tokens Δ +0 (+0.0%) · output_tokens Δ +0 (+0.0%) · duration_ms Δ +0 (+0.0%) · tool_calls Δ +0 (+0.0%) · tool_errors Δ +0 · ai_credits unavailable", lines[1])
 	assert.True(t, strings.HasPrefix(lines[2], "Paired trials: 3/4 pairs complete (1 incomplete"), lines[2])
 	assert.Equal(t, "efficiency: input_tokens Δ -50 (-28.6%) · output_tokens Δ +0 (+0.0%) · duration_ms Δ +0 (+0.0%) · tool_calls Δ +0 (+0.0%) · tool_errors Δ +0 · ai_credits unavailable", lines[3])
+}
+
+func TestRefreshSkillImpactEfficiency_UsesShutdownUsage(t *testing.T) {
+	candidate, baseline := effRun(0, 0, 100, nil, 0), effRun(0, 0, 100, nil, 0)
+	merged := mergeTrials(t, 1, false, [][]models.RunResult{{candidate}}, [][]models.RunResult{{baseline}})
+	trials := merged.TestOutcomes[0].SkillImpact.Trials
+	require.Equal(t, effNotReported, trials.Pairs[0].Efficiency.Unavailable["input_tokens"])
+
+	credits := 1.5
+	merged.TestOutcomes[0].Runs[0].Usage = &models.UsageStats{InputTokens: 120, OutputTokens: 30, AICredits: &credits, Provider: "copilot"}
+	merged.BaselineOutcome.TestOutcomes[0].Runs[0].Usage = &models.UsageStats{InputTokens: 200, OutputTokens: 30, AICredits: &credits, Provider: "copilot"}
+	RefreshSkillImpactEfficiency(merged)
+	assert.Equal(t, -80.0, trials.Pairs[0].Efficiency.Measures["input_tokens"].Delta)
+	assert.Empty(t, trials.Pairs[0].Efficiency.Unavailable)
+	assert.Equal(t, -80.0, trials.Summary.Efficiency.Measures["input_tokens"].MeanDelta)
+	assert.Empty(t, trials.Summary.Efficiency.Unavailable)
+	assert.Equal(t, -80.0, merged.SkillImpactSummary.Efficiency.Measures["input_tokens"].MeanDelta, "eval summary is refreshed too")
 }

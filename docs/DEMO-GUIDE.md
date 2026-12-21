@@ -758,8 +758,10 @@ echo "🖥️  Start without auto-opening browser:"
 - Sortable spec, model, task count, tokens, AI Credits, duration, and timestamp
 - Click a row to view detailed results
 - Filter by date range or status
+- **Export CSV** keeps unrounded durations in seconds and pass rates as numeric fractions
 
 **Run Detail**
+- **Export CSV** keeps task and grader scores as numbers and includes the full run ID in the filename
 - The **Trial Pass Rate** column shows recorded pass-rate estimates, Wilson intervals, and passed/total trial counts when available; the bootstrap interval remains under **W. Score**
 - **Recorded reliability** shows the suite success-rate interval and pass^k estimates (all k trials pass, averaged over tasks); missing fields show **Not assessed**, not zero or inferred success
 - These intervals describe the recorded run, not statistical significance between runs

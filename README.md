@@ -1023,7 +1023,7 @@ Run an evaluation benchmark from a spec file.
 | `--output <file>` | `-o` | Save results to JSON |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
-| `--transcript-dir <dir>` | | Save per-task transcript JSON files |
+| `--transcript-dir <dir>` | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--task <glob>` | | Filter tasks by name/ID pattern (repeatable) |
 | `--parallel` | | Run tasks concurrently |
 | `--workers <n>` | | Concurrent workers (default: auto, requires `--parallel`) |
@@ -1189,6 +1189,8 @@ release policy, `gate` also lists tasks that regressed from passed in every
 output format (`--on-task-regression allow|warn|fail`, default `allow`) and
 reports when the baseline and current results differ in eval name, skill,
 model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Use `--require-complete` to reject operational errors, incomplete execution,
+or unavailable trial coverage in the candidate even when its pass rate holds.
 Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected
@@ -1835,6 +1837,8 @@ Cache hits retain historical task diagnostics but do not contribute historical c
 Dashboard evaluation-level token and request totals, along with legacy cost API fields, use the same current-evaluation scope. Individual cached task rows retain their historical diagnostics.
 
 A run total is unavailable if any contributing session lacks final credits, and each model total is unavailable if its contributing credits or model attribution are incomplete. Reporting uses the pinned Go SDK's typed API; legacy artifacts and runtimes without metrics show `—` instead of an estimate. The KPI averages only complete reporting runs; trends visibly count unavailable runs. Display preserves up to nine fractional digits, and CSV preserves the numeric API value (empty when unavailable). Estimated USD is not shown on primary dashboard billing surfaces; legacy cost fields remain in the API for compatibility.
+
+Dashboard CSV exports also keep unrounded durations in seconds and numeric pass rates and scores instead of rounded percentages. Run-detail filenames include the full run ID.
 
 Storage-backed dashboard listings preserve outcome usage rather than relying on metadata-only summaries. Azure Blob listings use known blob paths and bounded concurrent downloads, avoiding a repeated container scan for each run; storage errors surface explicitly instead of yielding partial billing summaries.
 

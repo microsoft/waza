@@ -316,7 +316,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--interpret` | | bool | false | Print optional interpretation with per-trial scoped requirement observations/evidence metadata when present; legacy no-metadata text is unchanged and malformed evidence is withheld. |
 | `--skip-graders` | | bool | false | Skip grading (execution only); grade later with `waza grade` |
 | `--no-skills` | | bool | false | Disable all skill loading; scenario required skills cannot be satisfied |
-| `--transcript-dir` | | string | | Save per-task transcript JSON files |
+| `--transcript-dir` | | string | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--no-cache` | | bool | false | Explicitly disable result caching |
 | `--keep-workspace` | | bool | false | Preserve temp workspaces after execution for debugging |
 | `--auto-file-issue` | | bool | false | Auto-file or update a GitHub issue for failing runs (requires `gh` and `GITHUB_REPOSITORY`) |
@@ -1094,6 +1094,7 @@ waza gate --baseline baseline.json --current results.json [flags]
 | `--on-removed-tasks` | `warn` | Policy when baseline has tasks not in current: `allow`, `warn`, `fail`. |
 | `--on-task-regression` | `allow` | Policy when a task passed in the baseline and did not pass in current: `allow`, `warn`, `fail`. Regressed tasks are listed under every policy. |
 | `--on-incomparable` | `warn` | Policy when `eval_name`, `skill`, `model_id` or `runs_per_test` differ between the two files: `allow` (skip the check), `warn`, `fail`. |
+| `--require-complete` | `false` | Reject operational errors, incomplete execution, or unavailable trial coverage in the candidate. Ordinary gates only. |
 | `--format` | `human` | Output format: `human`, `json`, `markdown`, `github-actions`. |
 | `--release-policy` | _(off)_ | Explicit independently versioned fixed-design policy assessment; selected nonpass exits `1`. |
 | `--collection-dir` | _(unset)_ | New paired collection, required with `--release-policy`; no historical adoption or resume. |
@@ -1105,7 +1106,7 @@ waza gate --baseline baseline.json --current results.json [flags]
 | `--baseline-accept-review-source`, `--candidate-accept-review-source` | _(unset)_ | Explicit per-arm acceptance of each supplied current review source, not authenticated human review. |
 
 The default exit matrix below is unchanged. Explicit policy mode cannot be
-combined with legacy baseline/current/threshold/golden/task-set flags. It emits
+combined with ordinary baseline/current/threshold/golden/task-set/completeness flags. It emits
 separate compatibility, completeness, assurance, golden, billing, statistical
 and operational states. Missing required golden evidence, unavailable final
 billing, missing assurance and an inconclusive comparison are not the same
@@ -1127,13 +1128,28 @@ paid validation is selected; old executables reject new command/unknown flags.
 | Code | Meaning |
 |------|---------|
 | `0` | Pass — within thresholds and policies. |
-| `1` | Regression — success rate dropped beyond `--max-regression-pct`, or a task-set, `--on-task-regression` or `--on-incomparable` policy set to `fail` triggered. The JSON `outcome` is `regression`, `task_regression` or `incomparable`. |
+| `1` | Regression (`regression`, `task_regression` or `incomparable`) or candidate execution rejected by `--require-complete`. |
 | `2` | Golden failure — at least one task marked `golden: true` did not pass in `--current`. Takes precedence over regression. |
 | `3` | Config error — invalid flags, missing files, or unparseable JSON. |
 
-When several conditions apply, the outcome follows this order: golden failure,
+When several conditions apply, the outcome follows this order: golden failure, operational completeness,
 incomparable (with `--on-incomparable fail`), aggregate regression, task
 regression (with `--on-task-regression fail`), then task-set `fail` policies.
+
+### Operational completeness
+
+`--require-complete` checks the current result's main evaluation, not the
+historical reference or nested baseline. A completed failing trial is still
+quality evidence. An error (including a recorded trigger error), skipped work,
+empty results, an interrupted result, or a gap in a task's declared trial slots
+cannot pass. Missing trial counts or records are unavailable, not inferred.
+The check does not prove that the expected task inventory ran or that cached trials are fresh.
+
+JSON `operational_completeness` reports `status`, reason codes when applicable,
+`observed_tasks` and `observed_trials` (recorded rows), and
+`expected_trials_per_task` when known. Status is `complete`, `operational_failure`,
+`incomplete_execution`, or `completeness_unavailable`. The latter three reject
+the candidate in that order; an enforced golden failure still exits `2`.
 
 ### Per-task regressions
 
@@ -2768,13 +2784,13 @@ Each complete pair (including pairwise-judged tasks) also records `efficiency`: 
 
 | Measure | Unit | Source | Unavailable reason |
 |---|---|---|---|
-| `input_tokens`, `output_tokens` | tokens | actor-session SDK usage | `not_reported` (no usage, or both token counts 0), `grader_shared_session`, `provider_differs` |
+| `input_tokens`, `output_tokens` | tokens | actor-session SDK usage | `not_reported` (no usage, or that count is 0), `grader_shared_session`, `provider_differs` |
 | `ai_credits` | AI credits | provider-reported actor-session usage | `not_reported`, `grader_shared_session`, `provider_differs` |
 | `duration_ms` | ms | run wall clock | `not_reported` |
 | `tool_calls` | calls | `session_digest.tool_call_count` | none |
-| `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count) |
+| `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count, or a call has no recorded completion) |
 
-Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. `skill_impact_summary.efficiency` has the same shape: `pairs` and `unavailable` count every task's pairs, while means, deltas and SD weight each task's means equally. The console prints an `efficiency:` line under each `trials:` line and under `Paired trials`, giving each measure's mean delta and relative change and naming unavailable measures. Efficiency never changes quality scores, verdicts or exit codes.
+Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. `skill_impact_summary.efficiency` has the same shape: `pairs` and `unavailable` count every task's pairs, while means, deltas and SD weight each task's means equally. The console prints an `efficiency:` line under each `trials:` line and under `Paired trials`, giving each measure's mean delta and relative change and naming unavailable measures. Efficiency is recomputed after the engine shuts down, so final session usage is used. Efficiency never changes quality scores, verdicts or exit codes.
 
 ### prompt Grader with Pairwise Mode
 

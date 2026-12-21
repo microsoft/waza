@@ -3114,7 +3114,7 @@
     {
       "file": "internal/orchestration/tool_events.go",
       "function": "buildToolEvents",
-      "complexity": 20
+      "complexity": 19
     },
     {
       "file": "internal/orchestration/workspace_capture_test.go",
