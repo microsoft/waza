@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -447,7 +448,9 @@ graders:
 					{Data: &copilot.SessionIdleData{}},
 				}, nil
 			}}
-			outcome, err := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), client.Engine()).RunBenchmark(t.Context())
+			engine := client.Engine()
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.WithoutCancel(t.Context()))) })
+			outcome, err := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine).RunBenchmark(t.Context())
 			require.NoError(t, err)
 			require.Len(t, outcome.TestOutcomes, 1)
 			require.Len(t, outcome.TestOutcomes[0].Runs, 1)
@@ -488,6 +491,60 @@ graders:
 			require.True(t, saved.Validations["rejected_adjacent_limit"].Passed)
 		})
 	}
+}
+
+func TestGradeCommand_RejectsCapturedDuplicateToolCallIDs(t *testing.T) {
+	dir := t.TempDir()
+	specPath := gradeSpec(t, dir, minimalSpec)
+	const task = `id: duplicate-tool-start
+name: Duplicate tool start
+inputs:
+  prompt: Call search.
+`
+	writeTaskFile(t, dir, "task.yaml", task)
+	spec, err := models.LoadEvalSpec(specPath)
+	require.NoError(t, err)
+	spec.Config.EngineType = "copilot-sdk"
+	client := &copilotfake.Client{Send: func(*copilot.CreateSessionOptions, copilot.MessageOptions) ([]copilot.SessionEvent, error) {
+		return []copilot.SessionEvent{
+			{Data: &copilot.ToolExecutionStartData{ToolCallID: "c1", ToolName: "search", Arguments: map[string]any{"query": "auth"}}},
+			{Data: &copilot.ToolExecutionStartData{ToolCallID: "c1", ToolName: "other", Arguments: map[string]any{}}},
+			{Data: &copilot.AssistantMessageData{Content: "done"}},
+			{Data: &copilot.SessionIdleData{}},
+		}, nil
+	}}
+	engine := client.Engine()
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.WithoutCancel(t.Context()))) })
+	outcome, err := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine).RunBenchmark(t.Context())
+	require.NoError(t, err)
+	results := gradeResultsFile(t, dir, outcome)
+	captured, err := models.LoadEvaluationOutcome(results)
+	require.NoError(t, err)
+	require.Len(t, captured.TestOutcomes, 1)
+	require.Len(t, captured.TestOutcomes[0].Runs, 1)
+	source := captured.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusPassed, source.Status)
+	require.Empty(t, source.ErrorMsg)
+	require.Len(t, source.SessionDigest.ToolCalls, 2)
+	require.Len(t, source.ToolEvents, 2)
+	require.Equal(t, []string{"search", "other"}, []string{source.SessionDigest.ToolCalls[0].Name, source.SessionDigest.ToolCalls[1].Name})
+	require.Equal(t, []string{"search", "other"}, []string{source.ToolEvents[0].ToolName, source.ToolEvents[1].ToolName})
+
+	writeTaskFile(t, dir, "task.yaml", task+`graders:
+  - name: reject_query
+    type: tool_constraint
+    config:
+      reject_tools:
+        - tool: ^search$
+          args:
+            query:
+              equals: auth
+`)
+	output := filepath.Join(dir, "regraded.json")
+	summary, err := executeGrade(t, specPath, "--results", results, "--output", output)
+	require.ErrorContains(t, err, `duplicate digest tool call ID "c1"`)
+	require.NotContains(t, summary, `"overall_score"`)
+	require.NoFileExists(t, output)
 }
 
 func TestGradeCommand_ToolCallsExpectArgsUsesToolEventsFromResults(t *testing.T) {

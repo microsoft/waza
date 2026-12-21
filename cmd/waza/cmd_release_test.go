@@ -223,11 +223,11 @@ func TestSelectedReleasePolicyExitBoundary(t *testing.T) {
 }
 
 func TestSelectedReleaseCannotSilentlyIgnoreLegacyFlags(t *testing.T) {
-	for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks"} {
+	for _, flag := range []string{"baseline", "current", "max-regression-pct", "golden-must-pass", "on-new-tasks", "on-removed-tasks", "require-complete"} {
 		t.Run(flag, func(t *testing.T) {
 			cmd := newGateCommand()
 			value := "unused"
-			if flag == "golden-must-pass" {
+			if flag == "golden-must-pass" || flag == "require-complete" {
 				value = "false"
 			}
 			if flag == "max-regression-pct" {

@@ -937,11 +937,13 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 			return nil, fmt.Errorf("baseline mismatch: task %q present in skills-enabled but not baseline", testID)
 		}
 
+		_, pairwise := r.pairwiseTaskIDs[testID]
 		withTo.SkillImpact = computeSkillImpact(withTo, withoutTo)
-		if _, pairwise := r.pairwiseTaskIDs[testID]; pairwise {
+		withTo.SkillImpact.Trials = pairSkillImpactTrials(withTo, withoutTo, r.cfg.Spec().Config.TrialsPerTask, pairwise)
+		if pairwise {
 			summary := summarizePairwiseJudgments(withTo)
 			if summary == nil {
-				if hasOperationalError(withTo) {
+				if withTo.HasOperationalError() {
 					continue
 				}
 				return nil, fmt.Errorf("expected pairwise grader result missing for task %q", testID)
@@ -964,18 +966,6 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 	withSkills.IsBaseline = true
 	withSkills.BaselineOutcome = withoutSkills
 	return withSkills, nil
-}
-
-func hasOperationalError(outcome *models.TestOutcome) bool {
-	if outcome.Status == models.StatusError {
-		return true
-	}
-	for _, run := range outcome.Runs {
-		if run.Status == models.StatusError {
-			return true
-		}
-	}
-	return false
 }
 
 // computeSkillImpact calculates per-task impact metric

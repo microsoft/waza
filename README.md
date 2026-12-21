@@ -1023,7 +1023,7 @@ Run an evaluation benchmark from a spec file.
 | `--output <file>` | `-o` | Save results to JSON (missing parent directories are created) |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
-| `--transcript-dir <dir>` | | Save per-task transcript JSON files |
+| `--transcript-dir <dir>` | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--task <glob>` | | Filter tasks by name/ID pattern (repeatable) |
 | `--parallel` | | Run tasks concurrently |
 | `--workers <n>` | | Concurrent workers (default: auto, requires `--parallel`) |
@@ -1189,6 +1189,8 @@ release policy, `gate` also lists tasks that regressed from passed in every
 output format (`--on-task-regression allow|warn|fail`, default `allow`) and
 reports when the baseline and current results differ in eval name, skill,
 model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Use `--require-complete` to reject operational errors, incomplete execution,
+or unavailable trial coverage in the candidate even when its pass rate holds.
 Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected
