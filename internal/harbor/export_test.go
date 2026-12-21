@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -575,6 +576,37 @@ func TestVerifyRejectsSymlinkToVerifierSnapshot(t *testing.T) {
 	}}))
 	require.ErrorContains(t, Verify(context.Background(), path, workspace, reward), "symlinked submission")
 	require.NoFileExists(t, reward)
+}
+
+func TestWorkspaceSkillDirectoriesStatOutcomes(t *testing.T) {
+	workspace := func(t *testing.T, skills string) string {
+		t.Helper()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths:\n  skills: "+skills+"\n"), 0o644))
+		return root
+	}
+
+	missing := workspace(t, "absent")
+	dirs, err := WorkspaceSkillDirectories(missing)
+	require.NoError(t, err)
+	require.Empty(t, dirs)
+
+	notDir := workspace(t, "skills-file")
+	require.NoError(t, os.WriteFile(filepath.Join(notDir, "skills-file"), []byte("x"), 0o644))
+	dirs, err = WorkspaceSkillDirectories(notDir)
+	require.NoError(t, err)
+	require.Empty(t, dirs)
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permission denial is not enforced for this platform or user")
+	}
+	locked := workspace(t, "locked/skills")
+	lockedParent := filepath.Join(locked, "locked")
+	require.NoError(t, os.MkdirAll(filepath.Join(lockedParent, "skills"), 0o755))
+	require.NoError(t, os.Chmod(lockedParent, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(lockedParent, 0o755) })
+	_, err = WorkspaceSkillDirectories(locked)
+	require.ErrorIs(t, err, fs.ErrPermission)
 }
 
 func TestExportResolvesWorkspaceSkillsFromWazaYAML(t *testing.T) {

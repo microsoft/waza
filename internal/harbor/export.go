@@ -479,7 +479,14 @@ func WorkspaceSkillDirectories(specDir string) ([]string, error) {
 		return nil, nil
 	}
 	skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
-	if stat, err := os.Stat(skillsPath); err != nil || !stat.IsDir() {
+	stat, err := os.Stat(skillsPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect workspace skills directory %s: %w", skillsPath, err)
+	}
+	if !stat.IsDir() {
 		return nil, nil
 	}
 	return discovery.SkillDirectories(skillsPath)
