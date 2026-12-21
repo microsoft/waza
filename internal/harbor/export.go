@@ -27,7 +27,8 @@ import (
 
 type Options struct {
 	// EvalSpec optionally supplies the caller's validated effective configuration,
-	// including workspace defaults and immutable locked grader expansions.
+	// including workspace defaults (see ApplyWorkspaceSkillDefaults) and
+	// immutable locked grader expansions. Export does not re-resolve it.
 	// SourceEval/SourceBytes remain original provenance, not runtime overrides.
 	EvalSpec           *models.EvalSpec
 	OutDir             string
@@ -127,7 +128,9 @@ func loadExportSpec(specPath string) (*models.EvalSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := applyWorkspaceSkillDefaults(spec, filepath.Dir(specPath)); err != nil {
+	specDir := filepath.Dir(specPath)
+	defaults := func() ([]string, error) { return workspaceSkillDirectories(specDir) }
+	if err := ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
 		return nil, err
 	}
 	return spec, nil
@@ -441,7 +444,11 @@ func hasLocalSkillFallback(specDir, skillName string) (bool, error) {
 	return false, nil
 }
 
-func applyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string) error {
+// ApplyWorkspaceSkillDefaults appends the workspace skill directories returned
+// by defaults when the eval configures none and copySkills would not fall back
+// to the eval's own skill. Export and `waza run --engine harbor` both use it, so
+// an eval exports the same skills whichever path builds its EvalSpec.
+func ApplyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string, defaults func() ([]string, error)) error {
 	if spec.Config.AllSkillsDisabled() || len(spec.Config.SkillPaths) > 0 ||
 		(spec.Scenario != "" && strings.TrimSpace(spec.SkillName) == "") {
 		return nil
@@ -453,22 +460,27 @@ func applyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string) error {
 	if hasLocal {
 		return nil
 	}
-	cfg, err := projectconfig.Load(specDir)
+	skillFolders, err := defaults()
 	if err != nil {
 		return err
 	}
+	spec.Config.SkillPaths = append(spec.Config.SkillPaths, skillFolders...)
+	return nil
+}
+
+func workspaceSkillDirectories(specDir string) ([]string, error) {
+	cfg, err := projectconfig.Load(specDir)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.Dir == "" {
-		return nil
+		return nil, nil
 	}
 	skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
-	if stat, err := os.Stat(skillsPath); err == nil && stat.IsDir() {
-		skillFolders, err := discovery.SkillDirectories(skillsPath)
-		if err != nil {
-			return err
-		}
-		spec.Config.SkillPaths = append(spec.Config.SkillPaths, skillFolders...)
+	if stat, err := os.Stat(skillsPath); err != nil || !stat.IsDir() {
+		return nil, nil
 	}
-	return nil
+	return discovery.SkillDirectories(skillsPath)
 }
 
 func copySkills(spec *models.EvalSpec, task *models.TestCase, base, dest, out string, privateAssets ...fs.FileInfo) error {
