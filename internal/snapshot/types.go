@@ -373,7 +373,7 @@ func (s *Snapshot) RecordedValidationScore(name string) (float64, bool) {
 func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	var header struct {
 		SchemaVersion  string            `json:"schemaVersion"`
-		Kind           string            `json:"kind"`
+		Kind           json.RawMessage   `json:"kind"`
 		Evidence       json.RawMessage   `json:"evidence"`
 		WorkspaceFiles []json.RawMessage `json:"workspaceFiles"`
 	}
@@ -385,8 +385,8 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 			return nil, fmt.Errorf("snapshot %s: %w", source, err)
 		}
 	}
-	if header.Kind != "" && header.Kind != Kind {
-		return nil, fmt.Errorf("snapshot %s: kind %q is not %q", source, header.Kind, Kind)
+	if err := validateSnapshotKind(header.Kind); err != nil {
+		return nil, fmt.Errorf("snapshot %s: %w", source, err)
 	}
 
 	version := header.SchemaVersion
@@ -412,11 +412,59 @@ func ParseSnapshot(data []byte, source string) (*Snapshot, error) {
 	if snap.SchemaVersion == "" {
 		snap.SchemaVersion = version
 	}
+	if len(header.Kind) == 0 && !hasLegacySnapshotSignature(data) {
+		return nil, fmt.Errorf("snapshot %s: missing required kind %q", source, Kind)
+	}
 	if snap.Kind == "" {
 		snap.Kind = Kind
 	}
 	snap.rawWorkspaceFiles = header.WorkspaceFiles
 	return &snap, nil
+}
+
+func validateSnapshotKind(raw json.RawMessage) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var kind string
+	if err := json.Unmarshal(raw, &kind); err != nil {
+		return fmt.Errorf("invalid kind: %w", err)
+	}
+	if kind != Kind {
+		return fmt.Errorf("kind %q is not %q", kind, Kind)
+	}
+	return nil
+}
+
+func hasLegacySnapshotSignature(data []byte) bool {
+	// Every snapshot writer since v1.0 emitted these fields without omitempty.
+	// Pointers distinguish missing or null fields from recorded empty values,
+	// and decoding fails when a field has an incompatible JSON type.
+	type object = map[string]json.RawMessage
+	var fields struct {
+		SchemaVersion *string `json:"schemaVersion"`
+		CreatedAt     *string `json:"createdAt"`
+		Task          *struct {
+			TestID *string `json:"testId"`
+		} `json:"task"`
+		Engine *object `json:"engine"`
+		Prompt *struct {
+			Message *string `json:"message"`
+		} `json:"prompt"`
+		Env       *object `json:"env"`
+		Redaction *object `json:"redaction"`
+		Result    *struct {
+			Status *string `json:"status"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(data, &fields) != nil {
+		return false
+	}
+	return fields.SchemaVersion != nil && fields.CreatedAt != nil &&
+		fields.Engine != nil && fields.Env != nil && fields.Redaction != nil &&
+		fields.Task != nil && fields.Task.TestID != nil &&
+		fields.Prompt != nil && fields.Prompt.Message != nil &&
+		fields.Result != nil && fields.Result.Status != nil
 }
 
 func parseVersion(v string) (major, minor int, err error) {

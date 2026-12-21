@@ -104,8 +104,8 @@ func TestSnapshotRejectsHiddenAuthoredJSONAliases(t *testing.T) {
 
 func TestSnapshotNativeJSONKeysPreserveCanonicalCompatibility(t *testing.T) {
 	for _, data := range []string{
-		`{"evidence":null,"futureField":true,"FutureField":false}`,
-		`{"result":{"finalOutput":"native"},"task":{"testId":"task","runNumber":1}}`,
+		`{"kind":"task-snapshot","evidence":null,"futureField":true,"FutureField":false}`,
+		`{"kind":"task-snapshot","result":{"finalOutput":"native"},"task":{"testId":"task","runNumber":1}}`,
 	} {
 		_, err := snapshot.ParseSnapshot([]byte(data), "canonical-native")
 		require.NoError(t, err)
