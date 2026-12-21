@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -425,8 +426,14 @@ func TestCommandProvenanceVerifierBoundsOutputAndPipeDrain(t *testing.T) {
 	require.Zero(t, written)
 	require.Len(t, output.Bytes(), provenanceVerifierMaxIO)
 
+	// The grandchild holds the verifier's stdout until this listener releases
+	// it, so the drain overrun does not depend on how long either process
+	// takes to exit (a race-enabled os.Exit alone sleeps for about a second).
+	release, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = release.Close() })
 	t.Setenv("WAZA_TEST_PROVENANCE_VERIFIER", "1")
-	t.Setenv("WAZA_TEST_VERIFIER_HOLD_PIPE", "1")
+	t.Setenv("WAZA_TEST_VERIFIER_HOLD_PIPE", release.Addr().String())
 	verifier := commandProvenanceVerifier{
 		path:      os.Args[0],
 		args:      []string{"-test.run=TestRunnerAdapterProvenanceVerifierProcessHelper"},
@@ -435,19 +442,30 @@ func TestCommandProvenanceVerifierBoundsOutputAndPipeDrain(t *testing.T) {
 	result := verifier.VerifyProvenance(t.Context(), strings.Repeat("a", 64), json.RawMessage(`{}`))
 	require.Equal(t, "unavailable", result.State)
 	require.Contains(t, result.Detail, "output drain exceeded")
+
+	require.NoError(t, release.SetDeadline(time.Now().Add(provenanceVerifierTimeout)))
+	holder, err := release.Accept()
+	require.NoError(t, err, "the pipe-holding grandchild never connected")
+	require.NoError(t, holder.Close())
 }
 
 func TestRunnerAdapterProvenanceVerifierProcessHelper(t *testing.T) {
 	if os.Getenv("WAZA_TEST_PROVENANCE_VERIFIER") != "1" {
 		return
 	}
-	if os.Getenv("WAZA_TEST_VERIFIER_HOLD_PIPE_CHILD") == "1" {
-		time.Sleep(250 * time.Millisecond)
+	if address := os.Getenv("WAZA_TEST_VERIFIER_HOLD_PIPE_CHILD"); address != "" {
+		// Hold the inherited stdout until the test closes the connection or
+		// its process exits; either ends this read.
+		connection, err := net.Dial("tcp", address)
+		if err != nil {
+			os.Exit(4)
+		}
+		_, _ = io.Copy(io.Discard, connection)
 		os.Exit(0)
 	}
-	if os.Getenv("WAZA_TEST_VERIFIER_HOLD_PIPE") == "1" {
+	if address := os.Getenv("WAZA_TEST_VERIFIER_HOLD_PIPE"); address != "" {
 		child := exec.Command(os.Args[0], "-test.run=TestRunnerAdapterProvenanceVerifierProcessHelper")
-		child.Env = append(os.Environ(), "WAZA_TEST_VERIFIER_HOLD_PIPE_CHILD=1")
+		child.Env = append(os.Environ(), "WAZA_TEST_VERIFIER_HOLD_PIPE_CHILD="+address)
 		child.Stdout = os.Stdout
 		if err := child.Start(); err != nil {
 			os.Exit(3)

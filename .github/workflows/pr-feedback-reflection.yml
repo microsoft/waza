@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       from_tag:
-        description: Optional previous stable tag (defaults to the preceding stable tag)
+        description: Optional previous stable tag (defaults to the newest earlier published stable release)
         required: false
         type: string
 
@@ -27,15 +27,14 @@ jobs:
     name: Admit stable release
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+      github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       to_tag: ${{ steps.tags.outputs.to_tag }}
       from_tag: ${{ steps.tags.outputs.from_tag }}
+      published: ${{ steps.tags.outputs.published }}
     permissions:
-      actions: read
       contents: read
     steps:
       - name: Checkout reflection tooling
@@ -97,18 +96,22 @@ jobs:
             fi
           fi
 
+          if reason="$(bash .github/scripts/release_published.sh "$to_tag")"; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            [ "$status" -eq 1 ] || exit "$status"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping PR feedback reflection: $reason" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           tag_file="$RUNNER_TEMP/stable-tags.txt"
           gh api --paginate "repos/$REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' |
             sed 's#^refs/tags/##' |
             grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
             sort -V > "$tag_file"
           mapfile -t stable_tags < "$tag_file"
-          successful_release_tag_file="$RUNNER_TEMP/successful-release-tags.txt"
-          gh api --paginate \
-            "repos/$REPOSITORY/actions/workflows/release.yml/runs?event=push&status=success&per_page=100" \
-            --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push") | .head_branch' |
-            sed -nE '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/p' |
-            sort -Vu > "$successful_release_tag_file"
           from_tag="$MANUAL_FROM_TAG"
           if [ -n "$from_tag" ]; then
             if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
@@ -141,22 +144,7 @@ jobs:
               exit 1
             fi
           else
-            from_tag="$(node - "$to_tag" "$tag_file" "$successful_release_tag_file" <<'NODE'
-          const fs = require('node:fs');
-          const { precedingSuccessfulReleaseTag } = require('./.github/scripts/pr-feedback-reflection.cjs');
-          const [toTag, stableTagsPath, successfulTagsPath] = process.argv.slice(2);
-          const readTags = (file) => fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean);
-          process.stdout.write(precedingSuccessfulReleaseTag(
-            toTag,
-            readTags(stableTagsPath),
-            readTags(successfulTagsPath),
-          ));
-          NODE
-          )"
-            if [ -z "$from_tag" ]; then
-              echo "::error::Could not find a preceding stable tag with a successful Release run" >&2
-              exit 1
-            fi
+            from_tag="$(bash .github/scripts/preceding_published_release.sh "$to_tag" "$tag_file")"
           fi
           if [[ ! "$from_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
              [ "$from_tag" = "$to_tag" ]; then
@@ -168,6 +156,7 @@ jobs:
   collect:
     name: Collect merged PR feedback
     needs: [admission]
+    if: needs.admission.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:

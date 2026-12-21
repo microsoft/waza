@@ -103,7 +103,7 @@ func (c *client) prepareInstallID(observedAt time.Time) bool {
 	}
 	c.mu.Lock()
 	if !c.idReady {
-		c.installID, c.idReady = id, true
+		c.installID, c.idReady, c.permissionAt = id, true, observedAt
 	}
 	c.mu.Unlock()
 	return true

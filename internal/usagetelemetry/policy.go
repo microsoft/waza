@@ -63,6 +63,10 @@ const (
 	ReasonNotEnabled      = "collection is off by default and has not been enabled"
 )
 
+// ReasonRevocationIncomplete reports a reset-id or disable that left the
+// revoked ID or an unreadable revocation record behind.
+const ReasonRevocationIncomplete = "a `waza telemetry reset-id` or `disable` did not finish; run it again"
+
 // Inputs are the process facts used to resolve policy.
 type Inputs struct {
 	Args         []string
@@ -132,18 +136,12 @@ func Resolve(in Inputs) Policy {
 		// Keep resolving so settings and project denials still reach children.
 		p.Reasons = append(p.Reasons, ReasonDevBuild)
 	}
-	explicitEnable := false
 	if p.settingsPath == "" {
 		p.settingsPath = DefaultSettingsPath()
 	}
-	settings, err := LoadSettings(p.settingsPath)
-	switch {
-	case err != nil:
-		deny(ReasonUserInvalid)
-	case settings.Collection == CollectionDisabled:
-		deny(ReasonUserDisabled)
-	case settings.Collection == CollectionEnabled:
-		explicitEnable = true
+	explicitEnable, reasons := settingsDenials(p.settingsPath)
+	for _, reason := range reasons {
+		deny(reason)
 	}
 	switch projectDenial(in.WorkDir) {
 	case projectDisabled:
@@ -158,6 +156,21 @@ func Resolve(in Inputs) Policy {
 	return p
 }
 
+// settingsDenials reports whether persistent settings explicitly enable
+// collection and the denial reasons they impose.
+func settingsDenials(path string) (bool, []string) {
+	settings, err := LoadSettings(path)
+	switch {
+	case err != nil:
+		return false, []string{ReasonUserInvalid}
+	case settings.Collection == CollectionDisabled:
+		return false, []string{ReasonUserDisabled}
+	case revocationIncomplete(path, settings.InstallationID):
+		return settings.Collection == CollectionEnabled, []string{ReasonRevocationIncomplete}
+	}
+	return settings.Collection == CollectionEnabled, nil
+}
+
 // ResolveProcess resolves policy for the current process and build version.
 func ResolveProcess(args []string, full bool, version string) Policy {
 	wd, err := os.Getwd()
@@ -165,6 +178,45 @@ func ResolveProcess(args []string, full bool, version string) Policy {
 		wd = ""
 	}
 	return Resolve(Inputs{Args: args, WorkDir: wd, Full: full, Version: version})
+}
+
+// processOptOutEnv remembers WAZA_TELEMETRY_OPTOUT as the process received it.
+// RememberProcessEnv records it; a nil value means it was never recorded.
+var processOptOutEnv *string
+
+// RememberProcessEnv records the telemetry environment as this process received
+// it. Call it before Propagate, which may set WAZA_TELEMETRY_OPTOUT=1 so child
+// processes inherit this process's denial. Without the recorded value, a later
+// in-process policy resolution would mistake that propagated value for an
+// opt-out set by the caller (#1479).
+func RememberProcessEnv() {
+	value, present := os.LookupEnv(OptOutEnv)
+	if !present {
+		value = ""
+	}
+	processOptOutEnv = &value
+}
+
+// ResolveProcessEnv resolves policy like ResolveProcess, except that
+// WAZA_TELEMETRY_OPTOUT is read as it was when RememberProcessEnv ran, before
+// this process propagated its own denial. Every other input comes from the
+// current process. `waza telemetry status` uses it so it never lists an
+// environment opt-out the caller did not set.
+func ResolveProcessEnv(args []string, full bool, version string) Policy {
+	wd, err := os.Getwd()
+	if err != nil {
+		wd = ""
+	}
+	in := Inputs{Args: args, WorkDir: wd, Full: full, Version: version}
+	if original := processOptOutEnv; original != nil {
+		in.Getenv = func(name string) string {
+			if name == OptOutEnv {
+				return *original
+			}
+			return os.Getenv(name)
+		}
+	}
+	return Resolve(in)
 }
 
 // releaseBuild reports whether version is a plain X.Y.Z release stamp.
