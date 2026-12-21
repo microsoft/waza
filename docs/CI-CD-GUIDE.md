@@ -317,8 +317,22 @@ visible. Git reads attributes from the empty tree rather than the checkout,
 so no repository content beyond the bound commits and the snapshot script
 whose blob the publisher pins can change the patch bytes; runner state such
 as the Git version is outside that pin. A whole-function patch over 96 KiB
-falls back, with a notice, to the 3-line-context patch; the reviewer rejects
-a patch still over 96 KiB or LFS pointer changes. An incomplete review and a
+falls back, with a notice, to the 3-line-context patch. If that is still over
+96 KiB and the PR changes `package-lock.json`, `npm-shrinkwrap.json` or
+`go.sum`, those files' hunks are replaced by a `waza-lockfile-summary-v1`
+section built from the base and test-merge blobs. Each record is JSON: every
+changed lockfile value, with conventional registry tarball URLs shown as
+their host and integrity truncated. `!` records flag a non-conventional or
+re-hosted resolved URL, missing integrity, an integrity change without a
+version or URL change, a new install script, a file mode change, and a
+changed `go.sum` hash for one module version. A patch still over 96 KiB, or a
+lockfile that cannot be summarized (npm lockfile v1, an unrecognized or
+duplicated `go.sum` line), fails the job with an `Independent review
+oversize` error. That route is to split the PR into a
+[stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
+lane stays limited to CODEOWNERS paths. The published check for that attempt
+still reads "No eligible verdict"; the run link shows the oversize error. The
+reviewer rejects LFS pointer changes. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the

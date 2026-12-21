@@ -20,6 +20,7 @@ const PR_SIZE_LIMIT = 400;
 const MAX_STACK_LAYERS = 8;
 const STACK_PLAN = '<!-- waza-stack-plan:v1 -->';
 const STACK_DEFERRED = '<!-- waza-stack-deferred:v1 -->';
+const MENTION = /(?:^|\W)@[a-z\d]/i;
 
 // Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
 function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
@@ -165,7 +166,7 @@ async function gatingScopeHeld(github, number, issueLabels) {
 }
 
 function bodyText(text, max) {
-  if (typeof text !== 'string' || !text.trim() || text.length > max || /<!--|(?:^|\s)@[a-z\d-]+|<\s*\/?\s*[a-z]/i.test(text)) {
+  if (typeof text !== 'string' || !text.trim() || text.length > max || MENTION.test(text) || /<!--|<\s*\/?\s*[a-z]/i.test(text)) {
     throw new Error('Invalid generated text (empty, oversized, mention, or HTML).');
   }
   return text.trim();
@@ -381,7 +382,7 @@ function sizeProblem(size, ready) {
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
     return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
   }
-  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]|@[a-z\d]/i.test(layer.title) ||
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]/.test(layer.title) || MENTION.test(layer.title) ||
       !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
     return `each stack layer needs a one-line title without mentions and at most ${PR_SIZE_LIMIT} lines`;
   }
