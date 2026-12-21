@@ -264,13 +264,16 @@ func TestHarborRunAndExportResolveSameWorkspaceSkills(t *testing.T) {
 	t.Chdir(root)
 	originalFactory := newHarborEngine
 	t.Cleanup(func() { newHarborEngine = originalFactory; newRunCommand() })
-	for _, tc := range []struct{ name, eval, want string }{
-		{"workspace skills", filepath.Join("evals", "demo-skill", "eval.yaml"), "demo-skill"},
-		{"adjacent skill", filepath.Join("tools", "local-demo", "eval.yaml"), "local-demo"},
-		{"nested child skill", filepath.Join("tools", "local", "eval.yaml"), "local"},
-		{"unnamed eval", filepath.Join("tools", "local", "eval-unnamed.yaml"), "demo-skill"},
+	outside := t.TempDir()
+	for _, tc := range []struct{ name, cwd, eval, want string }{
+		{"workspace skills", root, filepath.Join("evals", "demo-skill", "eval.yaml"), "demo-skill"},
+		{"adjacent skill", root, filepath.Join("tools", "local-demo", "eval.yaml"), "local-demo"},
+		{"nested child skill", root, filepath.Join("tools", "local", "eval.yaml"), "local"},
+		{"unnamed eval", root, filepath.Join("tools", "local", "eval-unnamed.yaml"), "demo-skill"},
+		{"eval outside cwd workspace", outside, filepath.Join("evals", "demo-skill", "eval.yaml"), "demo-skill"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(tc.cwd)
 			eval := filepath.Join(root, tc.eval)
 			reached := errors.New("batch reached")
 			var captured harbor.Options

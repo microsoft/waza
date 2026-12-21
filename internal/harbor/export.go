@@ -129,7 +129,7 @@ func loadExportSpec(specPath string) (*models.EvalSpec, error) {
 		return nil, err
 	}
 	specDir := filepath.Dir(specPath)
-	defaults := func() ([]string, error) { return workspaceSkillDirectories(specDir) }
+	defaults := func() ([]string, error) { return WorkspaceSkillDirectories(specDir) }
 	if err := ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
 		return nil, err
 	}
@@ -468,7 +468,9 @@ func ApplyWorkspaceSkillDefaults(spec *models.EvalSpec, specDir string, defaults
 	return nil
 }
 
-func workspaceSkillDirectories(specDir string) ([]string, error) {
+// WorkspaceSkillDirectories returns the skill directories under paths.skills of
+// the .waza.yaml workspace that contains specDir.
+func WorkspaceSkillDirectories(specDir string) ([]string, error) {
 	cfg, err := projectconfig.Load(specDir)
 	if err != nil {
 		return nil, err

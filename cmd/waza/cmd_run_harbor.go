@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/microsoft/waza/internal/harbor"
@@ -82,13 +83,43 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 }
 
 // prepareHarborSkills applies workspace skill defaults with the same rule as
-// harbor export, then validates the resulting skill configuration.
+// harbor export, then validates the resulting skill configuration. The eval's
+// own workspace skills are added to the run's defaults so an eval run from
+// another workspace still packages the skills export would.
 func prepareHarborSkills(spec *models.EvalSpec, specDir string, defaultSkills []string) error {
-	defaults := func() ([]string, error) { return defaultSkills, nil }
+	defaults := func() ([]string, error) {
+		workspace, err := harbor.WorkspaceSkillDirectories(specDir)
+		if err != nil {
+			return nil, err
+		}
+		return mergeSkillDirectories(defaultSkills, workspace), nil
+	}
 	if err := harbor.ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
 		return err
 	}
 	return orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, specDir)
+}
+
+func mergeSkillDirectories(first, second []string) []string {
+	merged := slices.Clone(first)
+	seen := make(map[string]bool, len(first)+len(second))
+	for _, dir := range first {
+		seen[skillDirectoryKey(dir)] = true
+	}
+	for _, dir := range second {
+		if key := skillDirectoryKey(dir); !seen[key] {
+			seen[key] = true
+			merged = append(merged, dir)
+		}
+	}
+	return merged
+}
+
+func skillDirectoryKey(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return filepath.Clean(dir)
 }
 
 func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string) (_ *models.EvaluationOutcome, resultErr error) {
