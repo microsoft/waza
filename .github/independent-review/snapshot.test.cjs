@@ -235,7 +235,7 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   assert.doesNotMatch(diff, /^diff --git a\/(?:package-lock\.json|go\.sum|:\(glob\))/m);
   for (const record of [
     `== ${JSON.stringify(magic)}`, `["+","node_modules/hidden",{"version":"6.6.6","resolved":"conventional tarball on registry.npmjs.org","integrity":"${short('hidden', '6.6.6')}"}]`,
-    '== "go.sum"', '! ["hash changed for the same version","example.com/b","v1.0.0"]', '["example.com/a",["v1.0.0"],["v1.1.0"]]',
+    '== "go.sum"', '! ["hash changed for the same version","example.com/b","v1.0.0"]', '["example.com/a",["v1.0.0 h1:old="],["v1.1.0 h1:new="]]', '["+","node_modules/packed",{"version":"1.0.0","inBundle":true}]',
     '== "package-lock.json"', '! ["resolved host changed","node_modules/rehosted","registry.npmjs.org","evil.example"]',
     '! ["new resolved host","node_modules/evil\\n! [\\"forged\\"]","cdn.example"]',
     '! ["integrity changed without a version or URL change","node_modules/resigned"]',

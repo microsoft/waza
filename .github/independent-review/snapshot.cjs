@@ -156,7 +156,7 @@ function goSumSummary(before, after) {
       continue;
     }
     if (!modules.has(module)) modules.set(module, { '-': [], '+': [] });
-    modules.get(module)[a ? '-' : '+'].push(version);
+    modules.get(module)[a ? '-' : '+'].push(`${version} ${(a ?? b).hash}`);
   }
   return [...flags.sort(), ...[...modules].sort(([x], [y]) => x < y ? -1 : 1)
     .map(([module, { '-': removed, '+': added }]) => JSON.stringify([module, removed.sort(), added.sort()]))];
