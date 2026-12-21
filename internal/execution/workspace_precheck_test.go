@@ -416,7 +416,7 @@ func TestWorkspaceCapturePrecheckShutdownDuringGitStaging(t *testing.T) {
 			entered := make(chan string)
 			var stagingCtx context.Context
 			release := make(chan struct{})
-			observations := make(chan precheckCleanupObservation, 1)
+			observations := make(chan precheckCleanupObservation, 2)
 			engine.cloneGitResources = func(ctx context.Context, resources []models.GitResource, workspace string) ([]GitResource, error) {
 				cloned, err := CloneGitResources(ctx, resources, workspace)
 				if err != nil {

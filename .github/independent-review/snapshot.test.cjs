@@ -2,9 +2,10 @@
 const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
+const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
+const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
 
@@ -140,6 +141,128 @@ test('captures immutable test-merge diffs without checking out the review target
   const lfsHead = commit('runtime.bin', pointer('b'));
   const lfsTarget = merge(o('rev-parse', `${lfsHead}^{tree}`), lfsBase, lfsHead);
   assert.throws(() => captureSnapshot({ ...source, base: lfsBase, head: lfsHead, target: lfsTarget }, git), /LFS object changes/);
+});
+
+test('the reviewer receives whole changed functions, or the 3-line-context patch over the cap', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  const commit = (file, text) => {
+    writeFileSync(join(cwd, file), text);
+    git('add', '--', file);
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', file);
+    return o('rev-parse', 'HEAD');
+  };
+  const review = (base, head) => ({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base,
+    target: o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge'), run: '12', attempt: '3' });
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i));
+  const shutdown = value => ['func shutdown(keepWorkspace bool) error {', '\tif keepWorkspace {', `\t\tcleanupErr := retain(${value})`,
+    ...lines(8, i => `\t\tlog(${i})`), '\t\treturn cleanupErr', '\t}', ...lines(8, i => `\tstep(${i})`), `\treturn retry(${value})`, '}'];
+  const source = value => ['package execution', '', ...shutdown(value), ''].join('\n');
+  const before = shutdown('a'), after = shutdown('b');
+  const base = commit('mock.go', source('a')), head = commit('mock.go', source('b'));
+  const diff = captureSnapshot(review(base, head), git);
+  const whole = before.flatMap((line, i) => line === after[i] ? [` ${line}`] : [`-${line}`, `+${after[i]}`]).join('\n');
+  assert.equal(diff.match(/^@@ /gm).length, 1);
+  assert.ok(diff.includes(`\n${whole}\n`));
+
+  const notices = t.mock.method(console, 'error', () => {});
+  const large = value => ['func large() {', ...lines(10_000, i => `\tkeep(${i})`), `\treturn ${value}`, '}', ''].join('\n');
+  const wide = commit('large.go', large('a')), changed = review(wide, commit('large.go', large('b')));
+  const plain = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', wide, changed.target, '--');
+  assert.equal(captureSnapshot(changed, git), plain.toString());
+  assert.ok(plain.length < 1024);
+  assert.throws(() => captureSnapshot(review(changed.head, commit('notes.txt', `${'x'.repeat(100 * 1024)}\n`)), git),
+    { oversize: true, message: /exceeds the cap, over the 96 KiB review cap\. Route: split this PR into a stack/ });
+  const notice = '::notice title=Independent review::Whole-function patch exceeds 96 KiB; reviewing the 3-line-context patch';
+  assert.deepEqual(notices.mock.calls.map(call => call.arguments), [[notice], [notice]]);
+});
+
+test('an oversize lockfile rollup is reviewed through a lossless JSON summary with supply-chain flags', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  const commit = files => {
+    for (const [file, text] of Object.entries(files)) {
+      writeFileSync(join(cwd, file), text);
+      git('add', '--', file);
+    }
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', 'change');
+    return o('rev-parse', 'HEAD');
+  };
+  const review = (base, head) => ({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base,
+    target: o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge'), run: '12', attempt: '3' });
+  const tarball = (name, version, host = 'registry.npmjs.org') => `https://${host}/${name}/-/${name}-${version}.tgz`;
+  const integrity = (name, version) => `sha512-${createHash('sha512').update(`${name}@${version}`).digest('base64')}`;
+  const entry = (name, version, extra = {}) => ({ version, resolved: tarball(name, version), integrity: integrity(name, version), ...extra });
+  const lock = packages => `${JSON.stringify({ name: 'site', lockfileVersion: 3, packages }, null, 2)}\n`;
+  const filler = version => Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`node_modules/filler-${i}`, entry(`filler-${i}`, version)]));
+  const before = { '': { dependencies: { moved: '^1.0.0' } }, 'node_modules/moved': entry('moved', '1.0.0'),
+    'node_modules/rehosted': entry('rehosted', '1.0.0'), 'node_modules/resigned': entry('resigned', '1.0.0'),
+    'node_modules/gone': entry('gone', '2.0.0'), 'node_modules/linked': { resolved: 'packages/linked', link: true },
+    'node_modules/queried': entry('queried', '1.0.0'), 'node_modules/gained': { version: '1.0.0', integrity: integrity('gained', '1.0.0') },
+    ...filler('1.0.0') };
+  const after = { '': { dependencies: { moved: '^1.1.0' } }, 'node_modules/moved': entry('moved', '1.1.0', { dependencies: { left: '^3.0.0' } }),
+    'node_modules/rehosted': { ...entry('rehosted', '1.0.0'), resolved: tarball('rehosted', '1.0.0', 'evil.example') },
+    'node_modules/resigned': { ...entry('resigned', '1.0.0'), integrity: 'sha512-forged' },
+    'node_modules/swapped': { ...entry('swapped', '1.0.0'), resolved: tarball('other', '9.9.9'), hasInstallScript: true },
+    'node_modules/queried': { ...entry('queried', '1.0.0'), resolved: `${tarball('queried', '1.0.0')}?token=x` },
+    'node_modules/gained': entry('gained', '1.0.0', { resolved: tarball('gained', '1.0.0', 'unseen.example') }),
+    'node_modules/bare': { version: '1.0.0' }, 'node_modules/packed': { version: '1.0.0', inBundle: true },
+    'node_modules/evil\n! ["forged"]': { ...entry('evil', '1.0.0'), resolved: tarball('evil', '1.0.0', 'cdn.example') }, ...filler('1.0.1') };
+  const sum = lines => `${lines.join('\n')}\n`;
+  const base = commit({ 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
+    'go.sum': sum(['example.com/a v1.0.0 h1:old=', 'example.com/b v1.0.0 h1:same=']) });
+  const magic = ':(glob)weird/package-lock.json';
+  writeFileSync(join(cwd, 'magic.json'), lock({ 'node_modules/hidden': entry('hidden', '6.6.6') }));
+  // Windows Git refuses NTFS-invalid names by default; the reviewer runs on Linux where this name is legal.
+  git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${o('hash-object', '-w', 'magic.json')},${magic}`);
+  const head = commit({ 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
+    'go.sum': sum(['example.com/a v1.1.0 h1:new=', 'example.com/b v1.0.0 h1:moved=']) });
+  const notices = t.mock.method(console, 'error', () => {});
+  const raw = git('diff', '--no-color', base, head, '--');
+  assert.ok(raw.length > 96 * 1024);
+  const short = (name, version) => `${integrity(name, version).slice(0, 24)}…`;
+  const diff = captureSnapshot(review(base, head), git), lines = diff.split('\n');
+  assert.ok(Buffer.byteLength(diff) <= 96 * 1024);
+  assert.match(diff, /^diff --git a\/package\.json b\/package\.json\n[^]*^\+\{"dependencies":\{"moved":"\^1\.1\.0"\}\}$/m);
+  assert.doesNotMatch(diff, /^diff --git a\/(?:package-lock\.json|go\.sum|:\(glob\))/m);
+  for (const record of [
+    `== ${JSON.stringify(magic)}`, `["+","node_modules/hidden",{"version":"6.6.6","resolved":"conventional tarball on registry.npmjs.org","integrity":"${short('hidden', '6.6.6')}"}]`,
+    '== "go.sum"', '! ["hash changed for the same version","example.com/b","v1.0.0"]', '["example.com/a",["v1.0.0 h1:old="],["v1.1.0 h1:new="]]', '["+","node_modules/packed",{"version":"1.0.0","inBundle":true}]',
+    '== "package-lock.json"', '! ["resolved host changed","node_modules/rehosted","registry.npmjs.org","evil.example"]',
+    '! ["new resolved host","node_modules/evil\\n! [\\"forged\\"]","cdn.example"]',
+    '! ["integrity changed without a version or URL change","node_modules/resigned"]',
+    `! ["nonconventional resolved URL","node_modules/swapped","${tarball('other', '9.9.9')}"]`,
+    '! ["install script","node_modules/swapped","1.0.0"]', `["-","node_modules/gone",{"version":"2.0.0","resolved":"conventional tarball on registry.npmjs.org","integrity":"${short('gone', '2.0.0')}"}]`,
+    '["-","node_modules/linked",{"resolved":"packages/linked","link":true}]',
+    `! ["nonconventional resolved URL","node_modules/queried","${tarball('queried', '1.0.0')}?token=x"]`,
+    '! ["new resolved host","node_modules/gained","unseen.example"]', '! ["no integrity","node_modules/bare"]',
+    '["~","",[[["dependencies","moved"],"~","^1.0.0","^1.1.0"]]]',
+    `["~","node_modules/moved",[[["dependencies"],"+",{"left":"^3.0.0"}],[["integrity"],"~","${short('moved', '1.0.0')}","${short('moved', '1.1.0')}"],[["version"],"~","1.0.0","1.1.0"]]]`,
+    `["~","node_modules/filler-0",[[["integrity"],"~","${short('filler-0', '1.0.0')}","${short('filler-0', '1.0.1')}"],[["version"],"~","1.0.0","1.0.1"]]]`,
+    `["+","node_modules/evil\\n! [\\"forged\\"]",{"version":"1.0.0","resolved":"${tarball('evil', '1.0.0', 'cdn.example')}","integrity":"${short('evil', '1.0.0')}"}]`,
+  ]) assert.ok(lines.includes(record), record);
+  assert.ok(!lines.some(line => line.startsWith('! ["forged"]') || line.includes('["no integrity","node_modules/packed"]')));
+  const invalid = commit({ 'go.sum': Buffer.concat([Buffer.from(sum(Array.from({ length: 3000 }, (_, i) => `example.com/m${i} v1.0.0 h1:abc=`))), Buffer.from([0xff, 0x0a])]) });
+  assert.throws(() => captureSnapshot(review(head, invalid), git), { oversize: true, message: /cannot be summarized/ });
+  assert.equal(captureSnapshot(review(base, head), git), diff);
+  const v1 = commit({ 'package-lock.json': `${JSON.stringify({ lockfileVersion: 1, dependencies: filler('1.0.2') }, null, 2)}\n` });
+  assert.throws(() => captureSnapshot(review(invalid, v1), git),
+    { oversize: true, message: /lockfiles cannot be summarized \(lockfile has no packages map\)/ });
+  assert.ok(notices.mock.calls.some(call => /summarizing 3 lockfile\(s\)/.test(call.arguments[0])));
+});
+
+test('failure annotations cannot start another workflow command', () => {
+  const message = 'Patch 100% bad\r\n::warning::forged';
+  assert.equal(failure({ oversize: true, message }), '::error title=Independent review oversize::Patch 100%25 bad%0D%0A::warning::forged');
+  assert.equal(failure(new Error(message)), 'Patch 100%25 bad%0D%0A::warning::forged');
 });
 
 test('author evidence requires a live writer and this exact head', async () => {
