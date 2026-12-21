@@ -214,6 +214,10 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const sum = lines => `${lines.join('\n')}\n`;
   const base = commit({ 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
     'go.sum': sum(['example.com/a v1.0.0 h1:old=', 'example.com/b v1.0.0 h1:same=']) });
+  const magic = ':(glob)weird/package-lock.json';
+  writeFileSync(join(cwd, 'magic.json'), lock({ 'node_modules/hidden': entry('hidden', '6.6.6') }));
+  // Windows Git refuses NTFS-invalid names by default; the reviewer runs on Linux where this name is legal.
+  git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${o('hash-object', '-w', 'magic.json')},${magic}`);
   const head = commit({ 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
     'go.sum': sum(['example.com/a v1.1.0 h1:new=', 'example.com/b v1.0.0 h1:moved=']) });
   const notices = t.mock.method(console, 'error', () => {});
@@ -223,8 +227,9 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const diff = captureSnapshot(review(base, head), git), lines = diff.split('\n');
   assert.ok(Buffer.byteLength(diff) <= 96 * 1024);
   assert.match(diff, /^diff --git a\/package\.json b\/package\.json\n[^]*^\+\{"dependencies":\{"moved":"\^1\.1\.0"\}\}$/m);
-  assert.doesNotMatch(diff, /^diff --git a\/(?:package-lock\.json|go\.sum)/m);
+  assert.doesNotMatch(diff, /^diff --git a\/(?:package-lock\.json|go\.sum|:\(glob\))/m);
   for (const record of [
+    `== ${JSON.stringify(magic)}`, `["+","node_modules/hidden",{"version":"6.6.6","resolved":"conventional tarball on registry.npmjs.org","integrity":"${short('hidden', '6.6.6')}"}]`,
     '== "go.sum"', '! ["hash changed for the same version","example.com/b","v1.0.0"]', '["example.com/a",["v1.0.0"],["v1.1.0"]]',
     '== "package-lock.json"', '! ["resolved host changed","node_modules/rehosted","registry.npmjs.org","evil.example"]',
     '! ["new resolved host","node_modules/evil\\n! [\\"forged\\"]","cdn.example"]',
@@ -241,7 +246,7 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const v1 = commit({ 'package-lock.json': `${JSON.stringify({ lockfileVersion: 1, dependencies: filler('1.0.2') }, null, 2)}\n` });
   assert.throws(() => captureSnapshot(review(head, v1), git),
     { oversize: true, message: /lockfiles cannot be summarized \(lockfile has no packages map\)/ });
-  assert.ok(notices.mock.calls.some(call => /summarizing 2 lockfile\(s\)/.test(call.arguments[0])));
+  assert.ok(notices.mock.calls.some(call => /summarizing 3 lockfile\(s\)/.test(call.arguments[0])));
 });
 
 test('author evidence requires a live writer and this exact head', async () => {
