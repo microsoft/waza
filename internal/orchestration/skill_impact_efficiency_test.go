@@ -15,7 +15,11 @@ func effRun(in, out, durationMs int, credits *float64, calls int, failed ...bool
 	run.Usage = &models.UsageStats{InputTokens: in, OutputTokens: out, AICredits: credits, Provider: "copilot"}
 	run.SessionDigest = models.SessionDigest{ToolCallCount: calls, SessionID: "actor"}
 	for _, f := range failed {
-		run.ToolEvents = append(run.ToolEvents, models.ToolEvent{Success: !f})
+		event := models.ToolEvent{Success: !f}
+		if f {
+			event.Error = "boom"
+		}
+		run.ToolEvents = append(run.ToolEvents, event)
 	}
 	return run
 }
@@ -52,9 +56,14 @@ func TestPairEfficiency_UnavailableReasons(t *testing.T) {
 			b.GraderSessions = []models.SessionDigest{{SessionID: "actor"}}
 			return false
 		}, "input_tokens", effGraderSharedSession},
+		"input-only usage":  {func(c, _ *models.RunResult) bool { c.Usage.OutputTokens = 0; return false }, "output_tokens", effNotReported},
 		"incomplete events": {func(c, _ *models.RunResult) bool { c.SessionDigest.ToolCallCount = 3; return false }, "tool_errors", effIncompleteToolEvent},
-		"retried":           {func(_, b *models.RunResult) bool { b.Attempts = 2; return false }, "tool_calls", effRetried},
-		"cached":            {func(_, _ *models.RunResult) bool { return true }, "duration_ms", effCached},
+		"start without completion": {func(c, _ *models.RunResult) bool {
+			c.ToolEvents[0] = models.ToolEvent{ToolName: "bash"}
+			return false
+		}, "tool_errors", effIncompleteToolEvent},
+		"retried": {func(_, b *models.RunResult) bool { b.Attempts = 2; return false }, "tool_calls", effRetried},
+		"cached":  {func(_, _ *models.RunResult) bool { return true }, "duration_ms", effCached},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate, baseline := effRun(10, 5, 100, nil, 1, false), effRun(10, 5, 100, nil, 1, false)
@@ -84,4 +93,29 @@ func TestSkillImpactEfficiency_TaskSummary(t *testing.T) {
 	assert.InDelta(t, 141.42, *in.DeltaStdDev, 0.01)
 	assert.Equal(t, "tokens", in.Unit)
 	assert.Equal(t, []string{"ai_credits"}, task.Unavailable)
+}
+
+func TestPairEfficiency_InputOnlyUsageKeepsInputTokens(t *testing.T) {
+	candidate, baseline := effRun(100, 0, 100, nil, 0), effRun(200, 40, 100, nil, 0)
+	eff := pairEfficiency(&candidate, &baseline, false)
+	assert.Equal(t, effNotReported, eff.Unavailable["output_tokens"], "a missing output count is not a measured zero")
+	assert.Equal(t, -100.0, eff.Measures["input_tokens"].Delta)
+}
+
+func TestRefreshSkillImpactEfficiency_UsesShutdownUsage(t *testing.T) {
+	candidate, baseline := effRun(0, 0, 100, nil, 0), effRun(0, 0, 100, nil, 0)
+	merged := mergeTrials(t, 1, false, [][]models.RunResult{{candidate}}, [][]models.RunResult{{baseline}})
+	trials := merged.TestOutcomes[0].SkillImpact.Trials
+	require.Equal(t, effNotReported, trials.Pairs[0].Efficiency.Unavailable["input_tokens"])
+
+	credits := 1.5
+	merged.TestOutcomes[0].Runs[0].Usage = &models.UsageStats{InputTokens: 120, OutputTokens: 30, AICredits: &credits, Provider: "copilot"}
+	merged.BaselineOutcome.TestOutcomes[0].Runs[0].Usage = &models.UsageStats{InputTokens: 200, OutputTokens: 30, AICredits: &credits, Provider: "copilot"}
+	RefreshSkillImpactEfficiency(merged)
+
+	assert.Equal(t, -80.0, trials.Pairs[0].Efficiency.Measures["input_tokens"].Delta)
+	assert.Equal(t, 0.0, trials.Pairs[0].Efficiency.Measures["ai_credits"].Delta)
+	assert.Empty(t, trials.Pairs[0].Efficiency.Unavailable)
+	assert.Equal(t, -80.0, trials.Summary.Efficiency.Measures["input_tokens"].MeanDelta)
+	assert.Empty(t, trials.Summary.Efficiency.Unavailable)
 }

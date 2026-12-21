@@ -46,18 +46,24 @@ var efficiencyMeasures = []efficiencyMeasure{
 		}
 		failed := 0
 		for _, event := range r.ToolEvents {
-			if !event.Success {
-				failed++
+			if event.Success {
+				continue
 			}
+			// A start without a completion is also recorded as unsuccessful.
+			if event.Error == "" && event.Result == nil && event.DurationMs == 0 {
+				return 0, effIncompleteToolEvent
+			}
+			failed++
 		}
 		return float64(failed), ""
 	}},
 }
 
-// tokenMeasure treats all-zero token usage as unreported: the SDK collector can
-// return zero-valued partial usage, so a zero cannot be told apart from missing.
+// tokenMeasure treats a zero token count as unreported: the SDK collector can
+// report input and output counts independently or as zero-valued partial usage,
+// so a zero cannot be told apart from missing.
 func tokenMeasure(r *models.RunResult, field func(*models.UsageStats) int) (float64, string) {
-	if r.Usage == nil || r.Usage.InputTokens+r.Usage.OutputTokens == 0 {
+	if r.Usage == nil || field(r.Usage) == 0 {
 		return 0, effNotReported
 	}
 	return float64(field(r.Usage)), ""
@@ -198,4 +204,35 @@ func countPairMeasures(pairs []models.SkillImpactPair) (counts, unavailable map[
 		}
 	}
 	return counts, unavailable
+}
+
+// setTrialEfficiency (re)computes pair and task efficiency from the runs.
+func setTrialEfficiency(trials *models.SkillImpactTrials, with, without *models.TestOutcome) {
+	candidates, baselines := runsByNumber(with), runsByNumber(without)
+	for i := range trials.Pairs {
+		pair := &trials.Pairs[i]
+		pair.Efficiency = nil
+		if pair.State == models.PairComplete {
+			pair.Efficiency = pairEfficiency(candidates[pair.RunNumber], baselines[pair.RunNumber], with.Cached || without.Cached)
+		}
+	}
+	trials.Summary.Efficiency = summarizePairEfficiency(trials.Pairs)
+}
+
+// RefreshSkillImpactEfficiency recomputes efficiency after final session usage
+// replaces the per-turn usage seen when the baseline was merged.
+func RefreshSkillImpactEfficiency(outcome *models.EvaluationOutcome) {
+	if outcome == nil || outcome.BaselineOutcome == nil {
+		return
+	}
+	baselines := make(map[string]*models.TestOutcome, len(outcome.BaselineOutcome.TestOutcomes))
+	for i := range outcome.BaselineOutcome.TestOutcomes {
+		baselines[outcome.BaselineOutcome.TestOutcomes[i].TestID] = &outcome.BaselineOutcome.TestOutcomes[i]
+	}
+	for i := range outcome.TestOutcomes {
+		with := &outcome.TestOutcomes[i]
+		if without := baselines[with.TestID]; without != nil && with.SkillImpact != nil && with.SkillImpact.Trials != nil {
+			setTrialEfficiency(with.SkillImpact.Trials, with, without)
+		}
+	}
 }

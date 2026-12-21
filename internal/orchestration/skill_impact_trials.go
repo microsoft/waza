@@ -26,9 +26,6 @@ func pairSkillImpactTrials(with, without *models.TestOutcome, planned int, pairw
 	var quality models.PairedQualitySummary
 	for n := 1; n <= planned; n++ {
 		pair := classifyPair(n, candidates[n], baselines[n], pairwise)
-		if pair.State == models.PairComplete {
-			pair.Efficiency = pairEfficiency(candidates[n], baselines[n], with.Cached || without.Cached)
-		}
 		if pair.State == models.PairComplete && !pairwise {
 			pair.Quality = pairQuality(candidates[n], baselines[n])
 			deltas = append(deltas, pair.Quality.ScoreDelta)
@@ -38,7 +35,7 @@ func pairSkillImpactTrials(with, without *models.TestOutcome, planned int, pairw
 		trials.Pairs = append(trials.Pairs, pair)
 	}
 	trials.Summary.PlannedPairs = planned
-	trials.Summary.Efficiency = summarizePairEfficiency(trials.Pairs)
+	setTrialEfficiency(trials, with, without)
 	switch {
 	case pairwise:
 		trials.Summary.QualityUnavailable = qualityPairwiseJudged

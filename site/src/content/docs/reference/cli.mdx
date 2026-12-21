@@ -2768,13 +2768,13 @@ Each complete pair (including pairwise-judged tasks) also records `efficiency`: 
 
 | Measure | Unit | Source | Unavailable reason |
 |---|---|---|---|
-| `input_tokens`, `output_tokens` | tokens | actor-session SDK usage | `not_reported` (no usage, or both token counts 0), `grader_shared_session`, `provider_differs` |
+| `input_tokens`, `output_tokens` | tokens | actor-session SDK usage | `not_reported` (no usage, or that count is 0), `grader_shared_session`, `provider_differs` |
 | `ai_credits` | AI credits | provider-reported actor-session usage | `not_reported`, `grader_shared_session`, `provider_differs` |
 | `duration_ms` | ms | run wall clock | `not_reported` |
 | `tool_calls` | calls | `session_digest.tool_call_count` | none |
-| `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count) |
+| `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count, or a call has no recorded completion) |
 
-Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. Efficiency never changes quality scores, verdicts or exit codes.
+Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. Efficiency is recomputed after the engine shuts down, so final session usage is used. Efficiency never changes quality scores, verdicts or exit codes.
 
 ### prompt Grader with Pairwise Mode
 
