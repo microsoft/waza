@@ -1,7 +1,6 @@
 package orchestration
 
 import (
-	"maps"
 	"math"
 	"slices"
 
@@ -60,7 +59,6 @@ func runsByNumber(outcome *models.TestOutcome) map[int]*models.RunResult {
 	return runs
 }
 
-// Pairwise baselines omit relative graders by design, so their grader sets differ.
 func classifyPair(n int, candidate, baseline *models.RunResult, pairwise bool) models.SkillImpactPair {
 	pair := models.SkillImpactPair{RunNumber: n}
 	if candidate != nil {
@@ -103,10 +101,22 @@ func inputMismatch(candidate, baseline *models.RunResult, pairwise bool) string 
 		return "prompt differs"
 	case !slices.Equal(candidate.DependencyModes, baseline.DependencyModes):
 		return "dependency modes differ"
-	case !pairwise && !slices.Equal(slices.Sorted(maps.Keys(candidate.Validations)), slices.Sorted(maps.Keys(baseline.Validations))):
+	case !slices.Equal(graderNames(candidate, pairwise), graderNames(baseline, false)):
 		return "graders differ"
 	}
 	return ""
+}
+
+// graderNames omits relative judges only when the baseline arm cannot run them.
+func graderNames(run *models.RunResult, skipRelative bool) []string {
+	names := make([]string, 0, len(run.Validations))
+	for name, result := range run.Validations {
+		if !skipRelative || result.Details["mode"] != "pairwise" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 func pairQuality(candidate, baseline *models.RunResult) *models.PairQuality {
