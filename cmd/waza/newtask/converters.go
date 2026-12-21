@@ -255,13 +255,21 @@ func relativePathPattern(relPath string) string {
 // workspaceRelativePath reports the part of toolPath below workspaceDir.
 // Only the workspace is cleaned; the recorded remainder stays verbatim.
 func workspaceRelativePath(toolPath, workspaceDir string) (string, bool) {
-	ws := path.Clean(strings.ReplaceAll(workspaceDir, `\`, "/"))
+	slashWS := strings.ReplaceAll(workspaceDir, `\`, "/")
+	ws := path.Clean(slashWS)
+	// path.Clean collapses the leading "//" of a UNC path such as
+	// \\server\share, which recorded paths under that workspace keep.
+	isUNC := strings.HasPrefix(slashWS, "//") && !strings.HasPrefix(ws, "//")
+	if isUNC {
+		ws = "/" + ws
+	}
 	slashPath := strings.ReplaceAll(toolPath, `\`, "/")
 	if len(slashPath) < len(ws) {
 		return "", false
 	}
 	head := slashPath[:len(ws)]
-	if head != ws && (!isWindowsDrivePath(ws) || !strings.EqualFold(head, ws)) {
+	caseInsensitive := isUNC || isWindowsDrivePath(ws)
+	if head != ws && (!caseInsensitive || !strings.EqualFold(head, ws)) {
 		return "", false
 	}
 	rest := slashPath[len(ws):]

@@ -236,6 +236,22 @@ func TestNormalizeToolPathPattern_RoundTripsAndRejectsOtherFiles(t *testing.T) {
 			reject:    []string{"/tmp/new/other-sample.py", `C:\tmp\new\sample.py.orig`, "/tmp/new/sample.py/extra"},
 		},
 		{
+			name:      "UNC workspace",
+			workspace: `\\fileserver\Share\Temp\waza-7`,
+			recorded:  `\\FILESERVER\share\Temp\waza-7\src\sample.py`,
+			pattern:   `(?:^|[/\\])src[/\\]+sample\.py[/\\]*$`,
+			accept:    []string{`\\nas\share\Temp\waza-9\src\sample.py`, "/tmp/new/src/sample.py"},
+			reject:    []string{`\\nas\share\Temp\waza-9\src\other-sample.py`},
+		},
+		{
+			name:      "UNC workspace on another share is not the workspace",
+			workspace: `\\fileserver\Share\Temp\waza-7`,
+			recorded:  `\\fileserver\Other\Temp\waza-7\src\sample.py`,
+			pattern:   regexp.QuoteMeta(`\\fileserver\Other\Temp\waza-7\src\sample.py`),
+			accept:    []string{`\\fileserver\Other\Temp\waza-7\src\sample.py`},
+			reject:    []string{`\\nas\share\Temp\waza-9\src\sample.py`},
+		},
+		{
 			name:      "workspace name prefix is not the workspace",
 			workspace: "/tmp/waza-1",
 			recorded:  "/tmp/waza-12/sample.py",
