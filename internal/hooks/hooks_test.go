@@ -2,6 +2,11 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -131,4 +136,136 @@ func searchSubstring(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// TestHookArgvHelperProcess is invoked by TestRunHook_QuotedArguments to record
+// the exact argv received by the hook process into a JSON file.
+func TestHookArgvHelperProcess(t *testing.T) {
+	var args []string
+	for i, arg := range os.Args {
+		if arg == "--" {
+			args = os.Args[i+1:]
+			break
+		}
+	}
+	if len(args) == 0 || args[0] != "dump-argv" {
+		return
+	}
+	outPath := args[1]
+	data, err := json.Marshal(args[2:])
+	if err != nil {
+		t.Fatalf("marshal argv: %v", err)
+	}
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		t.Fatalf("write argv: %v", err)
+	}
+}
+
+func TestSplitTemplateCommand(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:    "double quoted argument with spaces",
+			command: `python dump.py "quoted arg" plain`,
+			want:    []string{"python", "dump.py", "quoted arg", "plain"},
+		},
+		{
+			name:    "explicit interpreter command with nested single quotes",
+			command: `python -c "open('shell.txt','w').write('ok')"`,
+			want:    []string{"python", "-c", "open('shell.txt','w').write('ok')"},
+		},
+		{
+			name:    "quoted argument alongside template placeholder",
+			command: `python dump.py "quoted arg" plain {{.Vars.spaced}}`,
+			want:    []string{"python", "dump.py", "quoted arg", "plain", "{{.Vars.spaced}}"},
+		},
+		{
+			name:    "single quoted argument with nested double quotes",
+			command: `bash -c 'echo "hello world"'`,
+			want:    []string{"bash", "-c", `echo "hello world"`},
+		},
+		{
+			name:    "double quotes with escaped quote and backslash",
+			command: `echo "say \"hi\" \\"`,
+			want:    []string{"echo", `say "hi" \`},
+		},
+		{
+			name:    "windows paths preserved unquoted and double quoted",
+			command: `python C:\Users\me\dump.py "C:\Program Files\app"`,
+			want:    []string{"python", `C:\Users\me\dump.py`, `C:\Program Files\app`},
+		},
+		{
+			name:    "adjacent unquoted and quoted segments",
+			command: `--flag="a b" 'hello '"world"`,
+			want:    []string{"--flag=a b", "hello world"},
+		},
+		{
+			name:    "empty quoted arguments preserved",
+			command: `cmd "" '' arg`,
+			want:    []string{"cmd", "", "", "arg"},
+		},
+		{
+			name:    "template with quotes inside unquoted and quoted args",
+			command: `echo {{printf "%s %s" "a" "b"}} "prefix {{index .Vars "my key"}}"`,
+			want:    []string{"echo", `{{printf "%s %s" "a" "b"}}`, `prefix {{index .Vars "my key"}}`},
+		},
+		{
+			name:    "unterminated double quote returns error",
+			command: `echo "unterminated`,
+			wantErr: true,
+		},
+		{
+			name:    "unterminated single quote returns error",
+			command: `echo 'unterminated`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := splitTemplateCommand(tc.command)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got nil (parts=%q)", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("splitTemplateCommand(%q) = %q, want %q", tc.command, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunHook_QuotedArguments(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "argv.json")
+	cmd := fmt.Sprintf(`"%s" -test.run=^TestHookArgvHelperProcess$ -- dump-argv "%s" "quoted arg" plain {{.Vars.spaced}}`, os.Args[0], outPath)
+
+	r := &Runner{Vars: map[string]string{"spaced": "two words"}}
+	if err := r.runHook(context.Background(), "before_run", 0, HookConfig{
+		Command:     cmd,
+		ErrorOnFail: true,
+	}); err != nil {
+		t.Fatalf("runHook failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatalf("read argv output: %v", err)
+	}
+	var got []string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal argv output: %v", err)
+	}
+	want := []string{"quoted arg", "plain", "two words"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("hook received argv %q, want %q", got, want)
+	}
 }

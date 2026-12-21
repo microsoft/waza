@@ -13,6 +13,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/storage"
+	"github.com/microsoft/waza/internal/utils"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +24,7 @@ func TestLabFailedRefreshPreservesCachedEvidence(t *testing.T) {
 		Digest: models.OutcomeDigest{TotalTests: 1, WeightedScore: 0.75},
 		TestOutcomes: []models.TestOutcome{{
 			TestID: "task", Stats: &models.TestStats{AvgWeightedScore: 0.75},
-			Runs: []models.RunResult{{Prompt: "Recorded prompt", Transcript: []models.TranscriptEvent{{
+			Runs: []models.RunResult{{Prompt: utils.Ptr("Recorded prompt"), Transcript: []models.TranscriptEvent{{
 				SessionEvent: copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "Recorded evidence"}},
 			}}}},
 		}},
@@ -57,7 +58,8 @@ func TestLabFailedRefreshPreservesCachedEvidence(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, list, 1)
 			require.Equal(t, "local", after.Source)
-			require.Equal(t, "Recorded prompt", after.Tasks[0].Prompt)
+			require.NotNil(t, after.Tasks[0].Prompt)
+			require.Equal(t, "Recorded prompt", *after.Tasks[0].Prompt)
 			require.Equal(t, "Recorded evidence", after.Tasks[0].Transcript[0].Content)
 		})
 	}

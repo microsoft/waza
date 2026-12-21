@@ -1474,7 +1474,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 		r.recordOperationalCause(err)
 		outcome := r.buildTestOutcome(tc, []models.RunResult{{
 			RunNumber: 1,
-			Prompt:    tc.Stimulus.Message,
+			Prompt:    utils.Ptr(tc.Stimulus.Message),
 			Status:    models.StatusError,
 			ErrorMsg:  err.Error(),
 		}})
@@ -1845,7 +1845,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if err != nil {
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     tc.Stimulus.Message,
+			Prompt:     utils.Ptr(tc.Stimulus.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -1872,7 +1872,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if err != nil {
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     req.Message,
+			Prompt:     utils.Ptr(req.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -1909,7 +1909,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     req.Message,
+			Prompt:     utils.Ptr(req.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -2019,7 +2019,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if resp.WorkspaceCaptureError == "" && models.UsesJudgeEvidence(r.cfg.Spec().Graders, tc) {
 		selection, selectionErr := judgeevidence.Selection(r.cfg.Spec().Graders, tc)
 		if selectionErr != nil {
-			return returnWithArtifacts(models.RunResult{RunNumber: runNum, Prompt: req.Message,
+			return returnWithArtifacts(models.RunResult{RunNumber: runNum, Prompt: utils.Ptr(req.Message),
 				Status: models.StatusError, ErrorMsg: selectionErr.Error()}, selectionErr)
 		}
 		origin, originErr := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: r.evalRunID, Task: tc,
@@ -2067,7 +2067,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			message, cause := gradingFailureWithExecution(resp, err)
 			return returnWithArtifacts(models.RunResult{
 				RunNumber:  runNum,
-				Prompt:     req.Message,
+				Prompt:     utils.Ptr(req.Message),
 				Status:     models.StatusError,
 				DurationMs: time.Since(startTime).Milliseconds(),
 				ErrorMsg:   message,
@@ -2133,7 +2133,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 
 	run := models.RunResult{
 		RunNumber:          runNum,
-		Prompt:             req.Message,
+		Prompt:             utils.Ptr(req.Message),
 		Status:             status,
 		DurationMs:         resp.DurationMs,
 		Validations:        gradersResults,

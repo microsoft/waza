@@ -306,3 +306,82 @@ func TestRenderTimelineEmpty(t *testing.T) {
 		t.Error("empty events should print 'No events found.'")
 	}
 }
+
+func TestRenderTimelineRunComplete(t *testing.T) {
+	base := time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC)
+	events := []Event{
+		{
+			Timestamp: base,
+			Type:      EventRunComplete,
+			Data: map[string]any{
+				"task_name":  "Golden passing task",
+				"run_number": float64(1),
+				"status":     "passed",
+				"session_digest": map[string]any{
+					"session_id":      "mock-session-1",
+					"tool_call_count": float64(3),
+					"tools_used":      []any{"bash"},
+					"errors":          []any{},
+				},
+			},
+		},
+		{
+			Timestamp: base.Add(100 * time.Millisecond),
+			Type:      EventRunComplete,
+			Data: map[string]any{
+				"task_name":  "Failing task with empty errors",
+				"run_number": float64(2),
+				"status":     "failed",
+				"session_digest": map[string]any{
+					"tool_call_count": float64(1),
+					"errors":          []any{},
+				},
+			},
+		},
+		{
+			Timestamp: base.Add(200 * time.Millisecond),
+			Type:      EventRunComplete,
+			Data: map[string]any{
+				"task_name":  "Failing task with errors",
+				"run_number": float64(3),
+				"status":     "failed",
+				"session_digest": map[string]any{
+					"tool_call_count": float64(2),
+					"errors":          []string{"boom"},
+				},
+			},
+		},
+		{
+			Timestamp: base.Add(300 * time.Millisecond),
+			Type:      EventRunComplete,
+			Data: map[string]any{
+				"task_name":  "Legacy log without status or digest",
+				"run_number": float64(4),
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	RenderTimeline(&buf, events)
+	output := buf.String()
+
+	if bytes.Contains([]byte(output), []byte("map[")) {
+		t.Errorf("output should not contain raw Go map formatting, got:\n%s", output)
+	}
+	if bytes.Contains([]byte(output), []byte("errors=0")) {
+		t.Errorf("output should not print misleading errors=0, got:\n%s", output)
+	}
+	for _, want := range []string{
+		"✓ Run 1 complete  tools=3",
+		"✗ Run 2 complete  tools=1",
+		"✗ Run 3 complete  tools=2  errors=1",
+		"   Run 4 complete",
+	} {
+		if !bytes.Contains([]byte(output), []byte(want)) {
+			t.Errorf("output missing %q, got:\n%s", want, output)
+		}
+	}
+	if bytes.Contains([]byte(output), []byte("✓ Run 4")) || bytes.Contains([]byte(output), []byte("✗ Run 4")) {
+		t.Errorf("legacy event without status should not have pass/fail icon, got:\n%s", output)
+	}
+}

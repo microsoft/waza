@@ -2212,6 +2212,8 @@ Render a session timeline from an NDJSON event log.
 waza session view <session-file>
 ```
 
+`run_complete` events are rendered as `✓ Run <n> complete  tools=<count>` (or `✗` for non-passing statuses, with `errors=<count>` appended when errors are present). Older logs that omit `status` omit the status icon (`Run <n> complete`).
+
 ## waza optimize
 
 **Released in v0.41.0.** Let an optimizer adapter propose skill or

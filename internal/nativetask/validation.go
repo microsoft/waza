@@ -190,7 +190,7 @@ func DecodeRecord(raw []byte, admitted *Admitted) (*Record, error) {
 		return nil, err
 	}
 	sessionDigest := r.ActualRow.Run.SessionDigest
-	if r.ActualRow.Run.Prompt != data.Request.Message || sessionDigest.SessionID != "" ||
+	if !promptMatches(r.ActualRow.Run.Prompt, data.Request.Message) || sessionDigest.SessionID != "" ||
 		sessionDigest.Usage != nil || sessionDigest.ToolCallCount != 0 || len(sessionDigest.ToolsUsed) != 0 ||
 		len(sessionDigest.ToolCalls) != 0 || len(sessionDigest.Errors) != 0 ||
 		sessionDigest.ToolPolicyMode != "" || len(sessionDigest.ToolPolicyDenials) != 0 ||
@@ -524,6 +524,10 @@ func validateUsage(u *models.UsageStats) error {
 		}
 	}
 	return nil
+}
+
+func promptMatches(prompt *string, want string) bool {
+	return prompt != nil && *prompt == want
 }
 
 func finiteNonnegative(value float64) bool {

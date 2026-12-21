@@ -549,7 +549,7 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": "cmd/waza/cmd_coverage.go",
@@ -2439,7 +2439,7 @@
     {
       "file": "internal/harborimport/atif.go",
       "function": "convertTrajectory",
-      "complexity": 34
+      "complexity": 33
     },
     {
       "file": "internal/harborimport/grade.go",
@@ -2470,16 +2470,6 @@
       "file": "internal/harborimport/job.go",
       "function": "loadJob",
       "complexity": 20
-    },
-    {
-      "file": "internal/hooks/hooks.go",
-      "function": "(*Runner).runHook",
-      "complexity": 16
-    },
-    {
-      "file": "internal/hooks/hooks.go",
-      "function": "splitTemplateCommand",
-      "complexity": 34
     },
     {
       "file": "internal/interop/agentv.go",
