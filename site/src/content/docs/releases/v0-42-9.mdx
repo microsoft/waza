@@ -1,0 +1,63 @@
+---
+title: "Waza v0.42.9: telemetry revocation and release publication fixes"
+description: Release notes for the v0.42.9 patch release.
+---
+
+**Patch release, December 19, 2026.** This release drops queued usage telemetry
+after a recorded reset or disable on Windows, and fixes documentation
+deployment and release-feedback collection when artifacts were published but
+the overall Release workflow did not succeed. See
+[Releases & downloads](../../reference/releases/) for verified download links.
+Release tracking is [#1452](https://github.com/microsoft/waza/issues/1452).
+
+## Usage telemetry honors reset and disable
+
+On Windows, an open settings file could keep the old installation ID readable
+after `waza telemetry reset-id` recorded revocation, so a queued request could
+still be sent. Waza now drops queued requests after a recorded reset or
+disable; a request already in flight cannot be recalled. If the command cannot
+finish, collection stays off and
+`waza telemetry status` asks you to run it again
+([#1529](https://github.com/microsoft/waza/issues/1529),
+[#1532](https://github.com/microsoft/waza/pull/1532)).
+
+## Documentation deployment and release feedback
+
+Pages deployment and merged-PR feedback now use verified publication evidence
+instead of relying only on the overall Release conclusion. This addresses the
+missing release pages reported for v0.42.6 through v0.42.8
+([#1444](https://github.com/microsoft/waza/issues/1444),
+[#1453](https://github.com/microsoft/waza/pull/1453),
+[#1454](https://github.com/microsoft/waza/pull/1454),
+[#1455](https://github.com/microsoft/waza/pull/1455)).
+
+## CLI and container runner fixes
+
+- `waza run` progress shows the saved outcome of cached tasks instead of just
+  marking them cached ([#1484](https://github.com/microsoft/waza/pull/1484)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic).
+- `waza run --help` renders the `--snapshot` flag correctly
+  ([#1492](https://github.com/microsoft/waza/pull/1492)). Thanks to
+  [Alex Castillo González (@pcbeingused33)](https://github.com/pcbeingused33).
+- `waza telemetry status` lists caller-set opt-outs without treating Waza's
+  internal defaults as user choices ([#1483](https://github.com/microsoft/waza/pull/1483)).
+  Thanks to [David Manuel (@sysdomatic)](https://github.com/sysdomatic).
+- The container runner can collect final usage metrics after a timeout
+  ([#1490](https://github.com/microsoft/waza/pull/1490)).
+
+## Telemetry contract and regression proof
+
+Usage error telemetry schema 1.3 and taxonomy 1.1 define four `waza run` input
+codes for the collector. `waza run` now classifies these failures, but schema
+1.3 and taxonomy 1.1 emission stays disabled until the collector accepts it, so
+no CLI sends these codes yet
+([#1525](https://github.com/microsoft/waza/pull/1525),
+[#1531](https://github.com/microsoft/waza/pull/1531)). Fix PRs also get a
+report-only summary showing whether their changed Go and Node tests fail
+without the fix ([#1527](https://github.com/microsoft/waza/pull/1527)).
+
+## Source boundary
+
+This release covers changes after the v0.42.8 tag commit
+`99cf71b00a2296a52635ac71668aa9bb5740e9e8` through pre-metadata `main`
+`e0e0f4e8952a51729de85cc855de0dc0ba95d040`, plus this release-metadata commit.

@@ -2,6 +2,7 @@ package usagetelemetry
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -221,7 +222,14 @@ func Disable(path string) error {
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
 	// ever racing a live installation-ID writer.
 	return withSettingsLockWait(path, staleLockAge+settingsLockWait, func() error {
-		return errors.Join(markRevoked(path), SaveSettings(path, Settings{Collection: CollectionDisabled}))
+		s, loadErr := LoadSettings(path) // Disable replaces invalid settings too.
+		markErr := markRevoked(path, s.InstallationID)
+		saveErr := SaveSettings(path, Settings{Collection: CollectionDisabled})
+		if loadErr != nil && saveErr != nil {
+			// An unread ID may survive without a fingerprint.
+			markErr = errors.Join(markErr, writeRevocationFile(revocationPath(path), incompleteRevocationMarker))
+		}
+		return errors.Join(markErr, saveErr)
 	})
 }
 
@@ -231,6 +239,15 @@ func Enable(path string) error {
 		s, err := LoadSettings(path)
 		if err != nil {
 			s = Settings{}
+		}
+		if s.InstallationID != "" {
+			revoked, err := installationIDRevoked(path, s.InstallationID)
+			if err != nil {
+				return err
+			}
+			if revoked {
+				s.InstallationID = ""
+			}
 		}
 		s.Collection = CollectionEnabled
 		return SaveSettings(path, s)
@@ -247,7 +264,7 @@ func ResetID(path string) error {
 		if err != nil {
 			return err
 		}
-		markErr := markRevoked(path)
+		markErr := markRevoked(path, s.InstallationID)
 		if s.InstallationID == "" {
 			return markErr
 		}
@@ -260,21 +277,50 @@ func ResetID(path string) error {
 // releases reject unknown settings keys.
 func revocationPath(path string) string { return path + ".revoked" }
 
-// markRevoked records the latest reset/disable time. Callers hold the
-// settings lock.
-func markRevoked(path string) error {
+const incompleteRevocationMarker = "incomplete"
+
+// Keep the timestamp format readable by older releases.
+func revocationIDPath(path string) string { return path + ".revoked-id" }
+
+// markRevoked records the latest reset/disable time and, if present, the
+// invalidated ID's fingerprint. Callers hold the settings lock.
+func markRevoked(path, id string) error {
+	marker := strconv.FormatInt(time.Now().UnixNano(), 10)
+	var idErr error
+	if id != "" {
+		idErr = writeRevocationFile(revocationIDPath(path), fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
+	} else if _, err := installationIDRevoked(path, ""); err != nil {
+		// No ID remains to protect, so clear an unreadable fingerprint
+		// instead of letting it reject every future ID.
+		idErr = os.Remove(revocationIDPath(path))
+	}
+	if idErr != nil {
+		// Without the fingerprint a restart could reuse id if settings
+		// replacement also fails. A malformed marker fails closed in every
+		// release until a later reset or disable succeeds.
+		marker = incompleteRevocationMarker
+	}
+	markErr := writeRevocationFile(revocationPath(path), marker)
+	if markErr != nil && id == "" {
+		// With no ID to fingerprint, the sidecar records the failure instead.
+		markErr = errors.Join(markErr, writeRevocationFile(revocationIDPath(path), incompleteRevocationMarker))
+	}
+	return errors.Join(idErr, markErr)
+}
+
+func writeRevocationFile(path, value string) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".telemetry-revoked-*")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
-	_, writeErr := tmp.WriteString(strconv.FormatInt(time.Now().UnixNano(), 10) + "\n")
+	_, writeErr := tmp.WriteString(value + "\n")
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		return errors.Join(err, os.Remove(tmpName))
 	}
-	if err := os.Rename(tmpName, revocationPath(path)); err != nil {
+	if err := os.Rename(tmpName, path); err != nil {
 		return errors.Join(err, os.Remove(tmpName))
 	}
 	return nil
@@ -283,15 +329,48 @@ func markRevoked(path string) error {
 // revokedSince reports whether a reset or disable was recorded at or after
 // observedAt. An unreadable or malformed marker fails closed.
 func revokedSince(path string, observedAt time.Time) bool {
+	revokedAt, err := readRevocation(path)
+	return err != nil || !revokedAt.IsZero() && !revokedAt.Before(observedAt)
+}
+
+func readRevocation(path string) (time.Time, error) {
 	data, err := readRegularFile(revocationPath(path), 64)
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		return time.Time{}, nil
 	}
 	if err != nil {
-		return true
+		return time.Time{}, err
 	}
 	at, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	return err != nil || at >= observedAt.UnixNano()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parsing telemetry revocation: %w", err)
+	}
+	return time.Unix(0, at), nil
+}
+
+// revocationIncomplete reports whether a reset or disable left the revoked ID
+// or an unreadable revocation record behind.
+func revocationIncomplete(path, id string) bool {
+	if _, err := readRevocation(path); err != nil {
+		return true
+	}
+	revoked, err := installationIDRevoked(path, id)
+	return err != nil || revoked
+}
+
+func installationIDRevoked(path, id string) (bool, error) {
+	data, err := readRegularFile(revocationIDPath(path), 2*sha256.Size+1)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	fingerprint := strings.TrimSpace(string(data))
+	if len(fingerprint) != 2*sha256.Size || strings.Trim(fingerprint, "0123456789abcdef") != "" {
+		return false, errors.New("invalid telemetry revocation fingerprint")
+	}
+	return fingerprint == fmt.Sprintf("%x", sha256.Sum256([]byte(id))), nil
 }
 
 func validUUIDv4(value string) bool {

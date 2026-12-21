@@ -94,7 +94,7 @@ func inspectRunSpecForCommand(cmd *cobra.Command, specPath string) (*models.Eval
 func loadRunSpecForCommandWith(cmd *cobra.Command, specPath string, load func(string) (*models.EvalSpec, error)) (*models.EvalSpec, error) {
 	spec, err := load(specPath)
 	if err != nil {
-		return nil, err
+		return nil, &runSpecLoadError{path: specPath, err: err}
 	}
 	if cmd == nil {
 		return spec, nil

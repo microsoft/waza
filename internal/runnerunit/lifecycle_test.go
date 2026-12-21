@@ -1,12 +1,18 @@
 package runnerunit
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
@@ -19,6 +25,7 @@ import (
 	"github.com/microsoft/waza/internal/executionlifecycle"
 	"github.com/microsoft/waza/internal/runnercontract"
 	"github.com/microsoft/waza/internal/runnerterminal"
+	"github.com/stretchr/testify/require"
 )
 
 type hangingShutdown struct{ *instrumented }
@@ -73,6 +80,7 @@ type ownerLifecycleCase struct {
 	retry        bool
 	partial      bool
 	deadline     bool
+	stall        bool
 }
 
 func (tc ownerLifecycleCase) engine(base *instrumented) execution.AgentEngine {
@@ -96,20 +104,29 @@ func (tc ownerLifecycleCase) heartbeat() time.Duration {
 	return time.Second
 }
 
-// heartbeatWait configures service's interval and returns the pre-execution
-// wait. The deadline case skips it: a slow write would spend its deadline.
-func (tc ownerLifecycleCase) heartbeatWait(t *testing.T, service *Service) func() {
+func (tc ownerLifecycleCase) heartbeatWait(t *testing.T, service *Service, store *lifecycleSubmissionStore) func(context.Context) {
 	t.Helper()
 	service.heartbeat = tc.heartbeat()
 	if tc.deadline {
-		return func() {}
+		return func(context.Context) {}
+	}
+	if tc.stall {
+		// Exercise forced shutdown with the heartbeat write in flight, not
+		// after a commit that the journal cannot report.
+		return func(ctx context.Context) {
+			select {
+			case <-store.entered:
+			case <-ctx.Done():
+				t.Errorf("heartbeat write never entered its stall: %v", ctx.Err())
+			}
+		}
 	}
 	return journaledHeartbeat(t, service)
 }
 
 // journaledHeartbeat returns a wait that blocks until service journals a
 // heartbeat, bounded so a missing heartbeat fails instead of hanging.
-func journaledHeartbeat(t *testing.T, service *Service) func() {
+func journaledHeartbeat(t *testing.T, service *Service) func(context.Context) {
 	t.Helper()
 	heartbeat := make(chan struct{}, 1)
 	service.lifecycleAppended = func(event executionlifecycle.Event) {
@@ -121,11 +138,11 @@ func journaledHeartbeat(t *testing.T, service *Service) func() {
 		default:
 		}
 	}
-	return func() {
+	return func(ctx context.Context) {
 		select {
 		case <-heartbeat:
-		case <-time.After(10 * time.Second):
-			t.Error("no heartbeat was journaled before execution")
+		case <-ctx.Done():
+			t.Errorf("no heartbeat was journaled before execution: %v", ctx.Err())
 		}
 	}
 }
@@ -145,47 +162,148 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 		// execution deadline; the journal keeps only the forced stop.
 		{name: "forced without request", hang: true, state: "timed_out", cancellation: "forced", retry: true, partial: true},
 		{name: "forced", mode: "canceled", cancel: true, hang: true, state: "timed_out", cancellation: "forced", reason: "caller", retry: true, partial: true},
+		{name: "forced with stalled heartbeat", mode: "canceled", cancel: true, hang: true, stall: true},
 		{name: "native hard stop", mode: "canceled", cancel: true, native: true, state: "cancelled", cancellation: "forced", reason: "caller", retry: true, partial: true}, //nolint:misspell // wire value
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Only a hanging Shutdown should hit the bound; a prompt one keeps
-			// the production bound so a slow runner cannot force a stop.
-			runtimeShutdownBound = previous
-			if tc.hang {
-				runtimeShutdownBound = 20 * time.Millisecond
-			}
-			backend := submissionBackend(t)
-			request := fixture(t)
-			if tc.timeoutMS != 0 {
-				request.TimeoutMS = tc.timeoutMS
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			service := NewService(nil)
-			// Wait for a journaled heartbeat instead of assuming one lands
-			// within a fixed sleep; Windows timer granularity broke that.
-			awaitHeartbeat := tc.heartbeatWait(t, service)
-			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-				awaitHeartbeat()
-				report.Mode = "mock"
-				engine := tc.engine(&instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode})
-				if tc.cancel {
-					cancel()
+			synctest.Test(t, func(t *testing.T) {
+				// Only a hanging Shutdown should hit the bound; a prompt one keeps
+				// the production bound so a slow runner cannot force a stop.
+				runtimeShutdownBound = previous
+				if tc.hang {
+					runtimeShutdownBound = 20 * time.Millisecond
 				}
-				return execute(ctx, report, input, engine)
-			}
-			result, err := service.Submit(ctx, submissionWire(t, request, nil), backend, SubmissionHooks{})
-			if err != nil || result.Status != "completed" || result.LifecycleError() != nil {
-				t.Fatalf("submission failed: %+v %v %v", result, err, result.LifecycleError())
-			}
-			lifecycle := lineageAttempt(t, backend, result).Lifecycle
-			if lifecycle.State != tc.state || lifecycle.Observation != "recorded" || lifecycle.Cancellation != tc.cancellation ||
-				lifecycle.CancellationReason != tc.reason || lifecycle.Retry.Eligible != tc.retry || lifecycle.Partial != tc.partial || lifecycle.DeadlineExceeded != tc.deadline ||
-				lifecycle.DeadlineAt == nil || lifecycle.HeartbeatIntervalMS != tc.heartbeat().Milliseconds() || lifecycle.Events < 3 {
-				t.Fatalf("lifecycle %+v", lifecycle)
-			}
+				backend, store := newLifecycleSubmissionBackend(t, tc.stall)
+				defer close(store.release)
+				request := fixture(t)
+				if tc.timeoutMS != 0 {
+					request.TimeoutMS = tc.timeoutMS
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				service := NewService(nil)
+				awaitHeartbeat := tc.heartbeatWait(t, service, store)
+				service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
+					awaitHeartbeat(ctx)
+					report.Mode = "mock"
+					engine := tc.engine(&instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode})
+					if tc.cancel {
+						cancel()
+					}
+					return execute(ctx, report, input, engine)
+				}
+				result, err := service.Submit(ctx, submissionWire(t, request, nil), backend, SubmissionHooks{})
+				if err != nil || result.Status != "completed" {
+					t.Fatalf("submission failed: %+v %v %v", result, err, result.LifecycleError())
+				}
+				lifecycle := lineageAttempt(t, backend, result).Lifecycle
+				if tc.stall {
+					assertStalledHeartbeat(t, result, lifecycle)
+					return
+				}
+				require.NoError(t, result.LifecycleError())
+				if lifecycle.State != tc.state || lifecycle.Observation != "recorded" || lifecycle.Cancellation != tc.cancellation ||
+					lifecycle.CancellationReason != tc.reason || lifecycle.Retry.Eligible != tc.retry || lifecycle.Partial != tc.partial || lifecycle.DeadlineExceeded != tc.deadline ||
+					lifecycle.DeadlineAt == nil || lifecycle.HeartbeatIntervalMS != tc.heartbeat().Milliseconds() || lifecycle.Events < 3 {
+					t.Fatalf("lifecycle %+v", lifecycle)
+				}
+			})
 		})
+	}
+}
+
+func assertStalledHeartbeat(t *testing.T, result Submission, lifecycle executionlifecycle.Lifecycle) {
+	t.Helper()
+	if result.Terminal == nil || result.Terminal.Outcome != runnerterminal.Timeout ||
+		result.ExitCode != 4 || result.EngineCalls != 1 || result.Completion == nil {
+		t.Fatalf("stalled heartbeat changed the published terminal: %+v", result)
+	}
+	err := result.LifecycleError()
+	if !errors.Is(err, executionlifecycle.ErrWriteStalled) ||
+		!strings.HasPrefix(err.Error(), "recording lifecycle heartbeat event:") {
+		t.Fatalf("heartbeat did not exceed its journal write bound: %v", err)
+	}
+	if lifecycle.Events != 1 || lifecycle.Observation != "recorded" || lifecycle.State != "timed_out" ||
+		lifecycle.Cancellation != "acknowledged" || !lifecycle.Retry.Eligible || !lifecycle.Partial {
+		t.Fatalf("stalled heartbeat lineage did not fall back to the published terminal: %+v", lifecycle)
+	}
+}
+
+type lifecycleSubmissionStore struct {
+	mu      sync.Mutex
+	blobs   map[string][]byte
+	stall   bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func newLifecycleSubmissionBackend(t *testing.T, stall bool) (*artifactmanifest.Azure, *lifecycleSubmissionStore) {
+	t.Helper()
+	store := &lifecycleSubmissionStore{blobs: make(map[string][]byte), stall: stall,
+		entered: make(chan struct{}), release: make(chan struct{})}
+	backend, err := artifactmanifest.NewAzure("https://offline.invalid/container", recorderCredential{}, &container.ClientOptions{
+		ClientOptions: azcore.ClientOptions{Transport: store, Retry: policy.RetryOptions{MaxRetries: -1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backend, store
+}
+
+func (s *lifecycleSubmissionStore) Do(request *http.Request) (*http.Response, error) {
+	key := strings.TrimPrefix(request.URL.Path, "/container/")
+	header := http.Header{"Etag": {`"test"`}}
+	respond := func(status int, data []byte) (*http.Response, error) {
+		header.Set("Content-Length", strconv.Itoa(len(data)))
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(bytes.NewReader(data)),
+			ContentLength: int64(len(data)), Request: request}, nil
+	}
+	switch request.Method {
+	case http.MethodPut:
+		if request.Header.Get("If-None-Match") != "*" {
+			return nil, errors.New("test blob write omitted the no-replace condition")
+		}
+		data, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		if s.stall && strings.HasPrefix(key, artifactmanifest.DiagnosticsNamespaceV1+"-") &&
+			bytes.Contains(data, []byte(`"event":"heartbeat"`)) {
+			close(s.entered)
+			<-s.release
+			return nil, context.DeadlineExceeded
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, exists := s.blobs[key]; exists {
+			header.Set("X-Ms-Error-Code", "ConditionNotMet")
+			return respond(http.StatusPreconditionFailed, nil)
+		}
+		s.blobs[key] = data
+		return respond(http.StatusCreated, nil)
+	case http.MethodGet:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if query := request.URL.Query(); query.Get("comp") == "list" {
+			var listing strings.Builder
+			listing.WriteString("<EnumerationResults><Blobs>")
+			for name := range s.blobs {
+				if strings.HasPrefix(name, query.Get("prefix")) {
+					fmt.Fprintf(&listing, "<Blob><Name>%s</Name></Blob>", name)
+				}
+			}
+			listing.WriteString("</Blobs><NextMarker></NextMarker></EnumerationResults>")
+			return respond(http.StatusOK, []byte(listing.String()))
+		}
+		if data, ok := s.blobs[key]; ok {
+			header.Set("X-Ms-Blob-Type", "BlockBlob")
+			return respond(http.StatusOK, data)
+		}
+		header.Set("X-Ms-Error-Code", "BlobNotFound")
+		return respond(http.StatusNotFound, nil)
+	default:
+		return nil, fmt.Errorf("unexpected Azure request: %s %s", request.Method, request.URL.Path)
 	}
 }
 
