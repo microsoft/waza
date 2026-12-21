@@ -223,6 +223,46 @@ test('planning retries at most three times while main keeps moving', async () =>
   assert.equal(reads, 5);
 });
 
+test('a retried plan must prove every member dropped since the earliest membership merged', async () => {
+  const [q0, h0] = [hex('7'), hex('8')];
+  const run = async merged9 => {
+    const f = fixture(), identity = await f.identity();
+    f.entries.nodes[2].baseCommit.oid = q0;
+    f.entries.nodes.push({ headCommit: { oid: q0 }, baseCommit: { oid: main }, pullRequest: { number: 9, headRefOid: h0 } });
+    f.routes[`git/commits/${q1}`].parents = [{ sha: q0 }];
+    f.routes[`git/commits/${q0}`] = { sha: q0, parents: [{ sha: main }] };
+    f.routes['pulls/9'] = { ...f.pulls[10], number: 9, head: { sha: h0 } };
+    f.routes[checksRoute(h0)] = [{ total_count: 1, check_runs: [{ ...f.receipts[10], id: 9, head_sha: h0,
+      external_id: f.receipts[10].external_id.replace('"pr":10', '"pr":9').replace(h1, h0) }] }];
+    const behind = (live, commit) => { f.routes[`compare/${live}...${commit}?per_page=1`] = { status: live === commit ? 'identical' : 'behind',
+      base_commit: { sha: live }, merge_base_commit: { sha: commit } }; };
+    const merges = {
+      9: () => {
+        f.routes['git/ref/heads/main'].object.sha = q0;
+        f.entries.nodes.pop();
+        Object.assign(f.routes['pulls/9'], { state: 'closed', merged: merged9, merge_commit_sha: q0 });
+        for (const commit of [reviewed, main, q0]) behind(q0, commit);
+      },
+      10: () => {
+        f.routes['git/ref/heads/main'].object.sha = q1;
+        f.entries.nodes.pop();
+        Object.assign(f.pulls[10], { state: 'closed', merged: true, merge_commit_sha: q1 });
+        for (const commit of [reviewed, main, q0, q1]) behind(q1, commit);
+      },
+    };
+    const get = path => {
+      const pr = /\/pulls\/(9|10)$/.exec(path)?.[1];
+      if (merges[pr]) { merges[pr](); delete merges[pr]; }
+      return f.get(path);
+    };
+    return (await planQueue(get, identity)).check;
+  };
+  const proven = await run(true);
+  assert.equal(proven.conclusion, 'success', proven.output.summary);
+  assert.deepEqual(JSON.parse(proven.external_id).prs, [11]);
+  assert.equal((await run(false)).conclusion, 'failure', 'the first dropped member closed without merging');
+});
+
 function triggerOnly(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n').filter(line => !/^\s*(#|$)/.test(line));
   const at = line => lines.indexOf(line);

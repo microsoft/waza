@@ -85,15 +85,15 @@ async function liveMain(get) {
   return main;
 }
 // A member merging mid-evaluation closes its PR and fails that plan; main having moved means a fresh plan can
-// validate the remaining suffix, but only once every member it dropped is proven merged. Bounded so a busy
-// queue cannot loop indefinitely.
+// validate the remaining suffix, but only once every member dropped since the earliest membership read is proven
+// merged. Bounded so a busy queue cannot loop indefinitely.
 async function planQueue(get, identity) {
   for (let attempt = 1, observed; ; attempt++) {
     const main = await liveMain(get), plan = await planAt(get, identity, main);
     if (observed && plan.check.conclusion === 'success' &&
       !await mergedPrefix(get, observed, plan, (a, b) => a.pr === b.pr && a.head === b.head).catch(() => false)) return observed;
     if (plan.check.conclusion === 'success' || attempt === 3 || await liveMain(get) === main) return plan;
-    if (plan.members.length) observed = plan;
+    if (plan.members.length && !observed) observed = plan;
   }
 }
 async function planAt(get, identity, main) {
@@ -151,7 +151,7 @@ async function publishQueueCheck(get, write, identity, first) {
   const again = await planQueue(get, await verifyQueueRun(get, identity.run.id, identity.run.run_attempt));
   let { check } = first;
   if (JSON.stringify(again) !== JSON.stringify(first)) {
-    const merged = await mergedPrefix(get, first, again,
+    const merged = first.check.conclusion === 'success' && await mergedPrefix(get, first, again,
       (a, b) => JSON.stringify(a) === JSON.stringify(b)).catch(() => false);
     check = merged ? again.check : { ...again.check, conclusion: 'failure',
       output: { title: 'Independent review: failure', summary: 'Queue state changed during publication.' } };
