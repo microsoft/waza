@@ -234,37 +234,54 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 	return task, nil
 }
 
-func cleanSlashPath(p string) string {
-	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
-}
-
 func isWindowsDrivePath(p string) bool {
 	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
 }
 
-func quotePathPattern(relPath string) string {
-	segments := strings.Split(relPath, "/")
-	for i, seg := range segments {
-		segments[i] = regexp.QuoteMeta(seg)
+// relativePathPattern keeps "." and ".." components because the grader
+// matches the raw recorded argument without normalizing it. Separator runs
+// match either separator so a rerun on another OS still passes, and the
+// anchors stop "sample.py" from matching "other-sample.py".
+func relativePathPattern(relPath string) string {
+	var segments []string
+	for seg := range strings.SplitSeq(relPath, "/") {
+		if seg != "" {
+			segments = append(segments, regexp.QuoteMeta(seg))
+		}
 	}
-	return strings.Join(segments, `[/\\]`)
+	return `(?:^|[/\\])` + strings.Join(segments, `[/\\]+`) + `[/\\]*$`
+}
+
+// workspaceRelativePath reports the part of toolPath below workspaceDir.
+// Only the workspace is cleaned; the recorded remainder stays verbatim.
+func workspaceRelativePath(toolPath, workspaceDir string) (string, bool) {
+	ws := path.Clean(strings.ReplaceAll(workspaceDir, `\`, "/"))
+	slashPath := strings.ReplaceAll(toolPath, `\`, "/")
+	if len(slashPath) < len(ws) {
+		return "", false
+	}
+	head := slashPath[:len(ws)]
+	if head != ws && (!isWindowsDrivePath(ws) || !strings.EqualFold(head, ws)) {
+		return "", false
+	}
+	rest := slashPath[len(ws):]
+	if rest != "" && rest[0] != '/' && ws != "/" {
+		return "", false
+	}
+	return strings.Trim(rest, "/"), true
 }
 
 func normalizeToolPathPattern(toolPath, workspaceDir string) string {
 	if toolPath == "" {
 		return ""
 	}
-	normPath := cleanSlashPath(toolPath)
 	if workspaceDir != "" {
-		normWS := cleanSlashPath(workspaceDir)
-		caseInsensitive := isWindowsDrivePath(normWS)
-		if normPath == normWS || (caseInsensitive && strings.EqualFold(normPath, normWS)) {
-			return ""
-		}
-		prefix := normWS + "/"
-		if strings.HasPrefix(normPath, prefix) || (caseInsensitive && len(normPath) >= len(prefix) && strings.EqualFold(normPath[:len(prefix)], prefix)) {
-			return quotePathPattern(normPath[len(prefix):])
+		if rel, ok := workspaceRelativePath(toolPath, workspaceDir); ok {
+			if rel == "" {
+				return ""
+			}
+			return relativePathPattern(rel)
 		}
 	}
-	return quotePathPattern(normPath)
+	return regexp.QuoteMeta(toolPath)
 }

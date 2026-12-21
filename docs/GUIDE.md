@@ -771,7 +771,7 @@ The generated task includes inferred validators based on:
 - Tool usage sequence
 - Skill invocation events
 
-Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
+Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
 **Flags:**
 - `--model` — Model used for recording (default: `claude-sonnet-4.5`)

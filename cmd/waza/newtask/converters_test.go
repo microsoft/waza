@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -134,9 +135,9 @@ func TestCreateTestCaseFromCopilotEvents_NormalizesWorkspacePathPattern(t *testi
 		params, ok := toolsCheck.Parameters.(models.ToolConstraintGraderParameters)
 		require.True(t, ok)
 		require.Equal(t, []models.ToolSpecParameters{
-			{Tool: "view", PathPattern: `sample\.py`},
+			{Tool: "view", PathPattern: `(?:^|[/\\])sample\.py[/\\]*$`},
 			{Tool: "view", PathPattern: ""},
-			{Tool: "view", PathPattern: `src[/\\]sub\+dir[/\\]file\(1\)\.py`},
+			{Tool: "view", PathPattern: `(?:^|[/\\])src[/\\]+sub\+dir[/\\]+file\(1\)\.py[/\\]*$`},
 		}, params.ExpectTools)
 
 		grader, err := graders.Create(toolsCheck.Identifier, params)
@@ -182,8 +183,77 @@ func TestCreateTestCaseFromCopilotEvents_NormalizesWorkspacePathPattern(t *testi
 		params, ok := tc.Validators[0].Parameters.(models.ToolConstraintGraderParameters)
 		require.True(t, ok)
 		require.Equal(t, []models.ToolSpecParameters{
-			{Tool: "view", PathPattern: `sample\.py`},
+			{Tool: "view", PathPattern: `(?:^|[/\\])sample\.py[/\\]*$`},
 			{Tool: "view", PathPattern: ""},
 		}, params.ExpectTools)
 	})
+}
+
+func TestNormalizeToolPathPattern_RoundTripsAndRejectsOtherFiles(t *testing.T) {
+	grade := func(t *testing.T, pattern, recorded string) bool {
+		t.Helper()
+		params := models.ToolConstraintGraderParameters{
+			ExpectTools: []models.ToolSpecParameters{{Tool: "view", PathPattern: pattern}},
+		}
+		grader, err := graders.Create("tools-check", params)
+		require.NoError(t, err)
+		res, err := grader.Grade(context.Background(), &graders.Context{
+			Session: &models.SessionDigest{
+				ToolsUsed: []string{"view"},
+				ToolCalls: []models.ToolCall{{Name: "view", Arguments: models.ToolCallArgs{Path: recorded}}},
+			},
+		})
+		require.NoError(t, err)
+		return res.Passed
+	}
+
+	tests := []struct {
+		name, workspace, recorded, pattern string
+		accept, reject                     []string
+	}{
+		{
+			name:      "dot component",
+			workspace: "/tmp/waza-123",
+			recorded:  "/tmp/waza-123/src/./sample.py",
+			pattern:   `(?:^|[/\\])src[/\\]+\.[/\\]+sample\.py[/\\]*$`,
+			accept:    []string{"/tmp/new/src/./sample.py", `C:\Temp\waza-9\src\.\sample.py`},
+			reject:    []string{"/tmp/new/src/sample.py", "/tmp/new/other-src/./sample.py"},
+		},
+		{
+			name:      "repeated separators",
+			workspace: "/tmp/waza-123",
+			recorded:  "/tmp/waza-123//src//sample.py",
+			pattern:   `(?:^|[/\\])src[/\\]+sample\.py[/\\]*$`,
+			accept:    []string{"/tmp/new//src//sample.py", "/tmp/new/src/sample.py"},
+			reject:    []string{"/tmp/new/src/sample.py.bak"},
+		},
+		{
+			name:      "basename boundary",
+			workspace: `C:\Users\alice\AppData\Local\Temp\waza-1`,
+			recorded:  `c:\users\alice\appdata\local\temp\waza-1\sample.py`,
+			pattern:   `(?:^|[/\\])sample\.py[/\\]*$`,
+			accept:    []string{"sample.py", `D:\tmp\new\sample.py`},
+			reject:    []string{"/tmp/new/other-sample.py", `C:\tmp\new\sample.py.orig`, "/tmp/new/sample.py/extra"},
+		},
+		{
+			name:      "workspace name prefix is not the workspace",
+			workspace: "/tmp/waza-1",
+			recorded:  "/tmp/waza-12/sample.py",
+			pattern:   regexp.QuoteMeta("/tmp/waza-12/sample.py"),
+			accept:    []string{"/tmp/waza-12/sample.py"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pattern := normalizeToolPathPattern(tt.recorded, tt.workspace)
+			require.Equal(t, tt.pattern, pattern)
+			require.True(t, grade(t, pattern, tt.recorded), "recorded path must satisfy its own pattern")
+			for _, p := range tt.accept {
+				require.True(t, grade(t, pattern, p), "expected %q to match %q", p, pattern)
+			}
+			for _, p := range tt.reject {
+				require.False(t, grade(t, pattern, p), "expected %q not to match %q", p, pattern)
+			}
+		})
+	}
 }
