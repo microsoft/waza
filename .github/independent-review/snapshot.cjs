@@ -10,6 +10,7 @@ const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchron
 // repository content beyond the bound commits and the publisher's pinned blobs can change the reviewed bytes.
 const diffOptions = ['--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
 const patchCap = 96 * 1024;
+const gitCap = 64 * 1024 * 1024;
 const repo = 'repos/microsoft/waza';
 const api = (...args) => JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', ...args], { timeout: 30_000 }));
 async function writer(user, get) {
@@ -61,7 +62,103 @@ async function sourceFromEvent(event, env, get = api, wait = delay, admit = asyn
 }
 function localGit(cwd) {
   return (...args) => execFileSync('git', ['--no-replace-objects', ...args],
-    { cwd, timeout: 15_000, maxBuffer: patchCap, stdio: ['ignore', 'pipe', 'pipe'] });
+    { cwd, timeout: 15_000, maxBuffer: gitCap, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+const oversized = message => Object.assign(new Error(`Patch ${message}, over the ${patchCap / 1024} KiB review cap. ` +
+  'Route: split this PR into a stack of layers that each fit (AGENTS.md "PR size and stacking"); ' +
+  'the admin lane covers only CODEOWNERS paths.'), { oversize: true });
+const lockfile = path => /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|go\.sum)$/.test(path);
+function blob(git, rev, path) {
+  const [entry] = git('ls-tree', '-z', rev, '--', path).toString().split('\0');
+  const [, mode, type, oid, listed] = /^(\d{6}) (\w+) ([0-9a-f]{40})\t(.*)$/s.exec(entry) ?? [];
+  if (!entry) return { mode: null, text: '' };
+  if (type !== 'blob' || listed !== path) throw new Error(`${path} is not a file`);
+  return { mode, text: new TextDecoder('utf-8', { fatal: true }).decode(git('cat-file', 'blob', oid)) };
+}
+// Arrays and scalars are compared whole; objects recurse so each record names one changed value.
+function delta(before, after, path = [], out = []) {
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (object(before) && object(after)) {
+    for (const key of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort())
+      delta(before[key], after[key], [...path, key], out);
+  } else if (JSON.stringify(before) !== JSON.stringify(after)) {
+    out.push(before === undefined ? [path, '+', after] : after === undefined ? [path, '-', before] : [path, '~', before, after]);
+  }
+  return out;
+}
+function npmSummary(before, after) {
+  const parse = text => {
+    const lock = text ? JSON.parse(text) : { packages: {} };
+    if (lock === null || typeof lock.packages !== 'object' || lock.packages === null || Array.isArray(lock.packages))
+      throw new Error('lockfile has no packages map');
+    return lock;
+  };
+  const [old, now] = [parse(before), parse(after)], lines = [], flags = [];
+  const host = url => { try { return new URL(url).host; } catch { return url; } };
+  // A conventional registry tarball is derivable from name, version and host, so only its host is shown.
+  const shown = (key, entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const name = entry.name ?? key.slice(key.lastIndexOf('node_modules/') + 13);
+    const tarball = `/${name}/-/${name.split('/').at(-1)}-${entry.version}.tgz`;
+    const resolved = typeof entry.resolved === 'string' && /^https:\/\/[^/]+\//.test(entry.resolved) &&
+      new URL(entry.resolved).pathname === tarball ? `conventional tarball on ${host(entry.resolved)}` : entry.resolved;
+    const integrity = typeof entry.integrity === 'string' ? `${entry.integrity.slice(0, 24)}…` : entry.integrity;
+    return { ...entry, ...(resolved !== undefined && { resolved }), ...(integrity !== undefined && { integrity }) };
+  };
+  const { packages: oldPackages, ...oldTop } = old, { packages: newPackages, ...newTop } = now;
+  const top = delta(oldTop, newTop);
+  const hosts = new Set(Object.values(oldPackages).map(entry => typeof entry?.resolved === 'string' && host(entry.resolved)));
+  if (top.length) lines.push(JSON.stringify(['~', '(lockfile)', top]));
+  for (const key of [...new Set([...Object.keys(oldPackages), ...Object.keys(newPackages)])].sort()) {
+    const a = oldPackages[key], b = newPackages[key];
+    const changes = delta(shown(key, a), shown(key, b));
+    if (!changes.length && JSON.stringify(a) === JSON.stringify(b)) continue;
+    lines.push(JSON.stringify(a === undefined ? ['+', key, shown(key, b)] : b === undefined ? ['-', key, a?.version] : ['~', key, changes]));
+    if (b?.resolved !== undefined && shown(key, b).resolved === b.resolved) flags.push(['nonconventional resolved URL', key, b.resolved]);
+    if (a?.resolved && b?.resolved && host(a.resolved) !== host(b.resolved)) flags.push(['resolved host changed', key, host(a.resolved), host(b.resolved)]);
+    else if (!a && typeof b?.resolved === 'string' && !hosts.has(host(b.resolved))) flags.push(['new resolved host', key, host(b.resolved)]);
+    if (b?.resolved && !b.integrity) flags.push(['no integrity', key]);
+    if (a && b && a.integrity !== b.integrity && a.version === b.version && a.resolved === b.resolved)
+      flags.push(['integrity changed without a version or URL change', key]);
+    if (b?.hasInstallScript === true && a?.hasInstallScript !== true) flags.push(['install script', key, b.version]);
+  }
+  return [...flags.map(flag => `! ${JSON.stringify(flag)}`), ...lines];
+}
+function goSumSummary(before, after) {
+  const parse = text => {
+    const sums = new Map();
+    for (const line of text.split('\n').filter(Boolean)) {
+      const [, module, version, hash] = /^(\S+) (\S+) (h1:[A-Za-z0-9+/=]+)$/.exec(line) ?? [];
+      if (!hash) throw new Error('unrecognized go.sum line');
+      if (sums.has(`${module} ${version}`)) throw new Error(`duplicate go.sum entry for ${module} ${version}`);
+      sums.set(`${module} ${version}`, { module, version, hash });
+    }
+    return sums;
+  };
+  const [old, now] = [parse(before), parse(after)], modules = new Map(), flags = [];
+  for (const key of new Set([...old.keys(), ...now.keys()])) {
+    const a = old.get(key), b = now.get(key), { module, version } = a ?? b;
+    if (a && b) {
+      if (a.hash !== b.hash) flags.push(`! ${JSON.stringify(['hash changed for the same version', module, version])}`);
+      continue;
+    }
+    if (!modules.has(module)) modules.set(module, { '-': [], '+': [] });
+    modules.get(module)[a ? '-' : '+'].push(version);
+  }
+  return [...flags.sort(), ...[...modules].sort(([x], [y]) => x < y ? -1 : 1)
+    .map(([module, { '-': removed, '+': added }]) => JSON.stringify([module, removed.sort(), added.sort()]))];
+}
+// Raw diff lines always carry a +, -, space or backslash prefix, so PR content cannot forge this unprefixed section.
+function lockfileSummary(git, source, paths) {
+  const sections = ['waza-lockfile-summary-v1: generated by the review harness from the base and test-merge blobs. ' +
+    'It replaces the raw hunks of each file below. Records are JSON; integrity values are truncated; "!" lines flag supply-chain changes.'];
+  for (const path of paths) {
+    const before = blob(git, source.base, path), after = blob(git, source.target, path);
+    const lines = path.endsWith('go.sum') ? goSumSummary(before.text, after.text) : npmSummary(before.text, after.text);
+    const mode = before.mode !== after.mode ? [`! ${JSON.stringify(['file mode', before.mode, after.mode])}`] : [];
+    sections.push(`== ${JSON.stringify(path)}`, ...mode, ...lines);
+  }
+  return `${sections.join('\n')}\n`;
 }
 function testMergeBase(source, git) {
   const parents = git('show', '-s', '--format=%P', source.target).toString().trim().split(' ');
@@ -85,17 +182,36 @@ function captureSnapshot(source, git) {
   validateSource(source);
   if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
   const range = [source.base, source.target, '--'];
-  const changes = git(...diffOptions, '--numstat', '-z', ...range);
-  let patch;
+  const changes = git(...diffOptions, '--numstat', '-z', ...range).toString().split('\0').filter(Boolean);
+  if (changes.some(change => change.startsWith('-\t-\t'))) throw new Error('Empty or binary diff is not eligible for review');
+  const locks = changes.map(change => change.replace(/^\d+\t\d+\t/, '')).filter(lockfile).sort();
+  const notice = message => console.error(`::notice title=Independent review::${message}`);
+  // The tool-free reviewer sees only this patch, so whole functions expose guards and early returns between hunks.
+  const fit = (paths, suffix = '') => {
+    for (const context of [['--function-context'], []]) {
+      const patch = Buffer.concat([git(...diffOptions, '--no-color', ...context, ...range, ...paths), Buffer.from(suffix)]);
+      if (patch.length <= patchCap) return patch;
+      if (context.length) notice(`Whole-function patch exceeds ${patchCap / 1024} KiB; reviewing the 3-line-context patch`);
+    }
+  };
+  let patch, size;
   try {
-    // The tool-free reviewer sees only this patch, so whole functions expose guards and early returns between hunks.
-    patch = git(...diffOptions, '--no-color', '--function-context', ...range);
+    patch = fit([]);
+    if (!patch && locks.length) {
+      notice(`3-line-context patch exceeds ${patchCap / 1024} KiB; summarizing ${locks.length} lockfile(s)`);
+      let summary;
+      try { summary = lockfileSummary(git, source, locks); } catch (error) {
+        if (error.code === 'ENOBUFS') throw error;
+        throw oversized(`exceeds the cap and its lockfiles cannot be summarized (${error.message})`);
+      }
+      size = Buffer.byteLength(summary);
+      patch = fit(['.', ...locks.map(path => `:(exclude,literal)${path}`)], summary);
+    }
   } catch (error) {
     if (error.code !== 'ENOBUFS') throw error;
-    console.error(`::notice title=Independent review::Whole-function patch exceeds ${patchCap / 1024} KiB; reviewing the 3-line-context patch`);
-    patch = git(...diffOptions, '--no-color', ...range);
   }
-  if (!patch.length || patch.includes(0) || changes.toString().split('\0').some(change => change.startsWith('-\t-\t'))) {
+  if (!patch) throw oversized(locks.length ? `is still over the cap after summarizing lockfiles (summary ${size ?? 'unavailable'} bytes)` : 'exceeds the cap');
+  if (!patch.length || patch.includes(0)) {
     throw new Error('Empty or binary diff is not eligible for review');
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(patch);
@@ -154,5 +270,8 @@ async function main(env = process.env, get = api, git = localGit(process.cwd()),
     appendFileSync(env.GITHUB_OUTPUT, 'awaiting=true\n');
   } else process.stdout.write(`${JSON.stringify(input)}\n`);
 }
-if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module) main().catch(error => {
+  console.error(error.oversize ? `::error title=Independent review oversize::${error.message}` : error.message);
+  process.exitCode = 1;
+});
 module.exports = { api, authorProof, captureSnapshot, localGit, main, reviewInput, sourceFromEvent, writer };
