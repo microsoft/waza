@@ -722,6 +722,10 @@ Task generation consumes the events returned by the completed execution; it
 does not require a separate home-directory session `events.jsonl`. The prompt,
 tool/skill observations and response expectations come from that execution.
 Recording still requires Copilot authentication and can incur model charges.
+Generated `tool_constraint` validators normalize recorded paths inside the
+temporary recording workspace to relative `path_pattern` regexes that match whole
+path components with portable `[/\\]` separators, and omit `path_pattern`
+when a tool targets the workspace root.
 
 ```bash
 waza new task from-prompt <prompt> <task-path>

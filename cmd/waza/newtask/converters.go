@@ -3,6 +3,7 @@ package newtask
 import (
 	"errors"
 	"iter"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -51,9 +52,10 @@ type skill struct {
 }
 
 type CreateTestCaseFromCopilotLogOptions struct {
-	DisplayName string
-	TestID      string
-	Tags        []string
+	DisplayName  string
+	TestID       string
+	Tags         []string
+	WorkspaceDir string
 }
 
 func CreateTestCaseFromCopilotLog(copilotLog string, options *CreateTestCaseFromCopilotLogOptions) (*models.TestCase, error) {
@@ -205,7 +207,7 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 			toolNames = append(toolNames, models.ToolSpecParameters{
 				Tool:           tools[id].Name,
 				CommandPattern: regexp.QuoteMeta(tools[id].Arguments.Command),
-				PathPattern:    regexp.QuoteMeta(tools[id].Arguments.Path),
+				PathPattern:    normalizeToolPathPattern(tools[id].Arguments.Path, options.WorkspaceDir),
 				SkillPattern:   regexp.QuoteMeta(tools[id].Arguments.Skill),
 			})
 		}
@@ -230,4 +232,64 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 	})
 
 	return task, nil
+}
+
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
+// relativePathPattern keeps "." and ".." components because the grader
+// matches the raw recorded argument without normalizing it. Separator runs
+// match either separator so a rerun on another OS still passes, and the
+// anchors stop "sample.py" from matching "other-sample.py".
+func relativePathPattern(relPath string) string {
+	var segments []string
+	for seg := range strings.SplitSeq(relPath, "/") {
+		if seg != "" {
+			segments = append(segments, regexp.QuoteMeta(seg))
+		}
+	}
+	return `(?:^|[/\\])` + strings.Join(segments, `[/\\]+`) + `[/\\]*$`
+}
+
+// workspaceRelativePath reports the part of toolPath below workspaceDir.
+// Only the workspace is cleaned; the recorded remainder stays verbatim.
+func workspaceRelativePath(toolPath, workspaceDir string) (string, bool) {
+	slashWS := strings.ReplaceAll(workspaceDir, `\`, "/")
+	ws := path.Clean(slashWS)
+	// path.Clean collapses the leading "//" of a UNC path such as
+	// \\server\share, which recorded paths under that workspace keep.
+	isUNC := strings.HasPrefix(slashWS, "//") && !strings.HasPrefix(ws, "//")
+	if isUNC {
+		ws = "/" + ws
+	}
+	slashPath := strings.ReplaceAll(toolPath, `\`, "/")
+	if len(slashPath) < len(ws) {
+		return "", false
+	}
+	head := slashPath[:len(ws)]
+	caseInsensitive := isUNC || isWindowsDrivePath(ws)
+	if head != ws && (!caseInsensitive || !strings.EqualFold(head, ws)) {
+		return "", false
+	}
+	rest := slashPath[len(ws):]
+	if rest != "" && rest[0] != '/' && ws != "/" {
+		return "", false
+	}
+	return strings.Trim(rest, "/"), true
+}
+
+func normalizeToolPathPattern(toolPath, workspaceDir string) string {
+	if toolPath == "" {
+		return ""
+	}
+	if workspaceDir != "" {
+		if rel, ok := workspaceRelativePath(toolPath, workspaceDir); ok {
+			if rel == "" {
+				return ""
+			}
+			return relativePathPattern(rel)
+		}
+	}
+	return regexp.QuoteMeta(toolPath)
 }
