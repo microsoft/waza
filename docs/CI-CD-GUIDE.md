@@ -363,8 +363,14 @@ only parent to be that base. For each member, the PR must still be open,
 non-draft and on `main` at the queued head. Every App check on that head must
 carry a v1 binding for that PR and head, and the newest by attempt start time
 must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
-evaluation. It writes `success` only if nothing changed, and otherwise
-`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+evaluation. It writes `success` if nothing changed, or if the group only shrank
+because earlier members merged: every missing member must be merged at its
+queued head with its merge commit on live `main`, the first evaluation's base
+must still be on `main`, and the remaining members, heads and receipts must be
+unchanged and passing. Any other change writes `failure`. If `main` moves while
+a plan fails, for example because a member merged mid-evaluation, the publisher
+plans again, up to three attempts. It checks for a newer
+attempt again just before writing and never overwrites one. All reads use `GITHUB_TOKEN`;
 the App token only writes the check. The `queue` job in
 `independent-review-publish.yml` runs this publisher.
 

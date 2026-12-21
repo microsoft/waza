@@ -70,48 +70,94 @@ async function memberReceipt(get, { pr, head }, main) {
   });
   if (bound.some(item => item !== newest && order(item).every((value, index) => value === order(newest)[index])) ||
     newest.check.status !== 'completed' || newest.check.conclusion !== 'success') throw new Error(`PR #${pr} has no passing receipt`);
-  const { receipt } = newest;
-  const compare = await get(`${repo}/compare/${main}...${receipt.base}?per_page=1`);
-  if (!['behind', 'identical'].includes(compare.status) || compare.base_commit?.sha !== main ||
-    compare.merge_base_commit?.sha !== receipt.base) throw new Error(`PR #${pr} was reviewed against a base not on main`);
+  if (!await onMain(get, main, newest.receipt.base)) throw new Error(`PR #${pr} was reviewed against a base not on main`);
+  // publish-pull PATCHes receipts in place, so the id alone does not identify the reviewed receipt.
+  return { id: newest.check.id, external_id: newest.check.external_id };
 }
-async function planQueueCheck(get, identity) {
+async function onMain(get, main, commit) {
+  const compare = await get(`${repo}/compare/${main}...${commit}?per_page=1`);
+  return ['behind', 'identical'].includes(compare.status) && compare.base_commit?.sha === main &&
+    compare.merge_base_commit?.sha === commit;
+}
+async function liveMain(get) {
   const main = (await get(`${repo}/git/ref/heads/main`)).object?.sha;
   if (!sha(main)) throw new Error('Invalid main ref');
+  return main;
+}
+// A member merging mid-evaluation closes its PR and fails that plan; main having moved means a fresh plan can
+// validate the remaining suffix, but only once every member dropped since the earliest membership read is proven
+// merged. Bounded so a busy queue cannot loop indefinitely.
+async function planQueue(get, identity) {
+  for (let attempt = 1, observed; ; attempt++) {
+    const main = await liveMain(get), plan = await planAt(get, identity, main);
+    if (observed && plan.check.conclusion === 'success' &&
+      !await mergedPrefix(get, observed, plan, (a, b) => a.pr === b.pr && a.head === b.head).catch(() => false)) return observed;
+    if (plan.check.conclusion === 'success' || attempt === 3 || await liveMain(get) === main) return plan;
+    if (plan.members.length && !observed) observed = plan;
+  }
+}
+async function planAt(get, identity, main) {
   const { run } = identity;
   let members = [], conclusion = 'success', summary;
   try {
     members = await queueMembers(get, identity, main);
-    for (const member of members) await memberReceipt(get, member, main);
+    for (const member of members) member.receipt = await memberReceipt(get, member, main);
     summary = `Every member has a passing receipt for its live head: ${members.map(m => `#${m.pr}`).join(', ')}.`;
   } catch (error) {
     conclusion = 'failure';
     summary = error.message;
   }
-  return {
+  const check = {
     name: CHECK_NAME, head_sha: run.head_sha, status: 'completed', conclusion,
     external_id: JSON.stringify({ v: 1, queue: true, base: main, prs: members.map(m => m.pr),
       run: run.id, attempt: run.run_attempt, sequence: run.run_number }),
     details_url: `https://github.com/microsoft/waza/actions/runs/${run.id}/attempts/${run.run_attempt}`,
     output: { title: `Independent review: ${conclusion}`, summary },
   };
+  return { check, members };
 }
-async function publishQueueCheck(get, write, identity, check) {
+async function unsupersededChecks(get, check) {
   const pages = await get(`${repo}/commits/${check.head_sha}/check-runs?check_name=${CHECK_NAME}&app_id=${APP_ID}&filter=all&per_page=100`,
     '--paginate', '--slurp');
   const checks = pages.flatMap(page => page.check_runs);
   if (checks.length !== pages[0]?.total_count || checks.some(old => !positiveInt(old?.id) || old.app?.id !== APP_ID ||
     old.head_sha !== check.head_sha || old.name !== CHECK_NAME)) throw new Error('Invalid App check listing');
   const order = JSON.parse(check.external_id);
-  if (checks.some(old => {
+  return checks.some(old => {
     let prior;
     try { prior = JSON.parse(old.external_id); } catch { return false; }
     return prior?.queue === true && (prior.sequence > order.sequence ||
       (prior.sequence === order.sequence && prior.attempt > order.attempt));
-  })) return;
-  const again = await planQueueCheck(get, await verifyQueueRun(get, identity.run.id, identity.run.run_attempt));
-  if (JSON.stringify(again) !== JSON.stringify(check)) check = { ...again, conclusion: 'failure',
-    output: { title: 'Independent review: failure', summary: 'Queue state changed during publication.' } };
+  }) ? null : checks;
+}
+// Earlier groups merging advances main and drops their members from this group's chain. Only that shrink is
+// tolerated: the remaining members must match, and everything that left must have merged.
+async function mergedPrefix(get, first, again, same) {
+  const before = JSON.parse(first.check.external_id), after = JSON.parse(again.check.external_id);
+  const left = first.members.length - again.members.length, gone = first.members.slice(0, left);
+  if (again.check.conclusion !== 'success' || left < 1 ||
+    first.members.slice(left).some((member, i) => !same(member, again.members[i])) ||
+    !await onMain(get, after.base, before.base)) return false;
+  for (const { pr, head } of gone) {
+    const pull = await get(`${repo}/pulls/${pr}`);
+    if (pull.number !== pr || pull.state !== 'closed' || pull.merged !== true || pull.head?.sha !== head ||
+      pull.base?.ref !== 'main' || !sha(pull.merge_commit_sha) || !await onMain(get, after.base, pull.merge_commit_sha))
+      return false;
+  }
+  return true;
+}
+async function publishQueueCheck(get, write, identity, first) {
+  if (!await unsupersededChecks(get, first.check)) return;
+  const again = await planQueue(get, await verifyQueueRun(get, identity.run.id, identity.run.run_attempt));
+  let { check } = first;
+  if (JSON.stringify(again) !== JSON.stringify(first)) {
+    const merged = first.check.conclusion === 'success' && await mergedPrefix(get, first, again,
+      (a, b) => JSON.stringify(a) === JSON.stringify(b)).catch(() => false);
+    check = merged ? again.check : { ...again.check, conclusion: 'failure',
+      output: { title: 'Independent review: failure', summary: 'Queue state changed during publication.' } };
+  }
+  const checks = await unsupersededChecks(get, check);
+  if (!checks) return;
   const { head_sha, ...update } = check;
   const ids = await Promise.all((checks.length ? checks : [null]).map(async previous => {
     const saved = await (previous ? write(`${repo}/check-runs/${previous.id}`, 'PATCH', update) :
@@ -126,14 +172,14 @@ async function publishQueueCheck(get, write, identity, check) {
 async function main(mode, env) {
   const { workflow_run: event } = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   const identity = await verifyQueueRun(api, event.id, event.run_attempt);
-  const check = await planQueueCheck(api, identity);
-  console.log(`${check.conclusion}: ${check.output.summary}`);
+  const plan = await planQueue(api, identity);
+  console.log(`${plan.check.conclusion}: ${plan.check.output.summary}`);
   if (mode === 'plan') return;
   const write = (route, method, body) => JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com',
     '--method', method, route, '--input', '-'], { input: JSON.stringify(body), timeout: 30_000,
     env: { ...env, GH_TOKEN: env.CHECK_TOKEN, CHECK_TOKEN: undefined } }));
-  const id = await publishQueueCheck(api, write, identity, check);
+  const id = await publishQueueCheck(api, write, identity, plan);
   console.log(id ? `Published queue check ${id}.` : 'A newer attempt already superseded this check.');
 }
 if (require.main === module) main(process.argv[2], process.env).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { memberReceipt, planQueueCheck, publishQueueCheck, queueMembers, verifyQueueRun };
+module.exports = { memberReceipt, planQueue, publishQueueCheck, queueMembers, verifyQueueRun };
