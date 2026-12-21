@@ -437,21 +437,34 @@ func validateSnapshotKind(raw json.RawMessage) error {
 }
 
 func hasLegacySnapshotSignature(data []byte) bool {
-	// The v1.0 writer always emitted these strings. Pointers distinguish
-	// missing or null fields from an explicitly recorded empty string.
+	// Every snapshot writer since v1.0 emitted these fields without omitempty.
+	// Pointers distinguish missing or null fields from recorded empty values,
+	// and decoding fails when a field has an incompatible JSON type.
+	type object = map[string]json.RawMessage
 	var fields struct {
-		Task struct {
+		SchemaVersion *string `json:"schemaVersion"`
+		CreatedAt     *string `json:"createdAt"`
+		Task          *struct {
 			TestID *string `json:"testId"`
 		} `json:"task"`
-		Prompt struct {
+		Engine *object `json:"engine"`
+		Prompt *struct {
 			Message *string `json:"message"`
 		} `json:"prompt"`
-		Result struct {
+		Env       *object `json:"env"`
+		Redaction *object `json:"redaction"`
+		Result    *struct {
 			Status *string `json:"status"`
 		} `json:"result"`
 	}
-	return json.Unmarshal(data, &fields) == nil &&
-		fields.Task.TestID != nil && fields.Prompt.Message != nil && fields.Result.Status != nil
+	if json.Unmarshal(data, &fields) != nil {
+		return false
+	}
+	return fields.SchemaVersion != nil && fields.CreatedAt != nil &&
+		fields.Engine != nil && fields.Env != nil && fields.Redaction != nil &&
+		fields.Task != nil && fields.Task.TestID != nil &&
+		fields.Prompt != nil && fields.Prompt.Message != nil &&
+		fields.Result != nil && fields.Result.Status != nil
 }
 
 func parseVersion(v string) (major, minor int, err error) {
