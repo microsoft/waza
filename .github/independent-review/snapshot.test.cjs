@@ -347,6 +347,9 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
     ['docs/images/empty-scan.jpg', file(Buffer.from(jpeg.toString('hex').replace('3f0037ffd9', '3f00ffd9'), 'hex'))],
     ['docs/images/empty-data.gif', file(Buffer.from(gif.toString('hex').replace('08040001040400', '0800'), 'hex'))],
     ['docs/images/empty-anmf.webp', file(riff(['VP8X', Buffer.alloc(10)], ['ANMF', Buffer.alloc(0)]))],
+    ['docs/images/empty-second.gif', file(Buffer.from(gif.toString('hex').replace('003b', `00${'2c000000000100010000080000'}3b`), 'hex'))],
+    ['docs/images/bad-second.webp', file(riff(['VP8L', vp8l], ['VP8L', Buffer.alloc(5)]))],
+    ['docs/images/empty-second.jpg', file(Buffer.from(jpeg.toString('hex').replace('ffd9', 'ffda0008010100003f00ffd9'), 'hex'))],
     ['docs/images/header-anmf.webp', file(animated(Buffer.alloc(0)))], ['docs/images/empty-vp8l.webp', file(riff(['VP8L', Buffer.alloc(0)]))]];
   for (const [path, entry] of rejected) {
     assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': file(`${path}\n`), [path]: entry }, head)), git),

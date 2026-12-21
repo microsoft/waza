@@ -119,7 +119,8 @@ function jpeg(b) {
     // Entropy-coded scan data ends at the first marker that is neither a stuffed zero nor a restart.
     const coded = at;
     while (at < b.length && !(b[at] === 0xff && b[at + 1] !== 0x00 && !restart(b[at + 1]))) at++;
-    scan ||= at > coded;
+    if (at === coded) return false;
+    scan = true;
   }
   return false;
 }
@@ -137,8 +138,9 @@ function gif(b) {
     if (kind === 0x21) at++;
     else if (kind === 0x2c && at + 9 <= b.length) {
       at += 10 + table(b[at + 8]);
-      // The first sub-block after the LZW minimum code size must carry image data.
-      image ||= b[at] > 0;
+      // Every image's first sub-block after the LZW minimum code size must carry image data.
+      if (!(b[at] > 0)) return false;
+      image = true;
     }
     else return false;
     if (!blocks()) return false;
@@ -153,16 +155,19 @@ function webp(b) {
     while (at + 8 <= end) {
       const type = b.toString('latin1', at, at + 4), size = b.readUInt32LE(at + 4), data = at + 8;
       if (size > end - data) return false;
-      image ||= counts(type, data, size);
+      // A recognized frame chunk that fails validation rejects the image, even beside a valid frame.
+      const counted = counts(type, data, size);
+      if (counted === false) return false;
+      image ||= counted;
       at = data + size + (size & 1);
     }
     return at === end && image;
   };
   // A frame needs a VP8L or VP8 chunk holding its whole header and signature; an ANMF needs its header and a nested frame.
   const frame = (type, data, size) => type === 'VP8L' ? size >= 5 && b[data] === 0x2f :
-    type === 'VP8 ' && size >= 10 && b.toString('hex', data + 3, data + 6) === '9d012a';
-  return walk(12, b.length, (type, data, size) => frame(type, data, size) ||
-    (type === 'ANMF' && size >= 24 && walk(data + 16, data + size, frame)));
+    type === 'VP8 ' ? size >= 10 && b.toString('hex', data + 3, data + 6) === '9d012a' : undefined;
+  return walk(12, b.length, (type, data, size) => type === 'ANMF' ? size >= 24 && walk(data + 16, data + size, frame) :
+    frame(type, data, size));
 }
 const rasters = [[/\.png$/i, png], [/\.jpe?g$/i, jpeg], [/\.gif$/i, gif], [/\.webp$/i, webp]];
 const imageRoots = ['docs/images/', 'site/public/images/', 'web/public/'];
