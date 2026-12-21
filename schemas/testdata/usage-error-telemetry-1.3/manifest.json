@@ -1,0 +1,93 @@
+{
+  "kind": "waza.usage-error-telemetry-conformance",
+  "schema_version": "1.3",
+  "taxonomy_version": "1.1",
+  "canonicalization": "UTF-8 JSON with LF newlines; SHA-256 is computed over exact raw bytes",
+  "artifacts": [
+    {
+      "path": "../../usage-error-telemetry-1.3.schema.json",
+      "sha256": "adb26002dc4cd5516e8ccb18c89541c8a314e875be3aec28cde26465f710ff8c"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.1.json",
+      "sha256": "b15e929e9e63c663359617a8624b0ed269aaf6eb8e0d28fefac072af04bd3f75"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "invalid-ci.json",
+      "expected": "invalid",
+      "sha256": "bc6907b27eccc73e57b0d63f5a38f782cfb3eb79ddecca9980bcf6b12b002c97"
+    },
+    {
+      "path": "invalid-command-aggregate.json",
+      "expected": "invalid",
+      "sha256": "f1f4351a451dddccec53ed1252d98c43d18b0d4460398833ce7b04f5a678c82d"
+    },
+    {
+      "path": "invalid-execution-completed.json",
+      "expected": "invalid",
+      "sha256": "4acb2b86ba4d77cfc0ed68ad5bafd640f860cc142ce7f801cd211613f6b58898"
+    },
+    {
+      "path": "invalid-missing-installation-id.json",
+      "expected": "invalid",
+      "sha256": "b9148252111664b0cf1a209f16ed04cf3dca87864b0679f2aee1915d4d5c7cc0"
+    },
+    {
+      "path": "invalid-module-ref.json",
+      "expected": "invalid",
+      "sha256": "de6118ce75d825271916b4d347954fe2ea4d63b053e0d29392042df8020ff346"
+    },
+    {
+      "path": "invalid-raw-path.json",
+      "expected": "invalid",
+      "sha256": "b82faf55f77b30c0b9f546d81c7b4baa49c3ba44b75f223cef8414450aaf55ba"
+    },
+    {
+      "path": "invalid-schema-1.2-run-code.json",
+      "expected": "invalid-1.2",
+      "sha256": "aef087557ca8819c5308161ddfbb16c4e51a5275b45655bd30bae5ac4918bf25"
+    },
+    {
+      "path": "invalid-stage-execute.json",
+      "expected": "invalid",
+      "sha256": "4c5090703e1ac596fe514ff14e7befcb6c82044c3dedbf3391308f40f8804264"
+    },
+    {
+      "path": "invalid-taxonomy-1.0-code.json",
+      "expected": "invalid",
+      "sha256": "625c4eb52078b97d4518700f9d42d96378d3e19dec6792c7403c7e1c72e37601"
+    },
+    {
+      "path": "invalid-taxonomy-version-1.0.json",
+      "expected": "invalid",
+      "sha256": "d5d3b8557d96054021b3eca6b686a39f53691b51e091a6c84c216e779fcc273c"
+    },
+    {
+      "path": "invalid-test-failed.json",
+      "expected": "invalid",
+      "sha256": "96ff8d6297045937469cca36fcb8983b586e05429e98a6d5cb06116d84adf4e0"
+    },
+    {
+      "path": "valid-run-module-offline-unavailable.json",
+      "expected": "valid",
+      "sha256": "1132b88257b5b9307a5afbbc511ac53d8290e236609b54382c5ab7bcf0930b87"
+    },
+    {
+      "path": "valid-run-program-grader-untrusted.json",
+      "expected": "valid",
+      "sha256": "09c0e2311d0996de435b9b43c369af077493727d4ab19cefd13a77ad4717c028"
+    },
+    {
+      "path": "valid-run-spec-invalid.json",
+      "expected": "valid",
+      "sha256": "67899edf86d6ce2559a0e11cc397b1725db5fe391ac3114354b4ee0c00f96c74"
+    },
+    {
+      "path": "valid-run-spec-not-found.json",
+      "expected": "valid",
+      "sha256": "1a833589e2d3d2d5f4fcff5f5c1381481cd3f678f493c93b3c5e9e426b71b541"
+    }
+  ]
+}

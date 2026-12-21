@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-19T06:00:00Z",
+  "window_days": 1,
+  "groups": [
+    {
+      "taxonomy_version": "1.0",
+      "command": "aggregate",
+      "error_code": "aggregate_invalid_input",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "isolation preflight",
+      "error_code": "isolation_invalid_input",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_provider_failed",
+      "error_stage": "initialize",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_start_failed",
+      "error_stage": "initialize",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_auth_failed",
+      "error_stage": "initialize",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_session_create_failed",
+      "error_stage": "execute",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_session_send_failed",
+      "error_stage": "execute",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.1",
+      "command": "run",
+      "error_code": "run_spec_not_found",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.1",
+      "command": "run",
+      "error_code": "run_spec_invalid",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.1",
+      "command": "run",
+      "error_code": "run_module_offline_unavailable",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.1",
+      "command": "run",
+      "error_code": "run_program_grader_untrusted",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-19",
+      "last_seen": "2026-12-19"
+    }
+  ]
+}
