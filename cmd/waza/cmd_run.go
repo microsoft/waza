@@ -1295,6 +1295,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 			ev = session.NewEvent(session.EventRunComplete, map[string]any{
 				"task_name":      event.TestName,
 				"run_number":     event.RunNum,
+				"status":         string(event.Status),
 				"session_digest": event.Details["session_digest"],
 			})
 		case orchestration.EventTestComplete:
