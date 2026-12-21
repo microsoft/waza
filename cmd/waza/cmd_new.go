@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,8 +12,10 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/generate"
 	"github.com/microsoft/waza/internal/scaffold"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/wizard"
 )
 
@@ -84,8 +88,8 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 
 	// If --output-dir is specified, chdir so scaffolding writes there
 	if outputDir != "" {
-		if err := os.MkdirAll(outputDir, 0o755); err != nil {
-			return fmt.Errorf("creating output directory: %w", err)
+		if err := createOutputDir(outputDir, initialName); err != nil {
+			return err
 		}
 		origDir, err := os.Getwd()
 		if err != nil {
@@ -105,12 +109,13 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 	var existingSkill bool
 	var overwriteSkillMD bool
 
+	if err := checkNewSkillName(projectRoot, inProject, initialName); err != nil {
+		return err
+	}
+
 	// Check TTY
 	inReader := cmd.InOrStdin()
-	isTTY := false
-	if f, ok := inReader.(*os.File); ok {
-		isTTY = term.IsTerminal(int(f.Fd()))
-	}
+	isTTY := isTerminalReader(inReader)
 
 	if isTTY {
 		// If skill name was provided, check for existing SKILL.md
@@ -133,7 +138,7 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		}
 		// Run wizard if we didn't find a valid existing SKILL.md
 		if !existingSkill {
-			spec, err := wizard.RunSkillWizard(cmd.InOrStdin(), cmd.OutOrStdout(), initialName)
+			spec, err := wizard.RunSkillWizard(cmd.InOrStdin(), cmd.OutOrStdout(), initialName, newSkillNameValidator(projectRoot, inProject))
 			if err != nil {
 				return fmt.Errorf("wizard failed: %w", err)
 			}
@@ -181,6 +186,45 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 		return scaffoldInProject(cmd, projectRoot, skillName, skillMDContent, existingSkill, overwriteSkillMD)
 	}
 	return scaffoldStandalone(cmd, skillName, skillMDContent, existingSkill, overwriteSkillMD)
+}
+
+// checkNewSkillName validates a skill name given as an argument, if any.
+func checkNewSkillName(projectRoot string, inProject bool, name string) error {
+	if name == "" {
+		return nil
+	}
+	return newSkillNameValidator(projectRoot, inProject)(name)
+}
+
+// newSkillNameValidator rejects names that waza check would fail, unless the
+// skill already has a SKILL.md.
+func newSkillNameValidator(projectRoot string, inProject bool) func(string) error {
+	return func(name string) error {
+		if err := scaffold.ValidateName(name); err != nil {
+			return err
+		}
+		if _, status := detectExistingSkillMD(projectRoot, inProject, name); status != skillMDNotFound {
+			return nil
+		}
+		return checkSpecName(name)
+	}
+}
+
+// checkSpecName rejects names that waza check would fail.
+func checkSpecName(name string) error {
+	res, err := (&checks.SpecNameChecker{}).Check(skill.Skill{Frontmatter: skill.Frontmatter{Name: name}})
+	if err != nil {
+		return err
+	}
+	if !res.Passed {
+		return fmt.Errorf("invalid skill name %q: %s", name, res.Summary)
+	}
+	return nil
+}
+
+func isTerminalReader(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // skillMDStatus describes the state of an existing SKILL.md file.
@@ -600,4 +644,19 @@ mock or unknown executors. Existing workflows are never overwritten.
 
 - [Waza Documentation](https://github.com/microsoft/waza)
 `, scaffold.TitleCase(name), name)
+}
+
+// createOutputDir creates outputDir for scaffolding. A directory that does not
+// exist yet cannot hold an existing skill, so a non-spec name is rejected before
+// the directory is created.
+func createOutputDir(outputDir, initialName string) error {
+	if _, err := os.Stat(outputDir); initialName != "" && errors.Is(err, fs.ErrNotExist) {
+		if err := checkSpecName(initialName); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return fmt.Errorf("creating output directory: %w", err)
+	}
+	return nil
 }
