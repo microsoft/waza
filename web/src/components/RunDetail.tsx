@@ -205,6 +205,7 @@ function formatPrompt(prompt: string): { text: string; format: string } {
 function PromptCard({ task }: { task: TaskResult }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const hasRecordedPrompt = task.prompt != null;
   const prompt = task.prompt ?? "";
   const formatted = formatPrompt(prompt);
 
@@ -229,9 +230,11 @@ function PromptCard({ task }: { task: TaskResult }) {
         <div>
           <h2 className="font-medium text-zinc-100">{task.name}</h2>
           <p className="mt-0.5 text-xs text-zinc-500">
-            {prompt
-              ? `Raw resolved prompt sent to the agent · ${formatted.format}`
-              : "No resolved prompt is available for this task"}
+            {!hasRecordedPrompt
+              ? "No resolved prompt is available for this task"
+              : prompt
+                ? `Raw resolved prompt sent to the agent · ${formatted.format}`
+                : "Raw resolved prompt sent to the agent · Empty"}
           </p>
         </div>
         {prompt && (
@@ -244,13 +247,17 @@ function PromptCard({ task }: { task: TaskResult }) {
           </button>
         )}
       </div>
-      {prompt ? (
+      {!hasRecordedPrompt ? (
+        <div className="p-4 text-sm text-zinc-500">
+          No prompt was recorded for this task. Re-run the eval with a newer waza version to capture it.
+        </div>
+      ) : prompt ? (
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words p-4 text-sm leading-6 text-zinc-200">
           <code>{formatted.text}</code>
         </pre>
       ) : (
         <div className="p-4 text-sm text-zinc-500">
-          No prompt was recorded for this task. Re-run the eval with a newer waza version to capture it.
+          Empty prompt recorded for this task.
         </div>
       )}
       {copyError && (

@@ -78,7 +78,7 @@ func retryNativeRecord(t *testing.T, admitted *nativetask.Admitted, prompt strin
 		Accounting: nativetask.Accounting{Source: "none", ProviderCurrencyState: "unavailable", Models: []string{},
 			Reason: "Synthetic fixture has no provider billing."},
 		ActualRow: releasepolicy.ActualRunRow{Origin: origin, Run: models.RunResult{
-			RunNumber: key.Trial, Attempts: key.Attempt, Prompt: prompt, Status: status, FinalOutput: output,
+			RunNumber: key.Trial, Attempts: key.Attempt, Prompt: &prompt, Status: status, FinalOutput: output,
 			Validations:   map[string]models.GraderResults{"text": grade},
 			SessionDigest: models.SessionDigest{ToolsUsed: []string{}, Errors: []string{}}}},
 		Summary: summary}

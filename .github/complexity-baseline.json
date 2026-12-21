@@ -2439,7 +2439,7 @@
     {
       "file": "internal/harborimport/atif.go",
       "function": "convertTrajectory",
-      "complexity": 34
+      "complexity": 33
     },
     {
       "file": "internal/harborimport/grade.go",

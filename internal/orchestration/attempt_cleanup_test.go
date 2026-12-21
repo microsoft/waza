@@ -132,7 +132,8 @@ func TestAttemptCleanupRetainsTypedCausesAndArtifacts(t *testing.T) {
 			run := result.run
 			require.Equal(t, 2, run.RunNumber)
 			require.Equal(t, 1, run.Attempts)
-			require.Equal(t, "read", run.Prompt)
+			require.NotNil(t, run.Prompt)
+			require.Equal(t, "read", *run.Prompt)
 			require.Equal(t, mcp.response.FinalOutput, run.FinalOutput)
 			require.Contains(t, run.FinalOutput, `{\"ordinal\":1}`)
 			failed := tc.executeFail || tc.cleanupFail || tc.controlled && tc.deadline

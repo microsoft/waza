@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -172,6 +173,11 @@ func frozenOriginalCaptureBinary(t *testing.T) string {
 	"go.opentelemetry.io/otel/trace"`
 			require.Equal(t, 1, bytes.Count(raw, []byte(oldImport)))
 			raw = bytes.ReplaceAll(raw, []byte(oldImport), []byte(newImport))
+			// RunResult.Prompt is now a pointer. The five RunResult literals
+			// are the only ones whose gofmt alignment pads the key this wide.
+			prompt := regexp.MustCompile(`(Prompt: {5,})((?:req|tc\.Stimulus)\.Message,)`)
+			require.Len(t, prompt.FindAll(raw, -1), 5)
+			raw = prompt.ReplaceAll(raw, []byte("${1}&${2}"))
 			// The obsolete execution-only tracing hook is not part of capture.
 			// Fail closed if the oracle ever attempts to execute that path.
 			raw = append(raw, []byte(`
