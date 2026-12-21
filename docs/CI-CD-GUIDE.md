@@ -102,6 +102,16 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
+Before Windows Go tests start in either tier, the Linux **Fixture checkout
+bytes** job checks the tested tree's Git index. All tracked files in a
+`testdata/` directory must resolve to `eol=lf` (normally set with
+`text eol=lf`) or `text` unset by `-text` for bytes Git must never normalize.
+Use a directory or file rule rather than a repository-wide `testdata` default.
+For byte-compared inputs outside `testdata/`, register the paths in
+[the checker](../.github/scripts/check-fixture-eol.py) as well as in
+`.gitattributes`. Stage the policy and fixtures, then run
+`python3 .github/scripts/check-fixture-eol.py` locally.
+
 PR pushes without `ci:full-suite` use
 the interim fast tier; merge-lane admission selects the full sharded suite for
 the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
@@ -175,6 +185,16 @@ Run `python -B .github/scripts/go_affected_packages.py --check-read-roots`
 from the repository root. CI runs the same check; it reports the observed
 fingerprint for missing or changed entries. Review the root and callers before
 refreshing a fingerprint, and add positive and negative consumer controls.
+
+Any edit to a Go file in a declaring source's directory changes its `package`
+fingerprint. When every other part of the declaration still holds, the check
+passes with a warning naming the source and its new fingerprint, and the
+selector ignores that declaration's roots and attributes the source's reads
+conservatively, as if it had no bound. That fallback only adds tests, so ordinary
+package edits need no change to the owner-reviewed declarations file. Refresh
+the fingerprint when you want the narrower selection back, after rechecking the
+evidence against the edited package. Changed walkers and malformed or unsafe
+declarations, including a malformed `package` value, still fail the check.
 
 A docs-only pilot narrows this further. `.github/scripts/go_docs_only_classifier.py`
 classifies the exact tested merge diff of a `pull_request`. The affected-tests
@@ -290,11 +310,32 @@ merge do not fail an unattested PR. Any attestation from a non-writer fails
 the job, even beside a valid writer attestation, until a maintainer deletes
 it. Malformed or conflicting attestations and a wrong-head triggering comment
 also fail.
-The reviewer fetches the target without checking it out and rejects patches
-over 96 KiB or LFS pointer changes. An incomplete review and a review with
-blocking findings are distinct nonpassing artifacts. The reviewer accepts one
-tool-free response: a single answer message, or commentary chunks of one API
-request ending in its final answer. See the
+The reviewer fetches the target without checking it out. Its only input is
+the test-merge patch with each changed function as context
+(`--function-context`), so guards and early returns between hunks are
+visible. Git reads attributes from the empty tree rather than the checkout,
+so no repository content beyond the bound commits and the snapshot script
+whose blob the publisher pins can change the patch bytes; runner state such
+as the Git version is outside that pin. A whole-function patch over 96 KiB
+falls back, with a notice, to the 3-line-context patch. If that is still over
+96 KiB and the PR changes `package-lock.json`, `npm-shrinkwrap.json` or
+`go.sum`, those files' hunks are replaced by a `waza-lockfile-summary-v1`
+section built from the base and test-merge blobs. Each record is JSON: every
+changed lockfile value, with conventional registry tarball URLs shown as
+their host and integrity truncated. `!` records flag a non-conventional or
+re-hosted resolved URL, missing integrity, an integrity change without a
+version or URL change, a new install script, a file mode change, and a
+changed `go.sum` hash for one module version. A patch still over 96 KiB, or a
+lockfile that cannot be summarized (npm lockfile v1, an unrecognized or
+duplicated `go.sum` line), fails the job with an `Independent review
+oversize` error. That route is to split the PR into a
+[stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
+lane stays limited to CODEOWNERS paths. The published check for that attempt
+still reads "No eligible verdict"; the run link shows the oversize error. The
+reviewer rejects LFS pointer changes. An incomplete review and a
+review with blocking findings are distinct nonpassing artifacts. The reviewer
+accepts one tool-free response: a single answer message, or commentary chunks
+of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
@@ -413,6 +454,16 @@ uploads a 90-day evidence artifact with its taxonomy snapshot. The release
 worker builds the source-linked ledger and deterministic report from that
 contract; workflow behavior, schema, and artifact details are documented in
 [`docs/RELEASE.md`](RELEASE.md#merged-pr-feedback-reflection).
+
+### Regression proof on fix PRs
+
+[`regression-proof.yml`](../.github/workflows/regression-proof.yml), the
+`regression-not-proven` taxonomy check, runs a `fix` PR's changed tests and
+fixtures against the merge base and writes the verdict to the job summary:
+`regression_proof.sh` for `*_test.go` (with the rejecting Copilot runtime) and
+`regression_proof_node.sh` for `*.test.cjs` and `*.test.mjs`. Both exit 0 PROVEN
+(a changed test fails without the fix), 1 NOT PROVEN or 2 INCONCLUSIVE. The job
+stays report-only until two releases pass without a false NOT PROVEN ([#1450](https://github.com/microsoft/waza/issues/1450)).
 
 ### Hosted quality checks
 
@@ -723,8 +774,9 @@ returns the original failure status for permanent or unrecognized errors.
 | Case-sensitive identity | 5 | #1334, #1008, #997 | review rule: script SHA validators (regex literals, `RegExp` constructors and pattern strings, not comments) accept only lowercase hex, so inputs must be lowercased first. Script repository full-name comparisons, strict or loose, must be case-insensitive, except against a lowercase literal or a once-declared, unshadowed lowercase constant, since GitHub returns canonical names. |
 | Fixed-date fixtures and wall-clock reads | 3 | #1332, #1022 | review rule: scripts read the clock (`Date.now()`, `new Date`, `Date()`) only as the default of a `now` parameter, including a destructured `{ now = ... }`, or for `toISOString()` stamps. |
 | gh-aw permissions, trigger or timeout | 23 | #1336, #1331, #1330 | review rule: gh-aw sources declare `strict: true`, `timeout-minutes` and `permissions`. Existing `TestWorkflowSafetyDeclarations` covers hand-written workflows. |
-| Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573 | review rule: `internal/runnerunit` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
+| Sleep-based test synchronization | CI flake | runs 49692208777, 49603326573, 50394155955 | review rule: `internal/runnerunit` and `cmd/waza/cmd_runner_adapter*` tests wait on an observed event with a deadline instead of `time.Sleep` (aliases, dot imports and function values included). Existing sleeps that model engine work or journal aging are allowlisted by source line. |
 | Windows fixture cleanup sharing violation | CI flake | #1282, runs 49844852875, 50204774502 | review rule: test packages that allocate fixtures with `os.MkdirTemp` remove them with `internal/testutil/fixturedir.RemoveAll`, never `os.RemoveAll`. The rule resolves aliases, dot imports and shadowing. Existing deliberate removal checks and product-created directories are allowlisted by source line. The helper waits up to 10s only for a Windows sharing violation, like `t.TempDir`, and reports a holder that outlasts the bound. |
+| Timed first launch of a fresh Windows CLI | CI flake | #1516, runs 50225317552, 50413234994, 50449328629 | review rule `TestReviewRuleNativeWindowsTestsAdmitFreshCLIs`: a `cmd/waza/*_windows_test.go` function that reaches a `go build` exec, directly or through top-level helpers, must have a function on that path admit the built binary before any other use. The next reference to the `-o` binary or assigned result must be an argument of an `admitCompiledCLI` statement in a block enclosing the build. Admissions in a conditional or closure that does not also hold the build, and deferred or goroutine admissions, do not count. It does not check launches inside a builder before it returns, launches in portable files, or calls through function values. It resolves a build argument only from a literal, a constant, or a variable declared in the same function and never replaced except by appending to itself, following chains of these. The binary is the identifier after the last `-o`; an appended argument slice leaves it unresolved, which fails closed, and so does a `-o` binary referenced before the build other than where it is assigned. |
 | `errors.Is`/`As`, function complexity, unused code, misspelling | 11 | #1154, #1086, #1333, #999 | lint: already enforced by `misspell`, `errorlint`, the gocyclo ratchet and `unused`. |
 | Identity or dedup key collision | 15 | #1334, #1331, #1271 | Not mechanized: the right key is domain semantics. Add a near-duplicate fixture with the fix. |
 | Docs, version or fixture drift | 97 | #1331, #1337, #1300 | Not mechanized generically: covered by contract tests, `test:examples` and release metadata checks. |
@@ -756,6 +808,12 @@ watchdog before the five-second production timer can expire. The test now
 checks separate pre-emission and delivery-to-exit budgets; the combined
 watchdog is cleanup-only. `TestRunnerTerminalPhaseLimits` accepts a late but
 in-budget start and rejects each phase's overrun independently.
+[#1516](https://github.com/microsoft/waza/issues/1516) found the slow start:
+the first launch of a freshly built CLI stalled in `cmd.Start` for about 8 to 31
+seconds on windows-latest, while relaunches took milliseconds. Antivirus
+scanning is plausible but not confirmed by OS telemetry. Native timing tests
+now run `admitCompiledCLI` once before any timed launch, under its own
+two-minute bound; every phase budget is unchanged.
 
 ### Container Go caches
 
@@ -847,16 +905,42 @@ Waza Issue Intake Triage and Waza Release Planner use Copilot with
 `model: router`. Triage handles new and reopened issues and supports manual
 review by issue number. It adds only allowed intake labels and hands changed
 issues to the planner with an Actions dispatch. The planner accepts focused
-dispatches and sweeps the repository daily. Agent jobs read; separate
+dispatches and sweeps the repository daily. The planner runs one batch at a
+time and queues up to 100 pending runs without replacing an earlier dispatch.
+Focused batches can omit `releases` when there are no release summaries;
+assigning a version still requires its summary. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
-Before the planner agent starts, a deterministic step pages every open issue,
-its comments, open pull requests, recent closures, milestones, releases, tags
-and commits into compact files under `/tmp/gh-aw/planning`, with GitHub's
-closing pull request links and parsed decision-marker metadata. Titles, branch
-names and text by authors without write access are withheld. The apply job
+Before the planner agent starts, a deterministic step pages repository lists
+into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
+of every open issue and review at most eight implementation issues. Members of
+open release milestones without current verification take up to six slots
+first. Unlabeled issues above the rotation ceiling, without a `release:`
+label, take the next slots. They follow a separate intake cursor, which is
+stored as an optional third cursor number and resets whenever the ceiling changes,
+so later sweeps reach later intake and a missed focused dispatch is recovered.
+At least one slot stays available for the issue-number rotation, which wraps after
+reaching the highest issue open when the cycle began. Selected evidence over 8,000 bytes
+drops its comments, and that issue keeps its state unverified while the rotation
+advances. The plan tracker records the cursor only after writes complete;
+preview-only and failed batches do not advance it. The apply job compares a
+same-attempt receipt against the live selection and requires exact cohort coverage.
+Unreviewed issues are not verified `keep` entries and cannot grant or keep
+`release:ready`. A release tracker records each verified member with its
+`updated_at`, so verification survives rotation only while that issue is unchanged;
+every member also needs its live readiness labels. Closure candidates outside the
+cohort stay listed. Workflow gating issues still receive automatic scheduling
+outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
+decision markers only for the target, with bounded context for other issues.
+The apply job refreshes affected release trackers and reconciles live readiness
+for those releases. This includes releases with members blocked by the target's
+decision and trackers that already list the target's decision or held candidate.
+Other issues' decision and held entries are carried forward for the next sweep,
+without reading their history.
+An invalid or unavailable target fails rather than falling back to a sweep.
+Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
-digest snapshot predates the run, that omits an open issue, or that lists an
+digest snapshot predates the run, that omits required issue coverage, or that lists an
 issue in, or proposed for, an unpublished release as a closure candidate.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
@@ -1004,6 +1088,19 @@ America/New_York daily. Verify one hosted preview before setting
 workflow never edits the issue body. Retire the app writer after the first
 verified write; unset the variable to stop writes.
 Compile with `gh aw compile waza-standup --strict` using v1.4.8.
+
+### Error triage
+
+[Waza Error Triage](../.github/workflows/waza-error-triage.md) proposes at
+most one issue per run, weekly or on manual dispatch, for a recurring user-error group. It stays off until
+`WAZA_ERROR_GROUPS_URL` names the collector's snapshot. Verify a hosted preview
+in the run summary before setting `WAZA_ERROR_TRIAGE_WRITES=true`; see
+[Error triage plan 1.0 and workflow](USAGE-TELEMETRY.md#error-triage-plan-10-and-workflow).
+Compile with `gh aw compile waza-error-triage --strict` using v1.4.8.
+`TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated` pins the compiled
+lock's activation gate, permissions, agent launch scripts (by SHA-256) and tools in every job, safe outputs and their inputs,
+and the issue-writing job's exact steps, action revisions and inputs, job settings and variables, so a gh-aw upgrade that changes them
+fails until a reviewer updates the test.
 
 ## PR completeness gate
 
