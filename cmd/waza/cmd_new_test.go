@@ -965,6 +965,30 @@ func TestNewCommand_ExistingSkillWithNonSpecName(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dir, "evals", "My_Skill", "eval.yaml"))
 }
 
+func TestNewCommand_RejectsNonSpecNameBeforeCreatingOutputDir(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "new-out")
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill", "--output-dir", outDir})
+	require.ErrorContains(t, cmd.Execute(), "Name violates spec rules")
+	assert.NoDirExists(t, outDir)
+}
+
+func TestNewCommand_ExistingSkillWithNonSpecNameInOutputDir(t *testing.T) {
+	outDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n\n# My Skill\n"), 0o644))
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill", "--output-dir", outDir})
+	require.NoError(t, cmd.Execute())
+	assert.FileExists(t, filepath.Join(outDir, "evals", "My_Skill", "eval.yaml"))
+}
 func TestNewSkillWizard_ValidatesEnteredName(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

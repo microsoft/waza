@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +88,13 @@ func newCommandE(cmd *cobra.Command, args []string, templatePack, outputDir stri
 
 	// If --output-dir is specified, chdir so scaffolding writes there
 	if outputDir != "" {
+		// A directory that does not exist yet cannot hold an existing skill, so reject
+		// a non-spec name before creating it.
+		if _, err := os.Stat(outputDir); initialName != "" && errors.Is(err, fs.ErrNotExist) {
+			if err := checkSpecName(initialName); err != nil {
+				return err
+			}
+		}
 		if err := os.MkdirAll(outputDir, 0o755); err != nil {
 			return fmt.Errorf("creating output directory: %w", err)
 		}
@@ -204,15 +213,20 @@ func newSkillNameValidator(projectRoot string, inProject bool) func(string) erro
 		if _, status := detectExistingSkillMD(projectRoot, inProject, name); status != skillMDNotFound {
 			return nil
 		}
-		res, err := (&checks.SpecNameChecker{}).Check(skill.Skill{Frontmatter: skill.Frontmatter{Name: name}})
-		if err != nil {
-			return err
-		}
-		if !res.Passed {
-			return fmt.Errorf("invalid skill name %q: %s", name, res.Summary)
-		}
-		return nil
+		return checkSpecName(name)
 	}
+}
+
+// checkSpecName rejects names that waza check would fail.
+func checkSpecName(name string) error {
+	res, err := (&checks.SpecNameChecker{}).Check(skill.Skill{Frontmatter: skill.Frontmatter{Name: name}})
+	if err != nil {
+		return err
+	}
+	if !res.Passed {
+		return fmt.Errorf("invalid skill name %q: %s", name, res.Summary)
+	}
+	return nil
 }
 
 func isTerminalReader(r io.Reader) bool {
