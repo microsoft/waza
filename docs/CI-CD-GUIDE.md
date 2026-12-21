@@ -367,7 +367,9 @@ evaluation. It writes `success` if nothing changed, or if the group only shrank
 because earlier members merged: every missing member must be merged at its
 queued head with its merge commit on live `main`, the first evaluation's base
 must still be on `main`, and the remaining members, heads and receipts must be
-unchanged and passing. Any other change writes `failure`. It checks for a newer
+unchanged and passing. Any other change writes `failure`. If `main` moves while
+a plan fails, for example because a member merged mid-evaluation, the publisher
+plans again, up to three attempts. It checks for a newer
 attempt again just before writing and never overwrites one. All reads use `GITHUB_TOKEN`;
 the App token only writes the check. The `queue` job in
 `independent-review-publish.yml` runs this publisher.

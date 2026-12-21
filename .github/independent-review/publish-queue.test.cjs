@@ -184,12 +184,43 @@ test('publication tolerates a group shrinking only because earlier members merge
       const newer = { ...f.receipts[10], id: 32, external_id: f.receipts[10].external_id.replace(`"sequence":${started}`, `"sequence":${started + 1}`) };
       f.routes[checksRoute(h1)] = [{ total_count: 2, check_runs: [f.receipts[10], newer] }];
     }, 'another passing receipt replaced the reviewed one'],
+    [f => {
+      f.receipts[10].external_id = f.receipts[10].external_id.replace(`"sequence":${started}`, `"sequence":${started + 1}`);
+    }, 'a passing receipt was replaced in place on the same check'],
   ];
   for (const [mutate, why] of cases) {
     const sent = await publish(mutate);
     assert.equal(sent.conclusion, 'failure', why);
     assert.match(sent.output.summary, /changed during publication/, why);
   }
+  const f = fixture(), identity = await f.identity();
+  let merging = true;
+  const get = path => (path.endsWith('/pulls/10') && merging && (merging = false, merge(f)), f.get(path));
+  const midway = await planQueue(get, identity);
+  assert.equal(merging, false, 'the member merged after membership was read');
+  assert.equal(midway.check.conclusion, 'success', midway.check.output.summary);
+  assert.deepEqual(JSON.parse(midway.check.external_id).prs, [11]);
+  const g = fixture();
+  merging = true;
+  const closed = path => (path.endsWith('/pulls/10') && merging && (merging = false, merge(g), g.pulls[10].merged = false), g.get(path));
+  assert.equal((await planQueue(closed, identity)).check.conclusion, 'failure', 'a member closed unmerged mid-evaluation');
+  const h = fixture();
+  h.receipts[11].conclusion = 'failure';
+  const failed = await planQueue(h.get, identity);
+  merge(h);
+  h.receipts[11].conclusion = 'success';
+  let sent;
+  await publishQueueCheck(h.get, (route, method, body) => (sent = body, { ...body, id: 82, app: { id: 6234645 } }), identity, failed);
+  assert.equal(sent.conclusion, 'failure', 'a failed first plan is never upgraded by a later shrink');
+});
+
+test('planning retries at most three times while main keeps moving', async () => {
+  const f = fixture(), identity = await f.identity();
+  f.pulls[10].draft = true;
+  let reads = 0;
+  const get = path => path.endsWith('/git/ref/heads/main') ? { object: { sha: hex(String(++reads % 10)) } } : f.get(path);
+  assert.equal((await planQueue(get, identity)).check.conclusion, 'failure');
+  assert.equal(reads, 5);
 });
 
 function triggerOnly(text) {

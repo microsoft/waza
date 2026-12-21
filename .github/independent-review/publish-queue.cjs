@@ -71,16 +71,32 @@ async function memberReceipt(get, { pr, head }, main) {
   if (bound.some(item => item !== newest && order(item).every((value, index) => value === order(newest)[index])) ||
     newest.check.status !== 'completed' || newest.check.conclusion !== 'success') throw new Error(`PR #${pr} has no passing receipt`);
   if (!await onMain(get, main, newest.receipt.base)) throw new Error(`PR #${pr} was reviewed against a base not on main`);
-  return newest.check.id;
+  // publish-pull PATCHes receipts in place, so the id alone does not identify the reviewed receipt.
+  return { id: newest.check.id, external_id: newest.check.external_id };
 }
 async function onMain(get, main, commit) {
   const compare = await get(`${repo}/compare/${main}...${commit}?per_page=1`);
   return ['behind', 'identical'].includes(compare.status) && compare.base_commit?.sha === main &&
     compare.merge_base_commit?.sha === commit;
 }
-async function planQueue(get, identity) {
+async function liveMain(get) {
   const main = (await get(`${repo}/git/ref/heads/main`)).object?.sha;
   if (!sha(main)) throw new Error('Invalid main ref');
+  return main;
+}
+// A member merging mid-evaluation closes its PR and fails that plan; main having moved means a fresh plan can
+// validate the remaining suffix, but only once every member it dropped is proven merged. Bounded so a busy
+// queue cannot loop indefinitely.
+async function planQueue(get, identity) {
+  for (let attempt = 1, observed; ; attempt++) {
+    const main = await liveMain(get), plan = await planAt(get, identity, main);
+    if (observed && plan.check.conclusion === 'success' &&
+      !await mergedPrefix(get, observed, plan, (a, b) => a.pr === b.pr && a.head === b.head).catch(() => false)) return observed;
+    if (plan.check.conclusion === 'success' || attempt === 3 || await liveMain(get) === main) return plan;
+    if (plan.members.length) observed = plan;
+  }
+}
+async function planAt(get, identity, main) {
   const { run } = identity;
   let members = [], conclusion = 'success', summary;
   try {
@@ -115,12 +131,12 @@ async function unsupersededChecks(get, check) {
   }) ? null : checks;
 }
 // Earlier groups merging advances main and drops their members from this group's chain. Only that shrink is
-// tolerated: remaining members, heads and receipts must be unchanged, and everything that left must have merged.
-async function onlyMergedMembersLeft(get, first, again) {
+// tolerated: the remaining members must match, and everything that left must have merged.
+async function mergedPrefix(get, first, again, same) {
   const before = JSON.parse(first.check.external_id), after = JSON.parse(again.check.external_id);
   const left = first.members.length - again.members.length, gone = first.members.slice(0, left);
-  if (first.check.conclusion !== 'success' || again.check.conclusion !== 'success' || left < 1 ||
-    JSON.stringify(first.members.slice(left)) !== JSON.stringify(again.members) ||
+  if (again.check.conclusion !== 'success' || left < 1 ||
+    first.members.slice(left).some((member, i) => !same(member, again.members[i])) ||
     !await onMain(get, after.base, before.base)) return false;
   for (const { pr, head } of gone) {
     const pull = await get(`${repo}/pulls/${pr}`);
@@ -135,7 +151,8 @@ async function publishQueueCheck(get, write, identity, first) {
   const again = await planQueue(get, await verifyQueueRun(get, identity.run.id, identity.run.run_attempt));
   let { check } = first;
   if (JSON.stringify(again) !== JSON.stringify(first)) {
-    const merged = await onlyMergedMembersLeft(get, first, again).catch(() => false);
+    const merged = await mergedPrefix(get, first, again,
+      (a, b) => JSON.stringify(a) === JSON.stringify(b)).catch(() => false);
     check = merged ? again.check : { ...again.check, conclusion: 'failure',
       output: { title: 'Independent review: failure', summary: 'Queue state changed during publication.' } };
   }
