@@ -1399,6 +1399,36 @@ test('ready proposals are sized, and work over 400 lines is planned as one recor
   assert.deepEqual(mention.writes, []);
 });
 
+test('planner allows word-internal @ but rejects mentions before writing', async t => {
+  const run = context('schedule', {});
+  const releases = [{ version: 'v0.43.0', summary: 'Cover pass@k.' }];
+  const layers = [{ title: 'pass@k estimator and results schema', lines: 280 },
+    { title: 'API, dashboard and docs', lines: 260 }];
+  const proposal = { ...keep(1518), release: 'v0.43.0', readiness: 'ready', dependencies: [],
+    evidence: 'Verified with user@host.', acceptance: 'Works.', size: { lines: 540, layers } };
+  const fixture = () => fake({ issues: [issue(1518, readyTags)], repoLabels: plannerLabels() });
+  const plan = item => fullPlan([item], { releases });
+
+  await t.test('writes the observed stack unchanged', async () => {
+    const f = fixture();
+    await planRelease(f.github, run, plan(proposal), true);
+    const stack = f.writes.find(([verb, data]) => verb === 'comment' && data.body.includes('waza-stack-plan:v1'));
+    assert.equal(stack?.[1].issue_number, 1518);
+    assert.match(stack[1].body, /^1\. pass@k estimator and results schema \(about 280 lines\)\n2\. API, dashboard and docs \(about 260 lines\)$/m);
+  });
+
+  for (const text of ['@octocat', 'ping @org/team', 'Fix (@octocat)']) {
+    await t.test(`rejects ${text} in a layer title and in generated evidence`, async () => {
+      const f = fixture();
+      const size = { ...proposal.size, layers: [layers[1], { ...layers[0], title: text }] };
+      await assert.rejects(planRelease(f.github, run, plan({ ...proposal, size }), true), /without mentions/);
+      const plain = { ...proposal, size: { lines: 90 }, evidence: text };
+      await assert.rejects(planRelease(f.github, run, plan(plain), true), /Invalid generated text/);
+      assert.deepEqual(f.writes, []);
+    });
+  }
+});
+
 test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {
   const CAP = 10240;
   const evidence = 'x'.repeat(200);
