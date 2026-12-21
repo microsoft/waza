@@ -71,6 +71,7 @@ export function KPICardsSkeleton() {
 
 export default function KPICards({ data }: { data: SummaryResponse }) {
   const iconSize = "h-5 w-5";
+  const hasRuns = data.totalRuns > 0;
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
       <Card
@@ -85,9 +86,9 @@ export default function KPICards({ data }: { data: SummaryResponse }) {
       />
       <Card
         label="Pass Rate"
-        value={`${Math.round(data.passRate)}%`}
+        value={hasRuns ? `${Math.round(data.passRate)}%` : "—"}
         icon={<CheckCircle2 className={iconSize} />}
-        valueClass={passRateColor(data.passRate)}
+        valueClass={hasRuns ? passRateColor(data.passRate) : undefined}
       />
       <Card
         label="Avg Tokens"
@@ -110,7 +111,7 @@ export default function KPICards({ data }: { data: SummaryResponse }) {
       />
       <Card
         label="Avg Duration"
-        value={formatDuration(data.avgDuration)}
+        value={hasRuns ? formatDuration(data.avgDuration) : "—"}
         icon={<Clock className={iconSize} />}
       />
     </div>
