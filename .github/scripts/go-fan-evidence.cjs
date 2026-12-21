@@ -2,9 +2,7 @@
 // Licensed under the MIT License. See LICENSE in the project root for license information.
 
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
-const { dirname } = require('node:path');
-
-const outputPath = '/tmp/gh-aw/agent/go-fan-evidence.json';
+const outputDir = '/tmp/gh-aw/agent';
 const stableVersion = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 function directModules(manifest) {
@@ -118,9 +116,8 @@ async function main() {
     console.error(`Go Fan evidence unavailable: ${error.message}`);
     snapshot = JSON.stringify({ error: error.message });
   }
-  mkdirSync(dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, snapshot, { flag: 'wx' });
+  mkdirSync(outputDir, { recursive: true });
+  writeFileSync(`${outputDir}/go-fan-evidence.json`, snapshot, { flag: 'wx' });
 }
-
 if (require.main === module) void main();
 module.exports = { collectEvidence, createGet };

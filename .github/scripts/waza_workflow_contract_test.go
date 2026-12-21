@@ -313,7 +313,7 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")
 	require.NotContains(t, compiled, "--allow-tool shell(")
 	require.NotContains(t, compiled, "Start CLI Proxy")
-	require.Contains(t, compiled, "Start DIFC Proxy")
+	require.Contains(t, compiled, "--excluded-tools=bash --deny-tool=shell")
 	require.Contains(t, compiled, `DIFC_PROXY_POLICY: '{"allow-only":{"min-integrity":"approved","repos":"public"}}'`)
 	require.Contains(t, compiled, "GO_FAN_PROXY_API_URL: https://localhost:18443/api/v3")
 	require.Contains(t, compiled, "--allow-tool github(get_file_contents)")
