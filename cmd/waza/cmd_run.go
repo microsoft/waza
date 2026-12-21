@@ -13,12 +13,14 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -1704,7 +1706,7 @@ func printModelComparison(results []modelResult) {
 				printer := message.NewPrinter(language.English)
 				totalTokens = printer.Sprint(mr.outcome.Digest.Usage.InputTokens + mr.outcome.Digest.Usage.OutputTokens)
 				if mr.outcome.Digest.Usage.PremiumRequests > 0 {
-					premReqs = fmt.Sprintf("%.0f", mr.outcome.Digest.Usage.PremiumRequests)
+					premReqs = formatRequestCount(mr.outcome.Digest.Usage.PremiumRequests)
 				}
 				if mr.outcome.Digest.Usage.Turns > 0 {
 					turns = printer.Sprint(mr.outcome.Digest.Usage.Turns)
@@ -2382,6 +2384,17 @@ func warnAutoIssue(cmd *cobra.Command, format string, args ...any) {
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: auto-file-issue: %s\n", fmt.Sprintf(format, args...))
 }
 
+// formatRequestCount renders a request count with up to two decimals, since
+// premium request multipliers can be fractional (for example 0.33).
+// Nonzero values that would round to 0 at two decimals keep additional precision.
+func formatRequestCount(n float64) string {
+	rounded := math.Round(n*100) / 100
+	if rounded == 0 && n != 0 {
+		return strconv.FormatFloat(n, 'g', 2, 64)
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
 func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 	if usage == nil || usage.IsZero() {
 		return
@@ -2412,7 +2425,7 @@ func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 		case models.UsageProviderMixed:
 			label = "Requests"
 		}
-		fmt.Fprintf(w, "  %-25s %.0f\n", label+":", usage.PremiumRequests)
+		fmt.Fprintf(w, "  %-25s %s\n", label+":", formatRequestCount(usage.PremiumRequests))
 	}
 	if usage.AICredits != nil {
 		fmt.Fprintf(w, "  %-25s %.9f\n", "AI Credits:", *usage.AICredits)
