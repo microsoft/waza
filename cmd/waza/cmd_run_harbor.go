@@ -81,7 +81,17 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 	return invalid
 }
 
-func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) (_ *models.EvaluationOutcome, resultErr error) {
+// prepareHarborSkills applies workspace skill defaults with the same rule as
+// harbor export, then validates the resulting skill configuration.
+func prepareHarborSkills(spec *models.EvalSpec, specDir string, defaultSkills []string) error {
+	defaults := func() ([]string, error) { return defaultSkills, nil }
+	if err := harbor.ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
+		return err
+	}
+	return orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, specDir)
+}
+
+func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string, defaultSkills []string) (_ *models.EvaluationOutcome, resultErr error) {
 	if cmd == nil {
 		return nil, errors.New("harbor requires run command options")
 	}
@@ -93,7 +103,7 @@ func runHarborModel(cmd *cobra.Command, spec *models.EvalSpec, specPath string) 
 		spec.Config.GroupBy != "" || spec.Config.JudgeModel != "" {
 		return nil, errors.New("harbor does not support fail_fast, max_attempts > 1, first_event_timeout_seconds, workspace_capture overrides, group_by or judge_model")
 	}
-	if err := orchestration.ValidateRequiredSkillConfigurationForSkillFiles(spec, filepath.Dir(specPath)); err != nil {
+	if err := prepareHarborSkills(spec, filepath.Dir(specPath), defaultSkills); err != nil {
 		return nil, err
 	}
 	// Native trigger suites would otherwise be silently omitted by the batch

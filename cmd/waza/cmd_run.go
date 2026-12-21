@@ -33,7 +33,6 @@ import (
 	"github.com/microsoft/waza/internal/discovery"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/graders"
-	"github.com/microsoft/waza/internal/harbor"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/projectconfig"
@@ -1086,11 +1085,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 
 	if spec.Config.EngineType == "harbor" {
-		defaults := func() ([]string, error) { return defaultSkills, nil }
-		if err := harbor.ApplyWorkspaceSkillDefaults(spec, specDir, defaults); err != nil {
-			return nil, err
-		}
-		return runHarborModel(cmd, spec, specPath)
+		return runHarborModel(cmd, spec, specPath, defaultSkills)
 	}
 	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
 		// ie, the user hasn't configured skill paths explicitly
