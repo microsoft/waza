@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { repo } = require('./run-source.cjs');
-const { planQueueCheck, publishQueueCheck, verifyQueueRun } = require('./publish-queue.cjs');
+const { planQueue, publishQueueCheck, verifyQueueRun } = require('./publish-queue.cjs');
 const hex = letter => letter.repeat(40);
 const [main, reviewed, q1, q2, h1, h2] = [...'abcdef'].map(hex);
 const workflow = '.github/workflows/independent-review-queue.yml';
@@ -43,18 +43,18 @@ function fixture() {
     (assert.ok(path.startsWith(`${repo}/`)), routes[path.slice(repo.length + 1)] ?? assert.fail(path));
   return Object.assign(f, { get, run, routes, entries, pulls, receipts, compare, groupChecks, identity: () => verifyQueueRun(get, 70, 1) });
 }
-const plan = async f => planQueueCheck(f.get, await f.identity());
+const plan = async f => (await planQueue(f.get, await f.identity())).check;
 
 test('a group passes only when every live member has a head receipt reviewed against main ancestry', async () => {
   const f = fixture();
-  const check = await plan(f);
+  const first = await planQueue(f.get, await f.identity()), { check } = first;
   assert.equal(check.conclusion, 'success', check.output.summary);
   assert.equal(check.head_sha, q2);
   assert.deepEqual(JSON.parse(check.external_id), { v: 1, queue: true, base: main, prs: [10, 11], run: 70, attempt: 1, sequence: 5 });
   assert.equal(await publishQueueCheck(f.get, (route, method, body) => {
     assert.deepEqual([route, method, body.head_sha], [`${repo}/check-runs`, 'POST', q2]);
     return { ...body, id: 77, app: { id: 6234645 } };
-  }, await f.identity(), check), 77);
+  }, await f.identity(), first), 77);
   for (const pr of [10, 11]) f.receipts[pr].external_id = f.receipts[pr].external_id.replace(reviewed, main);
   f.routes[`compare/${main}...${main}?per_page=1`] = { status: 'identical', base_commit: { sha: main }, merge_base_commit: { sha: main } };
   assert.equal((await plan(f)).conclusion, 'success', 'a receipt reviewed on live main passes');
@@ -117,23 +117,79 @@ test('only the current attempt of the queue workflow on a main queue ref is trus
 });
 
 test('publication rechecks live state and never overwrites a newer attempt', async () => {
-  const f = fixture(), identity = await f.identity(), check = await plan(f);
+  const f = fixture(), identity = await f.identity(), first = await planQueue(f.get, identity), { check } = first;
   f.pulls[10].head.sha = hex('3');
   assert.equal(await publishQueueCheck(f.get, (route, method, body) => {
     assert.deepEqual([route, method, body.conclusion], [`${repo}/check-runs`, 'POST', 'failure']);
     assert.match(body.output.summary, /changed during publication/);
     return { ...body, id: 79, app: { id: 6234645 } };
-  }, identity, check), 79, 'a changed group never keeps an earlier success');
+  }, identity, first), 79, 'a changed group never keeps an earlier success');
   f.pulls[10].head.sha = h1;
   const newer = { id: 80, app: { id: 6234645 }, name: 'independent-review', head_sha: q2,
     external_id: JSON.stringify({ ...JSON.parse(check.external_id), sequence: 6 }) };
   Object.assign(f.groupChecks, { total_count: 1, check_runs: [newer] });
-  assert.equal(await publishQueueCheck(f.get, () => assert.fail('superseded write'), identity, check), undefined);
+  assert.equal(await publishQueueCheck(f.get, () => assert.fail('superseded write'), identity, first), undefined);
   newer.external_id = JSON.stringify({ ...JSON.parse(check.external_id), sequence: 4 });
   assert.equal(await publishQueueCheck(f.get, (route, method, body) => {
     assert.deepEqual([route, method], [`${repo}/check-runs/80`, 'PATCH']);
     return { ...newer, ...body };
-  }, identity, check), 80);
+  }, identity, first), 80);
+  let listings = 0;
+  const late = { ...newer, external_id: JSON.stringify({ ...JSON.parse(check.external_id), attempt: 2 }) };
+  const get = path => path.endsWith(checksRoute(q2)) && ++listings === 2 ? [{ total_count: 1, check_runs: [late] }] : f.get(path);
+  assert.equal(await publishQueueCheck(get, () => assert.fail('superseded during re-plan'), identity, first), undefined);
+  assert.equal(listings, 2);
+});
+
+test('publication tolerates a group shrinking only because earlier members merged into main', async () => {
+  const merge = f => {
+    f.routes['git/ref/heads/main'].object.sha = q1;
+    f.entries.nodes.pop();
+    Object.assign(f.pulls[10], { state: 'closed', merged: true, merge_commit_sha: q1 });
+    for (const [live, commit, status] of [[q1, reviewed, 'behind'], [q1, main, 'behind'], [q1, q1, 'identical']])
+      f.routes[`compare/${live}...${commit}?per_page=1`] = { status, base_commit: { sha: live }, merge_base_commit: { sha: commit } };
+  };
+  const publish = async mutate => {
+    const f = fixture(), identity = await f.identity(), first = await planQueue(f.get, identity);
+    assert.equal(first.check.conclusion, 'success');
+    mutate(f);
+    let sent;
+    await publishQueueCheck(f.get, (route, method, body) => (sent = body, { ...body, id: 81, app: { id: 6234645 } }), identity, first);
+    return sent;
+  };
+  const merged = await publish(merge);
+  assert.equal(merged.conclusion, 'success', merged.output.summary);
+  assert.deepEqual(JSON.parse(merged.external_id), { v: 1, queue: true, base: q1, prs: [11], run: 70, attempt: 1, sequence: 5 });
+  const cases = [
+    [f => { merge(f); f.pulls[10].merged = false; }, 'removed without merging'],
+    [f => { merge(f); f.routes[`compare/${q1}...${q1}?per_page=1`].status = 'diverged'; }, 'merge commit not on main'],
+    [f => { merge(f); f.routes[`compare/${q1}...${main}?per_page=1`].status = 'diverged'; }, 'first base left main'],
+    [f => { merge(f); f.pulls[10].head.sha = hex('4'); }, 'a different head merged'],
+    [f => { merge(f); f.receipts[11].conclusion = 'failure'; }, 'remaining receipt failed'],
+    [f => {
+      f.entries.nodes[2].pullRequest = { number: 13, headRefOid: h1 };
+      f.routes['pulls/13'] = { ...f.pulls[10], number: 13 };
+      f.receipts[10].external_id = f.receipts[10].external_id.replace('"pr":10', '"pr":13');
+      Object.assign(f.pulls[10], { state: 'closed', merged: true, merge_commit_sha: main });
+      f.routes[`compare/${main}...${main}?per_page=1`] = { status: 'identical', base_commit: { sha: main }, merge_base_commit: { sha: main } };
+    }, 'a PR outside the first group joined the chain'],
+    [f => {
+      const head = hex('5');
+      Object.assign(f.entries.nodes[1].pullRequest, { headRefOid: head });
+      f.pulls[11].head.sha = head;
+      f.routes[checksRoute(head)] = [{ total_count: 1, check_runs: [{ ...f.receipts[11], id: 31, head_sha: head,
+        external_id: f.receipts[11].external_id.replace(h2, head) }] }];
+    }, 'a member moved to another passing head'],
+    [f => {
+      const newer = { ...f.receipts[10], id: 32, external_id: f.receipts[10].external_id.replace(`"sequence":${started}`, `"sequence":${started + 1}`) };
+      f.routes[checksRoute(h1)] = [{ total_count: 2, check_runs: [f.receipts[10], newer] }];
+    }, 'another passing receipt replaced the reviewed one'],
+  ];
+  for (const [mutate, why] of cases) {
+    const sent = await publish(mutate);
+    assert.equal(sent.conclusion, 'failure', why);
+    assert.match(sent.output.summary, /changed during publication/, why);
+  }
 });
 
 function triggerOnly(text) {
