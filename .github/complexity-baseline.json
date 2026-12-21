@@ -2694,7 +2694,7 @@
     {
       "file": "internal/models/native_evidence.go",
       "function": "inspectNativeJSONMembers",
-      "complexity": 32
+      "complexity": 33
     },
     {
       "file": "internal/models/native_evidence.go",
@@ -2704,7 +2704,7 @@
     {
       "file": "internal/models/native_evidence.go",
       "function": "validateNativeJSONKeys",
-      "complexity": 16
+      "complexity": 17
     },
     {
       "file": "internal/models/offline_schema_guard.go",

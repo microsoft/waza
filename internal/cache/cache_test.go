@@ -885,53 +885,23 @@ func TestCache_Clear_SafetyChecks(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("refuses to clear directory with evaluation results json", func(t *testing.T) {
-		cacheDir := t.TempDir()
-		c := New(cacheDir)
-
-		resultFile := filepath.Join(cacheDir, "results.json")
-		require.NoError(t, os.WriteFile(resultFile, []byte(`{"eval_name":"my-eval","test_outcomes":[]}`), 0644))
-
-		err := c.Clear()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "non-cache")
-
-		_, err = os.Stat(resultFile)
-		assert.NoError(t, err)
-	})
-
-	t.Run("refuses to clear directory mixing valid cache and user json files", func(t *testing.T) {
-		cacheDir := t.TempDir()
-		c := New(cacheDir)
-
-		outcome := &models.TestOutcome{TestID: "test", Status: models.StatusPassed}
-		require.NoError(t, c.Put("key1", outcome))
-
-		userFile := filepath.Join(cacheDir, "notes.json")
-		require.NoError(t, os.WriteFile(userFile, []byte(`{"note":"keep"}`), 0644))
-
-		err := c.Clear()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "non-cache")
-
-		_, err = os.Stat(userFile)
-		assert.NoError(t, err)
-	})
-
-	t.Run("refuses to clear directory with invalid json file", func(t *testing.T) {
-		cacheDir := t.TempDir()
-		c := New(cacheDir)
-
-		badFile := filepath.Join(cacheDir, "corrupt.json")
-		require.NoError(t, os.WriteFile(badFile, []byte(`not json`), 0644))
-
-		err := c.Clear()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "non-cache")
-
-		_, err = os.Stat(badFile)
-		assert.NoError(t, err)
-	})
+	for _, tt := range []struct{ name, data string }{
+		{"evaluation result", `{"eval_name":"my-eval","test_outcomes":[]}`},
+		{"user data", `{"note":"keep"}`},
+		{"invalid JSON", `not json`},
+		{"duplicate outcome key", `{"test_id":"keep","test_id":"test","status":"passed"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(dir)
+			require.NoError(t, c.Put("key1", &models.TestOutcome{TestID: "test", Status: models.StatusPassed}))
+			path := filepath.Join(dir, "notes.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0o600))
+			requireCacheClearKeeps(t, path, tt.data)
+			_, cached := c.Get("key1")
+			require.True(t, cached)
+		})
+	}
 }
 
 func TestCache_ClearRejectsNestedUnknownFields(t *testing.T) {
