@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -498,9 +501,8 @@ func TestNewCommand_EvalYAMLContent(t *testing.T) {
 	assert.Contains(t, content, "name: code-analyzer-eval")
 	assert.Contains(t, content, "skill: code-analyzer")
 
-	// Verify 2 grader types (no behavior — requires real sessions)
 	assert.Contains(t, content, "type: code")
-	assert.Contains(t, content, "type: text")
+	assert.NotContains(t, content, "relevant_content")
 	assert.NotContains(t, content, "type: behavior")
 
 	// Verify default engine is copilot-sdk (not mock)
@@ -536,6 +538,40 @@ func TestNewCommand_WazaYAMLDefaults(t *testing.T) {
 	// Verify .waza.yaml defaults were applied
 	assert.Contains(t, content, "executor: mock")
 	assert.Contains(t, content, "model: claude-sonnet")
+}
+
+func TestNewCommand_FreshScaffoldPassesUnderMock(t *testing.T) {
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("defaults:\n  engine: mock\n  model: test\n"), 0o644))
+
+	origDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	newCmd := newNewSkillCommand()
+	newCmd.SetOut(&bytes.Buffer{})
+	newCmd.SetArgs([]string{"demo-skill"})
+	require.NoError(t, newCmd.Execute())
+
+	results := filepath.Join(dir, "results.json")
+	runCmd := newRunCommand()
+	runCmd.SetArgs([]string{filepath.Join(dir, "evals", "demo-skill", "eval.yaml"), "--output", results})
+	runCmd.SetOut(io.Discard)
+	runCmd.SetErr(io.Discard)
+	runErr := runCmd.Execute()
+
+	data, err := os.ReadFile(results)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(data, &outcome))
+	require.Len(t, outcome.TestOutcomes, 3)
+	for _, task := range outcome.TestOutcomes {
+		assert.Equal(t, models.StatusPassed, task.Status, task.DisplayName)
+	}
+	require.NoError(t, runErr)
 }
 
 func TestNewCommand_SkillMDContent(t *testing.T) {
