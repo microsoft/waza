@@ -109,13 +109,14 @@ type GateReport struct {
 	OnTaskRegression string `json:"on_task_regression,omitempty"`
 	// Comparability and OnIncomparable are omitted under --on-incomparable
 	// allow, which skips the check entirely.
-	Comparability           *GateComparability `json:"comparability,omitempty"`
-	OnIncomparable          string             `json:"on_incomparable,omitempty"`
-	OperationalCompleteness *GateCompleteness  `json:"operational_completeness,omitempty"`
-	Warnings                []string           `json:"warnings,omitempty"`
-	Errors                  []string           `json:"errors,omitempty"`
-	ExitCode                int                `json:"exit_code"`
-	Outcome                 string             `json:"outcome"`
+	Comparability  *GateComparability `json:"comparability,omitempty"`
+	OnIncomparable string             `json:"on_incomparable,omitempty"`
+	Warnings       []string           `json:"warnings,omitempty"`
+	Errors         []string           `json:"errors,omitempty"`
+	ExitCode       int                `json:"exit_code"`
+	Outcome        string             `json:"outcome"`
+
+	OperationalCompleteness *GateCompleteness `json:"operational_completeness,omitempty"`
 }
 
 // TaskRegression is a task whose status went from passed in the baseline to
@@ -349,16 +350,16 @@ func isValidPolicy(p string) bool {
 // final exit code. It does not perform any I/O.
 func buildGateReport(opts *gateOptions, baseline, current *models.EvaluationOutcome) *GateReport {
 	r := &GateReport{
-		OperationalCompleteness: assessGateCompleteness(opts.requireComplete, current),
-		BaselineFile:            opts.baselinePath,
-		CurrentFile:             opts.currentPath,
-		BaselinePassRate:        baseline.Digest.SuccessRate,
-		CurrentPassRate:         current.Digest.SuccessRate,
-		MaxRegressionPct:        opts.maxRegressionPct,
-		GoldenMustPass:          opts.goldenMustPass,
-		OnNewTasks:              opts.onNewTasks,
-		OnRemovedTasks:          opts.onRemovedTasks,
+		BaselineFile:     opts.baselinePath,
+		CurrentFile:      opts.currentPath,
+		BaselinePassRate: baseline.Digest.SuccessRate,
+		CurrentPassRate:  current.Digest.SuccessRate,
+		MaxRegressionPct: opts.maxRegressionPct,
+		GoldenMustPass:   opts.goldenMustPass,
+		OnNewTasks:       opts.onNewTasks,
+		OnRemovedTasks:   opts.onRemovedTasks,
 	}
+	r.OperationalCompleteness = assessGateCompleteness(opts.requireComplete, current)
 
 	r.PassRateDelta = r.CurrentPassRate - r.BaselinePassRate
 	// Regression is expressed in percentage points (e.g. 0.92 -> 0.85 is 7pp).

@@ -40,6 +40,8 @@ func TestGate_RequireComplete(t *testing.T) {
 		{"completed quality failure", known + `"tasks":[` + gateFailedTask + `]`, "complete", "", 2, 1, 2},
 		{"trial error under passing task", known + `"tasks":[{"test_id":"a","status":"passed","runs":[{"run_number":1,"status":"error"},{"run_number":2,"status":"passed"}]}]`, "operational_failure", "task_or_trial_error", 2, 1, 2},
 		{"empty execution", known + `"tasks":[]`, "incomplete_execution", "empty_execution", 2, 0, 0},
+		{"omitted tasks", `"config":{"runs_per_test":2}`, "completeness_unavailable", "task_records_unavailable", 2, 0, 0},
+		{"null tasks", known + `"tasks":null`, "completeness_unavailable", "task_records_unavailable", 2, 0, 0},
 		{"explicit empty trials", known + `"tasks":[{"test_id":"a","status":"passed","runs":[]}]`, "incomplete_execution", "trial_coverage_mismatch", 2, 1, 0},
 		{"trial deficit", known + `"tasks":[{"test_id":"a","status":"passed","runs":[{"run_number":1,"status":"passed"}]}]`, "incomplete_execution", "trial_coverage_mismatch", 2, 1, 1},
 		{"oversupplied other task", known + `"tasks":[{"test_id":"a","status":"passed","runs":[{"run_number":1,"status":"passed"}]},{"test_id":"b","status":"passed","runs":[{"run_number":1,"status":"passed"},{"run_number":2,"status":"passed"},{"run_number":3,"status":"passed"}]}]`, "incomplete_execution", "trial_coverage_mismatch", 2, 2, 4},
@@ -98,16 +100,15 @@ func TestGate_RequireCompleteRenderingAndPrecedence(t *testing.T) {
 			t.Setenv("GITHUB_STEP_SUMMARY", summary)
 			out, code := runCompletenessGate(t, fields, format, "--require-complete")
 			require.Equal(t, 2, code)
-			for _, text := range []string{"operational_failure", "task_or_trial_error", "trial_coverage_mismatch", "1 trial record", "2 expected per task"} {
-				require.Contains(t, out, text)
-				if format == "github-actions" {
-					body, err := os.ReadFile(summary)
-					require.NoError(t, err)
-					require.Contains(t, string(body), text)
-				}
-			}
+			outputs := []string{out}
 			if format == "github-actions" {
 				require.Contains(t, out, "::error title=Waza operational completeness::")
+				body, err := os.ReadFile(summary)
+				require.NoError(t, err)
+				outputs = append(outputs, string(body))
+			}
+			for _, rendered := range outputs {
+				require.Regexp(t, `operational_failure: 1 task row\(s\), 1 trial record\(s\); 2 expected per task \(task_or_trial_error, trial_coverage_mismatch\)`, rendered)
 			}
 		})
 	}

@@ -37,7 +37,10 @@ func assessGateCompleteness(enabled bool, current *models.EvaluationOutcome) *Ga
 	} else {
 		c.add(gateUnavailable, "expected_trials_unavailable")
 	}
-	if c.ObservedTasks == 0 {
+	switch {
+	case current.TestOutcomes == nil:
+		c.add(gateUnavailable, "task_records_unavailable")
+	case c.ObservedTasks == 0:
 		c.add(gateIncomplete, "empty_execution")
 	}
 	if incomplete, _ := current.Metadata["incomplete"].(bool); incomplete {
