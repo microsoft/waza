@@ -937,8 +937,10 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 			return nil, fmt.Errorf("baseline mismatch: task %q present in skills-enabled but not baseline", testID)
 		}
 
+		_, pairwise := r.pairwiseTaskIDs[testID]
 		withTo.SkillImpact = computeSkillImpact(withTo, withoutTo)
-		if _, pairwise := r.pairwiseTaskIDs[testID]; pairwise {
+		withTo.SkillImpact.Trials = pairSkillImpactTrials(withTo, withoutTo, r.cfg.Spec().Config.TrialsPerTask, pairwise)
+		if pairwise {
 			summary := summarizePairwiseJudgments(withTo)
 			if summary == nil {
 				if withTo.HasOperationalError() {
