@@ -556,7 +556,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		HostLifecycle:      run.HostLifecycle,
 		CommandInvocations: run.CommandInvocations,
 		UserInputRequests:  models.UserInputRecordsOf(run.UserInputRequests),
-		DurationMS:         run.DurationMs,
+		DurationMS:         durationEvidence(run),
 		DurationPresent:    !run.DurationUnavailable,
 		SessionID:          run.SessionDigest.SessionID,
 		WorkspaceDir:       workspace,
@@ -641,6 +641,14 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 	gradedRun.RequirementExplanations = evidence.ExplainRegradedRequirements(spec, tc, &gradedRun)
 
 	return &gradedRun, nil
+}
+
+func durationEvidence(run *models.RunResult) int64 {
+	// An unavailable duration is not timing evidence, whatever value was saved.
+	if run.DurationUnavailable {
+		return 0
+	}
+	return run.DurationMs
 }
 
 func preservedGradeInputs(spec *models.EvalSpec, task *models.TestCase) ([]string, error) {

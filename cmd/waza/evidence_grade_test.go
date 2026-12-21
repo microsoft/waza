@@ -197,6 +197,7 @@ func TestRegradeBehaviorTimingDistinguishesRecordedZero(t *testing.T) {
 	for raw, want := range map[string]bool{
 		`{"duration_ms":0}`: true, `{"duration_ms":null}`: false, `{}`: false,
 		`{"duration_ms":0,"duration_unavailable":true}`: false,
+		`{"duration_ms":1,"duration_unavailable":true}`: false,
 	} {
 		var run models.RunResult
 		require.NoError(t, json.Unmarshal([]byte(raw), &run))
