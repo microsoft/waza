@@ -2472,16 +2472,6 @@
       "complexity": 20
     },
     {
-      "file": "internal/hooks/hooks.go",
-      "function": "(*Runner).runHook",
-      "complexity": 16
-    },
-    {
-      "file": "internal/hooks/hooks.go",
-      "function": "splitTemplateCommand",
-      "complexity": 34
-    },
-    {
       "file": "internal/interop/agentv.go",
       "function": "ImportContains",
       "complexity": 25
