@@ -85,14 +85,16 @@ function lockfileChanges(changes) {
   return changes.filter(({ path }) => lockfile(path)).map(({ path, oldMode, newMode, oldOid, newOid }) =>
     ({ path, before: `${oldMode} ${oldOid}`, after: `${newMode} ${newOid}` })).sort((a, b) => a.path < b.path ? -1 : 1);
 }
-// Each parser walks the format to its end marker and requires the blob to end there, so appended payloads are refused.
+// Each parser requires image data and walks the format to its end marker, where the blob must end, so appended payloads are refused.
 function png(b) {
   if (!b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
+  const seen = new Set();
   for (let at = 8; at + 12 <= b.length;) {
-    const end = at + 12 + b.readUInt32BE(at), type = b.toString('latin1', at + 4, at + 8);
-    if (end > b.length || !/^[A-Za-z]{4}$/.test(type) || (at === 8) !== (type === 'IHDR') ||
+    const size = b.readUInt32BE(at), end = at + 12 + size, type = b.toString('latin1', at + 4, at + 8);
+    if (end > b.length || !/^[A-Za-z]{4}$/.test(type) || (at === 8) !== (type === 'IHDR') || (type === 'IHDR' && size !== 13) ||
       crc32(b.subarray(at + 4, end - 4)) !== b.readUInt32BE(end - 4)) return false;
-    if (type === 'IEND') return end === b.length;
+    seen.add(type);
+    if (type === 'IEND') return end === b.length && size === 0 && seen.has('IDAT');
     at = end;
   }
   return false;
@@ -100,13 +102,16 @@ function png(b) {
 function jpeg(b) {
   if (b[0] !== 0xff || b[1] !== 0xd8) return false;
   const restart = marker => marker >= 0xd0 && marker <= 0xd7;
+  let frame = false, scan = false;
   for (let at = 2; b[at] === 0xff;) {
     while (b[at] === 0xff) at++;
     const marker = b[at++];
-    if (marker === 0xd9) return at === b.length;
+    if (marker === 0xd9) return at === b.length && scan;
     if (restart(marker) || marker === 0x01) continue;
     if (marker === undefined || marker === 0x00 || at + 2 > b.length || b.readUInt16BE(at) < 2) return false;
     at += b.readUInt16BE(at);
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) frame = true;
+    if (marker === 0xda && !(scan = frame)) return false;
     // Entropy-coded scan data ends at the first marker that is neither a stuffed zero nor a restart.
     if (marker === 0xda) while (at < b.length && !(b[at] === 0xff && b[at + 1] !== 0x00 && !restart(b[at + 1]))) at++;
   }
@@ -115,16 +120,19 @@ function jpeg(b) {
 function gif(b) {
   if (b.length < 13 || !/^GIF8[79]a$/.test(b.toString('latin1', 0, 6))) return false;
   const table = flags => flags & 0x80 ? 3 << ((flags & 7) + 1) : 0;
-  let at = 13 + table(b[10]);
+  let at = 13 + table(b[10]), image = false;
   const blocks = () => {
     while (at < b.length && b[at] !== 0) at += b[at] + 1;
     return ++at <= b.length;
   };
   while (at < b.length) {
     const kind = b[at++];
-    if (kind === 0x3b) return at === b.length;
+    if (kind === 0x3b) return at === b.length && image;
     if (kind === 0x21) at++;
-    else if (kind === 0x2c && at + 9 <= b.length) at += 10 + table(b[at + 8]);
+    else if (kind === 0x2c && at + 9 <= b.length) {
+      at += 10 + table(b[at + 8]);
+      image = true;
+    }
     else return false;
     if (!blocks()) return false;
   }
@@ -133,9 +141,14 @@ function gif(b) {
 function webp(b) {
   if (b.length < 20 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' ||
     b.readUInt32LE(4) + 8 !== b.length || !['VP8 ', 'VP8L', 'VP8X'].includes(b.toString('latin1', 12, 16))) return false;
-  let at = 12;
-  while (at + 8 <= b.length) at += 8 + b.readUInt32LE(at + 4) + (b.readUInt32LE(at + 4) & 1);
-  return at === b.length;
+  let at = 12, image = false;
+  while (at + 8 <= b.length) {
+    const type = b.toString('latin1', at, at + 4), size = b.readUInt32LE(at + 4), data = at + 8;
+    if ((type === 'VP8L' && b[data] === 0x2f) || (type === 'VP8 ' && b.toString('hex', data + 3, data + 6) === '9d012a') ||
+      type === 'ANMF') image = true;
+    at = data + size + (size & 1);
+  }
+  return at === b.length && image;
 }
 const rasters = [[/\.png$/i, png], [/\.jpe?g$/i, jpeg], [/\.gif$/i, gif], [/\.webp$/i, webp]];
 const imageRoots = ['docs/images/', 'site/public/images/', 'web/public/'];

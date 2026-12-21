@@ -16,9 +16,9 @@ const chunk = (type, data) => {
   bytes.writeUInt32BE(crc32(bytes.subarray(4, 8 + data.length)), 8 + data.length);
   return bytes;
 };
-const png = seed => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])),
-  chunk('tEXt', Buffer.from(`seed\0${seed}`)), chunk('IEND', Buffer.alloc(0))]);
-const jpeg = Buffer.from('ffd8ffe000044a46ffda000212ff0034ffd9', 'hex');
+const png = (seed, image = chunk('IDAT', Buffer.from('789c030000000001', 'hex'))) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+  chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])), chunk('tEXt', Buffer.from(`seed\0${seed}`)), image, chunk('IEND', Buffer.alloc(0))]);
+const jpeg = Buffer.from('ffd8ffe000044a46ffc0000b080001000101011100ffda000212ff0034ffd9', 'hex');
 const gif = Buffer.from([...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0, 0x3b]);
 const webp = Buffer.from('RIFF\x10\0\0\0WEBPVP8L\x04\0\0\0\x2f\0\0\0', 'latin1');
 
@@ -320,7 +320,10 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
     ['docs/images/run.png', ['100755', png('c')]], ['docs/images/link.png', ['120000', png('c')]],
     ['docs/images/poly.png', file(Buffer.concat([png('c'), Buffer.from('PK\x03\x04\0')]))],
     ['docs/images/cut.jpg', file(jpeg.subarray(0, -2))], ['docs/images/fake.gif', file(png('c'))],
-    ['docs/images/short.webp', file(webp.subarray(0, -1))], ['docs/images/crc.png', file(Buffer.concat([png('c').subarray(0, -1), Buffer.from([0])]))]];
+    ['docs/images/short.webp', file(webp.subarray(0, -1))], ['docs/images/crc.png', file(Buffer.concat([png('c').subarray(0, -1), Buffer.from([0])]))],
+    ['docs/images/blank.png', file(png('c', Buffer.alloc(0)))], ['docs/images/bare.jpg', file(Buffer.from('ffd8fffe000300ffd9', 'hex'))],
+    ['docs/images/blank.gif', file(Buffer.concat([gif.subarray(0, 13), Buffer.from([0x3b])]))],
+    ['docs/images/bogus.webp', file(Buffer.concat([webp.subarray(0, -4), Buffer.alloc(4)]))]];
   for (const [path, entry] of rejected) {
     assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': file(`${path}\n`), [path]: entry }, head)), git),
       /is not an allowlisted raster image/, path);
