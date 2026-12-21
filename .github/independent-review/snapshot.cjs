@@ -2,7 +2,8 @@
 const { execFileSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
-const { candidates, modelFamily, validateSource } = require('./verdict-v1.cjs');
+const { crc32 } = require('node:zlib');
+const { candidates, modelFamily, reviewSha256, validateSource } = require('./verdict-v1.cjs');
 const attestationPrefix = /^waza-review-author-v1 /i; // Matches the workflow trigger's case-insensitive startsWith.
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
 const readyEvents = new Set(['opened', 'reopened', 'ready_for_review', 'synchronize']);
@@ -70,15 +71,91 @@ const oversized = message => Object.assign(new Error(`Patch ${message}, over the
 const lockfile = path => /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|go\.sum)$/.test(path);
 const absent = /^0{6} 0{40}$/;
 // Blob ids come from the diff itself, so no path is ever reinterpreted as a pathspec when it is read.
-function lockfileChanges(git, range) {
+function rawChanges(git, range) {
   const records = git(...diffOptions, '--raw', '-z', '--no-abbrev', ...range).toString().split('\0');
-  const locks = [];
+  const changes = [];
   for (let i = 0; i + 1 < records.length; i += 2) {
     const [, oldMode, newMode, oldOid, newOid] = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) [A-Z]$/.exec(records[i]) ?? [];
     if (!oldMode) throw new Error('Unrecognized raw diff record');
-    if (lockfile(records[i + 1])) locks.push({ path: records[i + 1], before: `${oldMode} ${oldOid}`, after: `${newMode} ${newOid}` });
+    changes.push({ path: records[i + 1], oldMode, newMode, oldOid, newOid });
   }
-  return locks.sort((a, b) => a.path < b.path ? -1 : 1);
+  return changes;
+}
+function lockfileChanges(changes) {
+  return changes.filter(({ path }) => lockfile(path)).map(({ path, oldMode, newMode, oldOid, newOid }) =>
+    ({ path, before: `${oldMode} ${oldOid}`, after: `${newMode} ${newOid}` })).sort((a, b) => a.path < b.path ? -1 : 1);
+}
+// Each parser walks the format to its end marker and requires the blob to end there, so appended payloads are refused.
+function png(b) {
+  if (!b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
+  for (let at = 8; at + 12 <= b.length;) {
+    const end = at + 12 + b.readUInt32BE(at), type = b.toString('latin1', at + 4, at + 8);
+    if (end > b.length || !/^[A-Za-z]{4}$/.test(type) || (at === 8) !== (type === 'IHDR') ||
+      crc32(b.subarray(at + 4, end - 4)) !== b.readUInt32BE(end - 4)) return false;
+    if (type === 'IEND') return end === b.length;
+    at = end;
+  }
+  return false;
+}
+function jpeg(b) {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return false;
+  const restart = marker => marker >= 0xd0 && marker <= 0xd7;
+  for (let at = 2; b[at] === 0xff;) {
+    while (b[at] === 0xff) at++;
+    const marker = b[at++];
+    if (marker === 0xd9) return at === b.length;
+    if (restart(marker) || marker === 0x01) continue;
+    if (marker === undefined || marker === 0x00 || at + 2 > b.length || b.readUInt16BE(at) < 2) return false;
+    at += b.readUInt16BE(at);
+    // Entropy-coded scan data ends at the first marker that is neither a stuffed zero nor a restart.
+    if (marker === 0xda) while (at < b.length && !(b[at] === 0xff && b[at + 1] !== 0x00 && !restart(b[at + 1]))) at++;
+  }
+  return false;
+}
+function gif(b) {
+  if (b.length < 13 || !/^GIF8[79]a$/.test(b.toString('latin1', 0, 6))) return false;
+  const table = flags => flags & 0x80 ? 3 << ((flags & 7) + 1) : 0;
+  let at = 13 + table(b[10]);
+  const blocks = () => {
+    while (at < b.length && b[at] !== 0) at += b[at] + 1;
+    return ++at <= b.length;
+  };
+  while (at < b.length) {
+    const kind = b[at++];
+    if (kind === 0x3b) return at === b.length;
+    if (kind === 0x21) at++;
+    else if (kind === 0x2c && at + 9 <= b.length) at += 10 + table(b[at + 8]);
+    else return false;
+    if (!blocks()) return false;
+  }
+  return false;
+}
+function webp(b) {
+  if (b.length < 20 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' ||
+    b.readUInt32LE(4) + 8 !== b.length || !['VP8 ', 'VP8L', 'VP8X'].includes(b.toString('latin1', 12, 16))) return false;
+  let at = 12;
+  while (at + 8 <= b.length) at += 8 + b.readUInt32LE(at + 4) + (b.readUInt32LE(at + 4) & 1);
+  return at === b.length;
+}
+const rasters = [[/\.png$/i, png], [/\.jpe?g$/i, jpeg], [/\.gif$/i, gif], [/\.webp$/i, webp]];
+const imageRoots = ['docs/images/', 'site/public/images/', 'web/public/'];
+// The tool-free reviewer cannot judge image bytes, so only verified raster images under image roots may change beside text.
+function binaryManifest(git, changes, binaries) {
+  const records = changes.filter(({ path }) => binaries.has(path)).map(({ path, oldMode, newMode, oldOid, newOid }) => {
+    const parse = imageRoots.some(root => path.startsWith(root)) && rasters.find(([extension]) => extension.test(path))?.[1];
+    const side = (mode, oid) => {
+      if (mode === '000000') return [null, null];
+      const bytes = parse && mode === '100644' ? git('cat-file', 'blob', oid) : null;
+      if (!bytes || !parse(bytes)) throw new Error(`Binary change to ${JSON.stringify(path)} is not an allowlisted raster image`);
+      return [oid, bytes.length];
+    };
+    const [[oldBlob, oldSize], [newBlob, newSize]] = [side(oldMode, oldOid), side(newMode, newOid)];
+    return JSON.stringify({ path, oldBlob, newBlob, oldSize, newSize });
+  });
+  if (records.length !== binaries.size) throw new Error('Binary diff paths do not match the raw diff');
+  return records.length ? ['waza-binary-summary-v1: generated by the review harness from the base and test-merge blobs. ' +
+    'Each JSON record is one verified PNG, JPEG, GIF or WebP image whose bytes are omitted from the patch; null marks an absent side.',
+  ...records, ''].join('\n') : '';
 }
 function blob(git, side) {
   if (absent.test(side)) return '';
@@ -197,14 +274,16 @@ function captureSnapshot(source, git) {
   if (testMergeBase(source, git) !== source.base) throw new Error('Test-merge parents do not match the pull request');
   const range = [source.base, source.target, '--'];
   const changes = git(...diffOptions, '--numstat', '-z', ...range).toString().split('\0').filter(Boolean);
-  if (changes.some(change => change.startsWith('-\t-\t'))) throw new Error('Empty or binary diff is not eligible for review');
+  const binaries = new Set(changes.filter(change => change.startsWith('-\t-\t')).map(change => change.slice(4)));
+  const raw = rawChanges(git, range), manifest = binaryManifest(git, raw, binaries);
+  const excluded = paths => paths.map(path => `:(exclude,literal)${path}`);
   const notice = message => console.error(`::notice title=Independent review::${message}`);
   // The tool-free reviewer sees only this patch, so whole functions expose guards and early returns between hunks.
-  const fit = (paths, suffix = '') => {
+  const fit = (paths, summary = '') => {
     for (const context of [['--function-context'], []]) {
       let patch;
       try {
-        patch = Buffer.concat([git(...diffOptions, '--no-color', ...context, ...range, ...paths), Buffer.from(suffix)]);
+        patch = Buffer.concat([git(...diffOptions, '--no-color', ...context, ...range, ...paths), Buffer.from(summary + manifest)]);
       } catch (error) {
         if (error.code !== 'ENOBUFS') throw error;
       }
@@ -212,8 +291,8 @@ function captureSnapshot(source, git) {
       if (context.length) notice(`Whole-function patch exceeds ${patchCap / 1024} KiB; reviewing the 3-line-context patch`);
     }
   };
-  let patch = fit([]), size;
-  const locks = patch ? [] : lockfileChanges(git, range);
+  let patch = fit(binaries.size ? ['.', ...excluded([...binaries])] : []), size;
+  const locks = patch ? [] : lockfileChanges(raw);
   if (!patch && locks.length) {
     notice(`3-line-context patch exceeds ${patchCap / 1024} KiB; summarizing ${locks.length} lockfile(s)`);
     let summary;
@@ -223,13 +302,16 @@ function captureSnapshot(source, git) {
       throw oversized(`exceeds the cap and its lockfiles cannot be summarized (${error.message})`);
     }
     size = Buffer.byteLength(summary);
-    patch = fit(['.', ...locks.map(({ path }) => `:(exclude,literal)${path}`)], summary);
+    patch = fit(['.', ...excluded([...binaries, ...locks.map(({ path }) => path)])], summary);
   }
   if (!patch) throw oversized(locks.length ? `is still over the cap after summarizing lockfiles (summary ${size} bytes)` : 'exceeds the cap');
-  if (!patch.length || patch.includes(0)) {
+  // The manifest alone gives the tool-free reviewer nothing to judge, so a binary-only change is still empty.
+  if (patch.length === Buffer.byteLength(manifest) || patch.includes(0)) {
     throw new Error('Empty or binary diff is not eligible for review');
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(patch);
+  // Raw diff lines are prefixed, so an unprefixed Binary line means a binary path escaped its exclusion.
+  if (/^Binary files /m.test(text)) throw new Error('Empty or binary diff is not eligible for review');
   if (/^[-+ ](?:version https:\/\/git-lfs\.github\.com\/spec\/v1|oid sha256:[0-9a-f]{64})\r?$/m.test(text))
     throw new Error('LFS object changes cannot be reviewed as text');
   return text;
@@ -274,7 +356,8 @@ async function reviewInput(event, env, get, git, wait = delay) {
   // Proving again once the test merge is ready catches attestations that changed while it was polled.
   const author = await prove({ pr: source.pr, head: source.head });
   if (!author) throw new Error(`PR ${source.pr} needs one authorized author attestation for its head`);
-  return { source, authors: [author], diff: captureSnapshot(source, git) };
+  const diff = captureSnapshot(source, git);
+  return { source: { ...source, reviewSha256: reviewSha256(diff) }, authors: [author], diff };
 }
 async function main(env = process.env, get = api, git = localGit(process.cwd()), wait = delay) {
   const input = await reviewInput(JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')), env, get, git, wait);

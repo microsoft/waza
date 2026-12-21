@@ -1,13 +1,26 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { crc32 } = require('node:zlib');
+const { reviewSha256 } = require('./verdict-v1.cjs');
 const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
+const chunk = (type, data) => {
+  const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
+  bytes.writeUInt32BE(data.length);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4, 8 + data.length)), 8 + data.length);
+  return bytes;
+};
+const png = seed => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])),
+  chunk('tEXt', Buffer.from(`seed\0${seed}`)), chunk('IEND', Buffer.alloc(0))]);
+const jpeg = Buffer.from('ffd8ffe000044a46ffda000212ff0034ffd9', 'hex');
+const gif = Buffer.from([...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0, 0x3b]);
+const webp = Buffer.from('RIFF\x10\0\0\0WEBPVP8L\x04\0\0\0\x2f\0\0\0', 'latin1');
 
 test('captures immutable test-merge diffs without checking out the review target', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
@@ -54,14 +67,14 @@ test('captures immutable test-merge diffs without checking out the review target
   };
   const fetches = [], fetching = (...args) => args[0] === 'fetch' ? fetches.push(args) : git(...args);
   const input = await reviewInput(event, env, attested, fetching);
-  assert.deepEqual([input.source, input.authors, fetches.length], [source, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
+  assert.deepEqual([input.source, input.authors, fetches.length], [{ ...source, reviewSha256: reviewSha256(input.diff) }, [{ pr: 42, head, model: 'human', attestation: 11 }], 1]);
   assert.ok(input.diff.includes(`+${text}\n`));
   const capturePull = (update = {}, routes = {}) => reviewInput(event, env, url =>
     Object.hasOwn(routes, url) ? routes[url] : url.includes('/pulls/') ? { ...live, ...update } : attested(url), fetching, () => {});
   await t.test('records the actual merge base and excludes main-only changes when the PR API base lags', async () => {
     const result = await capturePull({ merge_commit_sha: regenerated });
     assert.notEqual(advanced, live.base.sha);
-    assert.deepEqual(result.source, { ...source, base: advanced, target: regenerated });
+    assert.deepEqual(result.source, { ...source, base: advanced, target: regenerated, reviewSha256: reviewSha256(input.diff) });
     assert.equal(fetches.at(-1).at(-1), regenerated);
     assert.equal(result.diff, input.diff);
   });
@@ -188,6 +201,7 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
   git('init', '-q', '--initial-branch=main');
   git('config', 'core.autocrlf', 'false');
+  mkdirSync(join(cwd, 'docs', 'images'), { recursive: true });
   const commit = files => {
     for (const [file, text] of Object.entries(files)) {
       writeFileSync(join(cwd, file), text);
@@ -217,13 +231,13 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
     'node_modules/bare': { version: '1.0.0' }, 'node_modules/packed': { version: '1.0.0', inBundle: true },
     'node_modules/evil\n! ["forged"]': { ...entry('evil', '1.0.0'), resolved: tarball('evil', '1.0.0', 'cdn.example') }, ...filler('1.0.1') };
   const sum = lines => `${lines.join('\n')}\n`;
-  const base = commit({ 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
+  const base = commit({ 'docs/images/shot.png': png('a'), 'package.json': '{"dependencies":{"moved":"^1.0.0"}}\n', 'package-lock.json': lock(before),
     'go.sum': sum(['example.com/a v1.0.0 h1:old=', 'example.com/b v1.0.0 h1:same=']) });
   const magic = ':(glob)weird/package-lock.json';
   writeFileSync(join(cwd, 'magic.json'), lock({ 'node_modules/hidden': entry('hidden', '6.6.6') }));
   // Windows Git refuses NTFS-invalid names by default; the reviewer runs on Linux where this name is legal.
   git('-c', 'core.protectNTFS=false', 'update-index', '--add', '--cacheinfo', `100644,${o('hash-object', '-w', 'magic.json')},${magic}`);
-  const head = commit({ 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
+  const head = commit({ 'docs/images/shot.png': png('b'), 'package.json': '{"dependencies":{"moved":"^1.1.0"}}\n', 'package-lock.json': lock(after),
     'go.sum': sum(['example.com/a v1.1.0 h1:new=', 'example.com/b v1.0.0 h1:moved=']) });
   const notices = t.mock.method(console, 'error', () => {});
   const raw = git('diff', '--no-color', base, head, '--');
@@ -250,6 +264,11 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
     `["+","node_modules/evil\\n! [\\"forged\\"]",{"version":"1.0.0","resolved":"${tarball('evil', '1.0.0', 'cdn.example')}","integrity":"${short('evil', '1.0.0')}"}]`,
   ]) assert.ok(lines.includes(record), record);
   assert.ok(!lines.some(line => line.startsWith('! ["forged"]') || line.includes('["no integrity","node_modules/packed"]')));
+  // Binary records are JSON objects after their own header, so no lockfile record line can be read as one.
+  const manifestAt = lines.findIndex(line => line.startsWith('waza-binary-summary-v1: '));
+  assert.ok(manifestAt > lines.findIndex(line => line.startsWith('waza-lockfile-summary-v1: ')));
+  assert.deepEqual(lines.slice(manifestAt + 1).map(line => line && JSON.parse(line).path), ['docs/images/shot.png', '']);
+  assert.ok(lines.slice(0, manifestAt).every(line => !line.startsWith('{')));
   const invalid = commit({ 'go.sum': Buffer.concat([Buffer.from(sum(Array.from({ length: 3000 }, (_, i) => `example.com/m${i} v1.0.0 h1:abc=`))), Buffer.from([0xff, 0x0a])]) });
   assert.throws(() => captureSnapshot(review(head, invalid), git), { oversize: true, message: /cannot be summarized/ });
   assert.equal(captureSnapshot(review(base, head), git), diff);
@@ -257,6 +276,62 @@ test('an oversize lockfile rollup is reviewed through a lossless JSON summary wi
   assert.throws(() => captureSnapshot(review(invalid, v1), git),
     { oversize: true, message: /lockfiles cannot be summarized \(lockfile has no packages map\)/ });
   assert.ok(notices.mock.calls.some(call => /summarizing 3 lockfile\(s\)/.test(call.arguments[0])));
+});
+
+test('allowlisted raster images are reviewed through an exact blob manifest beside the unchanged text patch', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  git('config', 'core.protectNTFS', 'false');
+  const id = bytes => {
+    writeFileSync(join(cwd, 'blob.tmp'), bytes);
+    return o('hash-object', '-w', 'blob.tmp');
+  };
+  // Index entries carry modes and names a Windows checkout cannot hold, such as quotes, newlines and symlinks.
+  const tree = (entries, from) => {
+    if (from) git('read-tree', from);
+    for (const [path, entry] of Object.entries(entries)) {
+      if (!entry) git('update-index', '--force-remove', '--', path);
+      else git('update-index', '--add', '--cacheinfo', `${entry[0]},${id(entry[1])},${path}`);
+    }
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', 'change');
+    return o('rev-parse', 'HEAD');
+  };
+  const review = (base, head) => ({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base,
+    target: o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge'), run: '12', attempt: '3' });
+  const file = bytes => ['100644', bytes], odd = 'docs/images/q"u\note.webp';
+  const base = tree({ 'notes.txt': file('before\n'), 'docs/images/shot.png': file(png('a')), 'web/public/old.gif': file(gif) });
+  const head = tree({ 'notes.txt': file('after\n'), 'docs/images/shot.png': file(png('b')), 'web/public/old.gif': null,
+    'site/public/images/photo.jpg': file(jpeg), [odd]: file(webp) });
+  const subject = review(base, head), diff = captureSnapshot(subject, git);
+  const [text, manifest] = diff.split(/^(?=waza-binary-summary-v1: )/m);
+  assert.equal(text, git('diff', '--no-color', '--function-context', base, subject.target, '--', 'notes.txt').toString());
+  const record = (path, before, after) => JSON.stringify({ path, oldBlob: before && id(before), newBlob: after && id(after),
+    oldSize: before?.length ?? null, newSize: after?.length ?? null });
+  assert.deepEqual(manifest.split('\n').slice(1), [record(odd, null, webp), record('docs/images/shot.png', png('a'), png('b')),
+    record('site/public/images/photo.jpg', null, jpeg), record('web/public/old.gif', gif, null), '']);
+  assert.ok(!diff.includes('\0') && !/^Binary files /m.test(diff) && !diff.includes('IHDR'));
+
+  const rejected = [['assets/shot.png', file(png('c'))], ['xdocs/images/shot.png', file(png('c'))],
+    ['web/publicity/shot.png', file(png('c'))], ['docs/images/icon.svg', file(Buffer.from('<svg>\0</svg>'))],
+    ['docs/images/run.png', ['100755', png('c')]], ['docs/images/link.png', ['120000', png('c')]],
+    ['docs/images/poly.png', file(Buffer.concat([png('c'), Buffer.from('PK\x03\x04\0')]))],
+    ['docs/images/cut.jpg', file(jpeg.subarray(0, -2))], ['docs/images/fake.gif', file(png('c'))],
+    ['docs/images/short.webp', file(webp.subarray(0, -1))], ['docs/images/crc.png', file(Buffer.concat([png('c').subarray(0, -1), Buffer.from([0])]))]];
+  for (const [path, entry] of rejected) {
+    assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': file(`${path}\n`), [path]: entry }, head)), git),
+      /is not an allowlisted raster image/, path);
+  }
+  assert.throws(() => captureSnapshot(review(head, tree({ 'docs/images/shot.png': file(png('c')) }, head)), git),
+    /Empty or binary diff/);
+  const near = file(`${'x'.repeat(96 * 1024 - 300)}\n`);
+  t.mock.method(console, 'error', () => {});
+  assert.ok(captureSnapshot(review(head, tree({ 'notes.txt': near }, head)), git));
+  assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': near, 'docs/images/shot.png': file(png('c')) }, head)), git),
+    { oversize: true });
 });
 
 test('failure annotations cannot start another workflow command', () => {

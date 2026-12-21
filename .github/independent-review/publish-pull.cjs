@@ -3,9 +3,9 @@ const { execFileSync } = require('node:child_process');
 const { appendFileSync, lstatSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { APP_ID, CHECK_NAME } = require('./pull-check.cjs');
-const { api, authorProof, writer } = require('./snapshot.cjs');
+const { api, authorProof, captureSnapshot, localGit, writer } = require('./snapshot.cjs');
 const { artifactId, firstTimestamp, positiveInt, repo, sha, verifyRun } = require('./run-source.cjs');
-const { validatePassingVerdict } = require('./verdict-v1.cjs');
+const { reviewSha256, validatePassingVerdict } = require('./verdict-v1.cjs');
 async function livePull(get, { pr, head }) {
   const pull = await get(`${repo}/pulls/${pr}`);
   if (pull.number !== pr || pull.state !== 'open' || pull.head?.sha !== head ||
@@ -14,7 +14,8 @@ async function livePull(get, { pr, head }) {
   }
   return pull;
 }
-async function planCheck(get, identity, readVerdict) {
+// The publisher rebuilds the reviewed text from the bound commits, so a verdict counts only for text it actually covered.
+async function planCheck(get, identity, readVerdict, reviewedText) {
   const { pr, head, sequence, run: { id, run_attempt } } = identity;
   const live = await livePull(get, identity);
   let base = live.base.sha, conclusion = 'failure', summary = 'No eligible verdict for this review attempt.';
@@ -22,9 +23,11 @@ async function planCheck(get, identity, readVerdict) {
     try {
       const author = await authorProof({ pr, head }, get);
       const bytes = readVerdict();
-      const { source: { base: reviewedBase, target } } = JSON.parse(bytes);
-      const verdict = validatePassingVerdict(bytes, { event: 'pull_request', repository: 'microsoft/waza',
-        pr, head, base: reviewedBase, target, run: String(id), attempt: String(run_attempt) }, [author]);
+      const { source: { base: reviewedBase, target, reviewSha256: digest } } = JSON.parse(bytes);
+      const commits = { event: 'pull_request', repository: 'microsoft/waza',
+        pr, head, base: reviewedBase, target, run: String(id), attempt: String(run_attempt) };
+      const verdict = validatePassingVerdict(bytes, { ...commits, reviewSha256: digest }, [author]);
+      if (reviewSha256(reviewedText(commits)) !== digest) throw new Error('Verdict does not cover the reviewed text');
       base = reviewedBase;
       conclusion = 'success';
       summary = `PR #${pr} reviewed by ${verdict.attempts.at(-1).model} at ${head} on main at ${base}.`;
@@ -94,7 +97,12 @@ async function main(mode, env) {
     if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('Invalid verdict file');
     return readFileSync(file);
   } : null;
-  const check = await planCheck(api, identity, readVerdict);
+  const git = localGit(process.cwd());
+  const reviewedText = source => {
+    git('fetch', '--no-tags', '--depth=2', 'origin', source.target);
+    return captureSnapshot(source, git);
+  };
+  const check = await planCheck(api, identity, readVerdict, reviewedText);
   if (mode === 'plan') return;
   const write = (route, method, body) => JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com',
     '--method', method, route, '--input', '-'], { input: JSON.stringify(body), timeout: 30_000,

@@ -332,7 +332,18 @@ oversize` error. That route is to split the PR into a
 [stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
 lane stays limited to CODEOWNERS paths. The published check for that attempt
 still reads "No eligible verdict"; the run link shows the oversize error. The
-reviewer rejects LFS pointer changes. An incomplete review and a
+reviewer rejects LFS pointer changes. A binary file may change only at a
+regular non-executable path under `docs/images/`, `site/public/images/` or
+`web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
+whose structure parses with nothing after its end marker; any other binary,
+including SVG, symlinks and appended payloads, fails the job. Allowed images
+are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
+section, one JSON record per file with its path, old and new blob IDs and
+sizes (`null` for an absent side). A PR whose only changes are binary still
+fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
+the complete reviewed text. The publisher rebuilds that text from the bound
+commits and rejects a verdict whose digest differs, so a verdict covers only
+the manifest it reviewed. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the

@@ -2,12 +2,13 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { candidates, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, reviewSha256, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
 
+const diff = `+${'new feature'.repeat(7 * 1024)}\n`;
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
-  head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2' };
+  head: 'a'.repeat(40), base: 'b'.repeat(40), target: 'c'.repeat(40), run: '456', attempt: '2', reviewSha256: reviewSha256(diff) };
 const authors = [{ pr: source.pr, head: source.head, model: 'gpt-6.2-sol', attestation: 789 }];
-const snapshot = { source, authors, diff: `+${'new feature'.repeat(7 * 1024)}\n` };
+const snapshot = { source, authors, diff };
 const event = (type, data, status = 0) => ({ status, stdout: JSON.stringify({ type, data }) });
 const success = (model, result = { verdict: 'pass' }, extra = {}) =>
   event('assistant.message', { model, content: JSON.stringify(result), messageId: 'native-response', ...extra });
@@ -24,10 +25,13 @@ test('uses runtime model, records the permitted fallback and rejects stale or ma
     { requested: 'hydrafusion', outcome: 'unavailable' },
     { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' },
   ]);
-  for (const [key, value] of Object.entries({ pr: 124, head: 'd'.repeat(40), base: 'd'.repeat(40), target: 'd'.repeat(40), run: '455', attempt: '1' })) {
+  for (const [key, value] of Object.entries({ pr: 124, head: 'd'.repeat(40), base: 'd'.repeat(40), target: 'd'.repeat(40), run: '455', attempt: '1', reviewSha256: 'f'.repeat(64) })) {
     assert.throws(() => validatePassingVerdict(bytes, { ...source, [key]: value }, authors), /mismatched review source/, key);
   }
   assert.throws(() => validatePassingVerdict(bytes, source, [{ ...authors[0], attestation: 790 }]), /Mismatched authors/);
+  const { reviewSha256: _digest, ...unbound } = source;
+  assert.throws(() => validatePassingVerdict(bytes, unbound, authors), /Malformed review source/);
+  assert.throws(() => review({ ...snapshot, diff: `${diff}+swapped\n` }, invoke), /does not match its source digest/);
   for (const malformed of [undefined, Buffer.from([255]), Buffer.from(bytes.toString().replace('"version":1', '"version":0,"version":1'))]) {
     assert.throws(() => admit(malformed));
   }
