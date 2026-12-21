@@ -316,7 +316,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--interpret` | | bool | false | Print optional interpretation with per-trial scoped requirement observations/evidence metadata when present; legacy no-metadata text is unchanged and malformed evidence is withheld. |
 | `--skip-graders` | | bool | false | Skip grading (execution only); grade later with `waza grade` |
 | `--no-skills` | | bool | false | Disable all skill loading; scenario required skills cannot be satisfied |
-| `--transcript-dir` | | string | | Save per-task transcript JSON files |
+| `--transcript-dir` | | string | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--no-cache` | | bool | false | Explicitly disable result caching |
 | `--keep-workspace` | | bool | false | Preserve temp workspaces after execution for debugging |
 | `--auto-file-issue` | | bool | false | Auto-file or update a GitHub issue for failing runs (requires `gh` and `GITHUB_REPOSITORY`) |

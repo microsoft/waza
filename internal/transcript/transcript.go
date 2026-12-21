@@ -62,42 +62,58 @@ func BuildFromSessionEvents(events []copilot.SessionEvent) []models.TranscriptEv
 	return entries
 }
 
-// BuildTaskTranscript constructs a TaskTranscript from run results.
+// BuildTaskTranscript constructs a TaskTranscript from run results. With
+// several runs, each run's data is kept separately in Trials.
 func BuildTaskTranscript(tc *models.TestCase, outcome models.TestOutcome, startTime time.Time) *models.TaskTranscript {
 	var totalDurationMs int64
-	var allEntries []models.TranscriptEvent
-	allValidations := make(map[string]models.GraderResults)
-	var finalOutput string
-	var session models.SessionDigest
-	var errMsg string
-
 	for _, run := range outcome.Runs {
 		totalDurationMs += run.DurationMs
-		allEntries = append(allEntries, run.Transcript...)
-		for k, v := range run.Validations {
-			allValidations[k] = v
-		}
-		finalOutput = run.FinalOutput
-		session = run.SessionDigest
-		if run.ErrorMsg != "" {
-			errMsg = run.ErrorMsg
-		}
 	}
 
-	endTime := startTime.Add(time.Duration(totalDurationMs) * time.Millisecond)
-
-	return &models.TaskTranscript{
+	t := &models.TaskTranscript{
 		TaskID:      tc.TestID,
 		TaskName:    tc.DisplayName,
 		Status:      outcome.Status,
 		StartedAt:   startTime,
-		CompletedAt: endTime,
+		CompletedAt: startTime.Add(time.Duration(totalDurationMs) * time.Millisecond),
 		DurationMs:  totalDurationMs,
 		Prompt:      tc.Stimulus.Message,
-		FinalOutput: finalOutput,
-		Transcript:  allEntries,
-		Validations: allValidations,
-		Session:     session,
-		ErrorMsg:    errMsg,
+		Validations: map[string]models.GraderResults{},
+	}
+
+	switch len(outcome.Runs) {
+	case 0:
+	case 1:
+		run := outcome.Runs[0]
+		t.FinalOutput = run.FinalOutput
+		t.Transcript = run.Transcript
+		for k, v := range run.Validations {
+			t.Validations[k] = v
+		}
+		t.Session = run.SessionDigest
+		t.ErrorMsg = run.ErrorMsg
+	default:
+		t.Trials = make([]models.TrialTranscript, 0, len(outcome.Runs))
+		for _, run := range outcome.Runs {
+			t.Trials = append(t.Trials, trialTranscript(run))
+		}
+	}
+	return t
+}
+
+func trialTranscript(run models.RunResult) models.TrialTranscript {
+	return models.TrialTranscript{
+		RunNumber:           run.RunNumber,
+		Attempts:            run.Attempts,
+		Prompt:              run.Prompt,
+		Status:              run.Status,
+		DurationMs:          run.DurationMs,
+		DurationUnavailable: run.DurationUnavailable,
+		FinalOutput:         run.FinalOutput,
+		Transcript:          run.Transcript,
+		Validations:         run.Validations,
+		PartialValidations:  run.PartialValidations,
+		Session:             run.SessionDigest,
+		ErrorMsg:            run.ErrorMsg,
 	}
 }

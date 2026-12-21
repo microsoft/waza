@@ -212,3 +212,93 @@ func TestBuildTaskTranscript(t *testing.T) {
 		t.Errorf("FinalOutput = %q, want %q", result.FinalOutput, "Sure, this code...")
 	}
 }
+
+func TestBuildTaskTranscriptSingleRunKeepsLegacyShape(t *testing.T) {
+	tc := &models.TestCase{TestID: "tc-1", DisplayName: "One"}
+	outcome := models.TestOutcome{Status: models.StatusPassed, Runs: []models.RunResult{{
+		RunNumber: 1, Status: models.StatusPassed, FinalOutput: "",
+		Validations: map[string]models.GraderResults{"g": {Name: "g", Passed: true}},
+	}}}
+
+	raw := marshalToMap(t, BuildTaskTranscript(tc, outcome, time.Now()))
+
+	require.NotContains(t, raw, "trials")
+	for _, key := range []string{"final_output", "transcript", "validations", "session"} {
+		require.Contains(t, raw, key)
+	}
+}
+
+func TestBuildTaskTranscriptMultipleRunsKeepsTrialsSeparate(t *testing.T) {
+	tc := &models.TestCase{TestID: "tc-1", DisplayName: "Alternating", Stimulus: models.TaskStimulus{Message: "say hello"}}
+	prompt := "say hello"
+	outcome := models.TestOutcome{
+		Status: models.StatusFailed,
+		Runs: []models.RunResult{
+			{
+				RunNumber: 1, Attempts: 2, Prompt: &prompt, Status: models.StatusFailed, DurationMs: 100,
+				FinalOutput:   "first",
+				Transcript:    []models.TranscriptEvent{{SessionEvent: copilot.SessionEvent{Data: &copilot.AssistantMessageData{Content: "first"}}}},
+				Validations:   map[string]models.GraderResults{"g": {Name: "g", Passed: false, Feedback: "odd trial"}},
+				SessionDigest: models.SessionDigest{Usage: &models.UsageStats{Turns: 1}},
+				ErrorMsg:      "trial one error",
+			},
+			{
+				RunNumber: 2, Attempts: 1, Status: models.StatusError, DurationUnavailable: true,
+				FinalOutput:        "second",
+				PartialValidations: map[string]models.GraderResults{"g": {Name: "g", Passed: true, Feedback: "even trial"}},
+				SessionDigest:      models.SessionDigest{Usage: &models.UsageStats{Turns: 3}},
+			},
+		},
+	}
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	result := BuildTaskTranscript(tc, outcome, start)
+
+	require.Equal(t, models.StatusFailed, result.Status)
+	require.Equal(t, int64(100), result.DurationMs)
+	require.Len(t, result.Trials, 2)
+	first, second := result.Trials[0], result.Trials[1]
+	require.Equal(t, 1, first.RunNumber)
+	require.Equal(t, 2, first.Attempts)
+	require.Equal(t, &prompt, first.Prompt)
+	require.Equal(t, models.StatusFailed, first.Status)
+	require.Equal(t, "first", first.FinalOutput)
+	require.Len(t, first.Transcript, 1)
+	require.False(t, first.Validations["g"].Passed)
+	require.Equal(t, 1, first.Session.Usage.Turns)
+	require.Equal(t, "trial one error", first.ErrorMsg)
+	require.Equal(t, models.StatusError, second.Status)
+	require.True(t, second.DurationUnavailable)
+	require.Equal(t, "second", second.FinalOutput)
+	require.Empty(t, second.Transcript)
+	require.Empty(t, second.Validations)
+	require.True(t, second.PartialValidations["g"].Passed)
+	require.Equal(t, 3, second.Session.Usage.Turns)
+	require.Empty(t, second.ErrorMsg)
+
+	path, err := Write(t.TempDir(), result)
+	require.NoError(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	for _, key := range []string{"final_output", "transcript", "validations", "session", "error_msg"} {
+		require.NotContains(t, raw, key)
+	}
+	require.Contains(t, raw, "trials")
+
+	var decoded models.TaskTranscript
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	again, err := json.MarshalIndent(&decoded, "", "  ")
+	require.NoError(t, err)
+	require.JSONEq(t, string(data), string(again))
+}
+
+func marshalToMap(t *testing.T, tr *models.TaskTranscript) map[string]json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(tr)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	return raw
+}
