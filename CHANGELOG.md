@@ -36,7 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
-- Add rate-table entries for `gpt-5.1-codex-mini`, `gpt-5-nano`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gemini-2.5-flash`, and `gemini-2.5-flash-lite` so dashboard cost calculations do not fall back to their higher-priced parent prefixes. The rate table's effective date shown in the dashboard is now 2026-12-18.
 
 ## [0.42.9] - 2026-12-19
 
