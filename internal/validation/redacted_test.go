@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/stretchr/testify/require"
 )
 
@@ -62,4 +64,46 @@ func TestValidateEvalBytesRedacted(t *testing.T) {
 	require.Equal(t, []string{"/: missing property 'metrics'"},
 		ValidateEvalBytesRedacted([]byte("name: e\nskill: s\nconfig: {executor: mock, model: m, trials_per_task: 1, timeout_seconds: 10}\ntasks: [t.yaml]\n")))
 	require.Equal(t, []string{"/: YAML could not be parsed"}, ValidateEvalBytesRedacted([]byte("name: [secret")))
+}
+
+func TestValidateEvalBytesRedactedUserKeysAcrossRef(t *testing.T) {
+	const base = "name: e\nskill: s\nconfig: {executor: mock, model: m, trials_per_task: 1, timeout_seconds: 10}\nmetrics: [{name: a, weight: 1, threshold: 0.5}]\ntasks: [t.yaml]\n"
+	for name, regex := range map[string]string{
+		"single":  "{SECRET_FIELD: 5}",
+		"grouped": "{SECRET_FIELD: 5, OTHER_SECRET: 6}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			eval := base + "mcp_mocks: [{name: m, tools: {responses: {responses: [{return: 1, match_regex: " + regex + "}]}}}]\n"
+			got := ValidateEvalBytesRedacted([]byte(eval))
+			require.Equal(t, []string{"/mcp_mocks/0/tools/*/responses/0/match_regex/*: got number, want string"}, got,
+				"raw: %v", ValidateEvalBytes([]byte(eval)))
+		})
+	}
+}
+
+func TestValidateEvalBytesRedactedSortsViolations(t *testing.T) {
+	eval := []byte("name: []\nskill: []\nconfig: []\nmetrics: []\ntasks: []\n")
+	first := ValidateEvalBytesRedacted(eval)
+	require.Greater(t, len(first), 1)
+	require.IsNonDecreasing(t, first)
+	for range 20 {
+		require.Equal(t, first, ValidateEvalBytesRedacted(eval))
+	}
+}
+
+func TestRedactedReasonAllowlistOmitsInstanceValues(t *testing.T) {
+	const sentinel = "secret-sentinel"
+	for _, k := range []jsonschema.ErrorKind{
+		&kind.Enum{Got: sentinel, Want: []any{"a", "b"}},
+		&kind.Enum{Got: sentinel, Want: []any{"a"}},
+		&kind.Const{Got: sentinel, Want: "a"},
+		&kind.UniqueItems{Duplicates: [2]int{0, 1}},
+	} {
+		reason := redactedReason(k)
+		require.NotEmpty(t, reason)
+		require.NotContains(t, reason, sentinel)
+	}
+	got := ValidateEvalBytesRedacted([]byte("name: e\nskill: s\nconfig: {executor: " + sentinel + ", model: m, trials_per_task: 1, timeout_seconds: 10}\nmetrics: [{name: a, weight: 1, threshold: 0.5}]\ntasks: [t.yaml]\n"))
+	require.NotEmpty(t, got)
+	require.NotContains(t, strings.Join(got, "\n"), sentinel)
 }

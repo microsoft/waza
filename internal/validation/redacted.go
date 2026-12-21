@@ -47,6 +47,8 @@ func validateYAMLBytesRedacted(schema *jsonschema.Schema, data []byte) []string 
 	}
 	var out []string
 	collectRedacted(ve, nil, nil, &out, map[string]bool{})
+	// Validator traversal follows map order, so sort for stable reports.
+	slices.Sort(out)
 	return out
 }
 
