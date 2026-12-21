@@ -57,3 +57,22 @@ func TestPrintModelComparisonKeepsFractionalRequests(t *testing.T) {
 	assert.Regexp(t, `(?m)claude-haiku-4\.5 .* 0\.33$`, out)
 	assert.Regexp(t, `(?m)gpt-4\.1-mini .* 0\.001$`, out)
 }
+
+// The per-model Requests column is an API request count (an SDK int64), while
+// Premium Requests is the fractional premium cost, so they format differently.
+func TestPrintUsageSummaryPerModelRequestsAreCounts(t *testing.T) {
+	var out bytes.Buffer
+	printUsageSummary(&out, &models.UsageStats{
+		PremiumRequests: 0.33,
+		ModelMetrics: map[string]models.ModelUsage{
+			"claude-haiku-4.5": {InputTokens: 100, OutputTokens: 50, RequestCount: 3, RequestCost: 0.33},
+			"gpt-4.1":          {InputTokens: 200, OutputTokens: 80, RequestCount: 3, RequestCost: 0},
+		},
+	})
+	text := out.String()
+
+	assert.Regexp(t, `(?m)^  Premium Requests: +0\.33$`, text)
+	assert.Regexp(t, `(?m)^  claude-haiku-4\.5 +100 +50 +3 +n/a$`, text)
+	assert.Regexp(t, `(?m)^  gpt-4\.1 +200 +80 +3 +n/a$`, text)
+	assert.NotRegexp(t, `(?m)^  (claude-haiku-4\.5|gpt-4\.1) .* 0(\.33)? +n/a$`, text)
+}
