@@ -27,6 +27,10 @@ type fakeCollector struct {
 	status []int
 }
 
+// abortAfterRead stores the body, then drops the connection, so the client
+// retries an event the collector already accepted.
+const abortAfterRead = -1
+
 func newFakeCollector(t *testing.T, status ...int) *fakeCollector {
 	t.Helper()
 	fc := &fakeCollector{status: status}
@@ -39,6 +43,9 @@ func newFakeCollector(t *testing.T, status ...int) *fakeCollector {
 			code, fc.status = fc.status[0], fc.status[1:]
 		}
 		fc.mu.Unlock()
+		if code == abortAfterRead {
+			panic(http.ErrAbortHandler)
+		}
 		w.WriteHeader(code)
 	}))
 	t.Cleanup(fc.server.Close)

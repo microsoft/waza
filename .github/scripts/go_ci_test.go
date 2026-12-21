@@ -1558,10 +1558,10 @@ func checkFastGate(source []byte) error {
 	gate := workflow.Jobs["fast-gate"]
 	affected := workflow.Jobs["affected-tests"]
 	if affected.If != goFastTier+" && "+goValidationIf || affected.RunsOn != "${{ matrix.os }}" ||
-		!reflect.DeepEqual(affected.Needs, []string{"pr-scope"}) ||
+		!reflect.DeepEqual(affected.Needs, []string{"pr-scope", "fixture-eol"}) ||
 		!reflect.DeepEqual(affected.Strategy.Matrix.OS, []string{"ubuntu-latest", "windows-latest"}) ||
 		affected.Strategy.FailFast == nil || *affected.Strategy.FailFast {
-		return fmt.Errorf("affected tests must run only on the fast tier on both platforms after the PR plan")
+		return fmt.Errorf("affected tests must run only on the fast tier on both platforms after the PR plan and fixture check")
 	}
 	if gate.Name != "${{ "+goFastTier+" && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}" ||
 		gate.If != "${{ "+goNotCancelled+" && "+goFastTier+" && "+goValidationIf+" }}" ||
@@ -1828,6 +1828,31 @@ func checkCanonicalGoWorkflow(source []byte) error {
 
 func ordinaryToleratesFailure(node yaml.Node) bool {
 	return node.Kind != 0 && (node.Tag != "!!bool" || !strings.EqualFold(node.Value, "false"))
+}
+
+func TestGoFixtureCheckoutGate(t *testing.T) {
+	var workflow struct {
+		Jobs map[string]releaseJob
+	}
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "go-ci.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	gate := workflow.Jobs["fixture-eol"]
+	if gate.If != goValidationIf || gate.RunsOn != "ubuntu-latest" || gate.ContinueOnError {
+		t.Fatal("fixture checkout bytes must be validated on Linux in both tiers")
+	}
+	for _, script := range []string{"check-fixture-eol.py", "check-fixture-eol-test.py"} {
+		if !slices.ContainsFunc(gate.Steps, func(step releaseStep) bool {
+			return step.Run == "python3 .github/scripts/"+script && step.If == "" && !step.ContinueOnError
+		}) {
+			t.Errorf("fixture checkout gate must run %s without tolerating failure", script)
+		}
+	}
+	for _, job := range []string{"build-and-test-windows", "windows-test-shards", "affected-tests"} {
+		if !slices.Contains(workflow.Jobs[job].Needs, "fixture-eol") {
+			t.Errorf("%s must wait for fixture checkout validation", job)
+		}
+	}
 }
 
 func TestCanonicalGoWorkflow(t *testing.T) {

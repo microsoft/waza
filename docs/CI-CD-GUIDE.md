@@ -102,6 +102,16 @@ actual workflow sources. Shard and lint failure-handling checks use
 
 ### Fast PR tier and the full suite at merge-lane admission
 
+Before Windows Go tests start in either tier, the Linux **Fixture checkout
+bytes** job checks the tested tree's Git index. All tracked files in a
+`testdata/` directory must resolve to `eol=lf` (normally set with
+`text eol=lf`) or `text` unset by `-text` for bytes Git must never normalize.
+Use a directory or file rule rather than a repository-wide `testdata` default.
+For byte-compared inputs outside `testdata/`, register the paths in
+[the checker](../.github/scripts/check-fixture-eol.py) as well as in
+`.gitattributes`. Stage the policy and fixtures, then run
+`python3 .github/scripts/check-fixture-eol.py` locally.
+
 PR pushes without `ci:full-suite` use
 the interim fast tier; merge-lane admission selects the full sharded suite for
 the merging head. The `WAZA_MERGE_QUEUE_ACTIVE` rollout gate in #1339 applies to the future
@@ -300,11 +310,32 @@ merge do not fail an unattested PR. Any attestation from a non-writer fails
 the job, even beside a valid writer attestation, until a maintainer deletes
 it. Malformed or conflicting attestations and a wrong-head triggering comment
 also fail.
-The reviewer fetches the target without checking it out and rejects patches
-over 96 KiB or LFS pointer changes. An incomplete review and a review with
-blocking findings are distinct nonpassing artifacts. The reviewer accepts one
-tool-free response: a single answer message, or commentary chunks of one API
-request ending in its final answer. See the
+The reviewer fetches the target without checking it out. Its only input is
+the test-merge patch with each changed function as context
+(`--function-context`), so guards and early returns between hunks are
+visible. Git reads attributes from the empty tree rather than the checkout,
+so no repository content beyond the bound commits and the snapshot script
+whose blob the publisher pins can change the patch bytes; runner state such
+as the Git version is outside that pin. A whole-function patch over 96 KiB
+falls back, with a notice, to the 3-line-context patch. If that is still over
+96 KiB and the PR changes `package-lock.json`, `npm-shrinkwrap.json` or
+`go.sum`, those files' hunks are replaced by a `waza-lockfile-summary-v1`
+section built from the base and test-merge blobs. Each record is JSON: every
+changed lockfile value, with conventional registry tarball URLs shown as
+their host and integrity truncated. `!` records flag a non-conventional or
+re-hosted resolved URL, missing integrity, an integrity change without a
+version or URL change, a new install script, a file mode change, and a
+changed `go.sum` hash for one module version. A patch still over 96 KiB, or a
+lockfile that cannot be summarized (npm lockfile v1, an unrecognized or
+duplicated `go.sum` line), fails the job with an `Independent review
+oversize` error. That route is to split the PR into a
+[stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
+lane stays limited to CODEOWNERS paths. The published check for that attempt
+still reads "No eligible verdict"; the run link shows the oversize error. The
+reviewer rejects LFS pointer changes. An incomplete review and a
+review with blocking findings are distinct nonpassing artifacts. The reviewer
+accepts one tool-free response: a single answer message, or commentary chunks
+of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
@@ -874,16 +905,22 @@ Waza Issue Intake Triage and Waza Release Planner use Copilot with
 `model: router`. Triage handles new and reopened issues and supports manual
 review by issue number. It adds only allowed intake labels and hands changed
 issues to the planner with an Actions dispatch. The planner accepts focused
-dispatches and sweeps the repository daily. Agent jobs read; separate
+dispatches and sweeps the repository daily. The planner runs one batch at a
+time and queues up to 100 pending runs without replacing an earlier dispatch.
+Focused batches can omit `releases` when there are no release summaries;
+assigning a version still requires its summary. Agent jobs read; separate
 threat-gated jobs validate proposals before writing.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
-of every open issue and review at most eight implementation issues in issue-number
-order. Each rotation cycle ends at the highest issue open when it began, then
-wraps, so new intake cannot starve older issues. Members of open release milestones
-without a current verification take up to six cohort slots first; the rest follow
-the rotation, so a nine-member release can become ready in two sweeps. Selected evidence over 8,000 bytes
+of every open issue and review at most eight implementation issues. Members of
+open release milestones without current verification take up to six slots
+first. Unlabeled issues above the rotation ceiling, without a `release:`
+label, take the next slots. They follow a separate intake cursor, which is
+stored as an optional third cursor number and resets whenever the ceiling changes,
+so later sweeps reach later intake and a missed focused dispatch is recovered.
+At least one slot stays available for the issue-number rotation, which wraps after
+reaching the highest issue open when the cycle began. Selected evidence over 8,000 bytes
 drops its comments, and that issue keeps its state unverified while the rotation
 advances. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
@@ -1051,6 +1088,19 @@ America/New_York daily. Verify one hosted preview before setting
 workflow never edits the issue body. Retire the app writer after the first
 verified write; unset the variable to stop writes.
 Compile with `gh aw compile waza-standup --strict` using v1.4.8.
+
+### Error triage
+
+[Waza Error Triage](../.github/workflows/waza-error-triage.md) proposes at
+most one issue per run, weekly or on manual dispatch, for a recurring user-error group. It stays off until
+`WAZA_ERROR_GROUPS_URL` names the collector's snapshot. Verify a hosted preview
+in the run summary before setting `WAZA_ERROR_TRIAGE_WRITES=true`; see
+[Error triage plan 1.0 and workflow](USAGE-TELEMETRY.md#error-triage-plan-10-and-workflow).
+Compile with `gh aw compile waza-error-triage --strict` using v1.4.8.
+`TestErrorTriageLockKeepsTheAgentReadOnlyAndWritesGated` pins the compiled
+lock's activation gate, permissions, agent launch scripts (by SHA-256) and tools in every job, safe outputs and their inputs,
+and the issue-writing job's exact steps, action revisions and inputs, job settings and variables, so a gh-aw upgrade that changes them
+fails until a reviewer updates the test.
 
 ## PR completeness gate
 
