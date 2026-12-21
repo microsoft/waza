@@ -5,6 +5,7 @@ const helperFile = "/e2e/rejecting-copilot-cli.ts";
 const runnerFile = "/e2e/runner-negotiation.spec.ts";
 const startupTitle = "Copilot profile validates offline and reports guarded native startup without inference";
 const guardKey = "COPILOT_CLI_PATH";
+const dedicatedKey = "WAZA_E2E_REJECTING_COPILOT_CLI_PATH";
 const fallback = "/usr/bin/false";
 const childModules = new Set(["child_process", "node:child_process"]);
 const childMethods = new Set(["exec", "execSync", "execFile", "execFileSync", "fork", "spawn", "spawnSync"]);
@@ -45,6 +46,16 @@ function propertyName(name) {
 function memberName(node) {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
   if (ts.isElementAccessExpression(node)) return literal(node.argumentExpression);
+}
+
+function dedicatedEnvReference(node) {
+  if (memberName(node) !== dedicatedKey) return false;
+  const env = unwrap(node.expression);
+  if (memberName(env) !== "env") return false;
+  const owner = unwrap(env.expression);
+  return (ts.isIdentifier(owner) && owner.text === "process") ||
+    (memberName(owner) === "process" && ts.isIdentifier(unwrap(owner.expression)) &&
+      unwrap(owner.expression).text === "globalThis");
 }
 
 function importBinding(symbol) {
@@ -131,10 +142,8 @@ function verifyHelper(source, checker) {
   const dedicated = constants.get("dedicatedPath");
   const reject = constants.get("rejectingCopilotCLIPath");
   const start = constants.get("startupRejectingCopilotCLIPath");
-  const guard = dedicated?.initializer;
-  if (!guard || !ts.isPropertyAccessExpression(guard) || guard.name.text !== "WAZA_E2E_REJECTING_COPILOT_CLI_PATH" ||
-      !ts.isPropertyAccessExpression(guard.expression) || guard.expression.name.text !== "env" ||
-      guard.expression.expression.getText() !== "process") fail(dedicated ?? source, "missing dedicated tripwire binding");
+  const guard = unwrap(dedicated?.initializer);
+  if (!guard || !dedicatedEnvReference(guard)) fail(dedicated ?? source, "missing dedicated tripwire binding");
   const rejectValue = reject?.initializer;
   if (!rejectValue || !ts.isBinaryExpression(rejectValue) || rejectValue.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken ||
       !isBinding(rejectValue.left, dedicated.name, checker) || literal(rejectValue.right) !== fallback) {
@@ -146,21 +155,26 @@ function verifyHelper(source, checker) {
   for (const [name, path] of [["tripwireChildEnv", reject], ["startupRejectingChildEnv", start]]) {
     const fn = functions.get(name);
     const value = fn && readKey(oneReturn(fn), guardKey);
-    if (!value || value === unknown || !exported(fn) || !isBinding(value, path.name, checker)) {
+    if (!value || value === unknown || !exported(fn) || fn.asteriskToken ||
+        hasModifier(fn, ts.SyntaxKind.AsyncKeyword) || !isBinding(value, path.name, checker)) {
       fail(fn ?? source, `${name} must return its matching effective ${guardKey}`);
     }
   }
-  return { functions, start };
+  return { functions, start, guard };
 }
 
 function exported(node) {
-  return node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+  return hasModifier(node, ts.SyntaxKind.ExportKeyword);
+}
+
+function hasModifier(node, kind) {
+  return node.modifiers?.some((modifier) => modifier.kind === kind);
 }
 
 function makeProgram(sources) {
   const files = new Map(Object.entries(sources).map(([name, text]) =>
     [name, ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)]));
-  return ts.createProgram([...files.keys()], { noLib: true, noResolve: true, types: [] }, {
+  return ts.createProgram([...files.keys()], { allowJs: true, noLib: true, noResolve: true, types: [] }, {
     getSourceFile: (name) => files.get(name),
     getDefaultLibFileName: () => "",
     writeFile: () => { throw new Error("runtime-guard checker must not emit sources"); },
@@ -184,9 +198,9 @@ function checkRuntimeGuard(sources) {
   const checker = program.getTypeChecker();
   const helper = program.getSourceFile(helperFile);
   if (!helper) throw new Error(`missing ${helperFile}`);
-  const { functions, start } = verifyHelper(helper, checker);
+  const verified = verifyHelper(helper, checker);
   const inventory = { launches: 0, startup: 0 };
-  for (const file of program.getSourceFiles()) inspectFile(file, checker, functions, start, inventory);
+  for (const file of program.getSourceFiles()) inspectFile(file, checker, verified, inventory);
   return inventory;
 }
 
@@ -199,7 +213,22 @@ function directCall(reference) {
   return node.parent;
 }
 
-function inspectFile(file, checker, helperFunctions, start, inventory) {
+function checkModuleAccess(node, checker) {
+  if (ts.isCallExpression(node) && node.arguments.some((arg) => childModules.has(literal(arg)))) {
+    fail(node, "use a static import for guarded child-process bindings");
+  }
+  if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) &&
+      childModules.has(literal(node.moduleReference.expression))) fail(node, "use a static ES import for child processes");
+  if (ts.isExportDeclaration(node) && childModules.has(literal(node.moduleSpecifier))) {
+    fail(node, "child-process bindings must not be re-exported");
+  }
+  if (ts.isExportSpecifier(node) && !node.isTypeOnly && !node.parent.parent.isTypeOnly &&
+      childModules.has(importBinding(checker.getExportSpecifierLocalTargetSymbol(node))?.module)) {
+    fail(node, "child-process bindings must not be re-exported");
+  }
+}
+
+function inspectFile(file, checker, verified, inventory) {
   const symbol = (node) => bindingSymbol(unwrap(node), checker);
   const binding = (node) => importBinding(symbol(node));
   const runner = file.fileName === runnerFile;
@@ -221,18 +250,15 @@ function inspectFile(file, checker, helperFunctions, start, inventory) {
       wrapper = node;
     }
   });
-  const parameter = wrapper?.parameters[0]?.name;
+  const firstParameter = wrapper?.parameters[0];
+  if (wrapper && (!firstParameter || firstParameter.dotDotDotToken || !ts.isIdentifier(firstParameter.name))) {
+    fail(wrapper, "startServer must have a named non-rest env parameter");
+  }
+  const parameter = firstParameter?.name;
   walk(file, (node) => {
-    if (ts.isCallExpression(node) && childModules.has(literal(node.arguments[0]))) {
-      const callee = unwrap(node.expression);
-      if (callee.kind === ts.SyntaxKind.ImportKeyword || callee.getText() === "require") {
-        fail(node, "use a static import for guarded child-process bindings");
-      }
-    }
-    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) &&
-        childModules.has(literal(node.moduleReference.expression))) fail(node, "use a static ES import for child processes");
-    if (ts.isExportDeclaration(node) && childModules.has(literal(node.moduleSpecifier))) {
-      fail(node, "child-process bindings must not be re-exported");
+    checkModuleAccess(node, checker);
+    if (node !== verified.guard && dedicatedEnvReference(node)) {
+      fail(node, "only the guard helper may access the dedicated tripwire environment key");
     }
     if (!ts.isIdentifier(node)) return;
     if (node !== parameter && isBinding(node, parameter, checker)) parameterUses++;
@@ -263,8 +289,8 @@ function inspectFile(file, checker, helperFunctions, start, inventory) {
     if (file.fileName === helperFile && method === "spawn" && call.arguments.length === 1) {
       const command = call.arguments[0];
       const assertion = literal(command) === fallback ? "assertRejectingCopilotCLI" :
-        isBinding(command, start.name, checker) ? "assertStartupRejectingCopilotCLI" : undefined;
-      if (assertion && inScope(call, (parent) => parent === helperFunctions.get(assertion))) return;
+        isBinding(command, verified.start.name, checker) ? "assertStartupRejectingCopilotCLI" : undefined;
+      if (assertion && inScope(call, (parent) => parent === verified.functions.get(assertion))) return;
     }
     const env = optionsEnv(call, method);
     if (wrapper && inScope(call, (parent) => parent === wrapper)) {

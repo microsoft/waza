@@ -105,6 +105,47 @@ test("child-process bindings cannot escape direct checks or be confused with ano
   assert.throws(() => scan(`{ const tripwireChildEnv = fake; ${wrap(safe)} }`), unguarded);
 });
 
+test("JavaScript roots go through the same guard check as TypeScript roots", () => {
+  for (const ext of ["js", "jsx", "mjs", "cjs"]) {
+    const path = `/e2e/control.spec.${ext}`;
+    assert.throws(() => scan(wrap("env: otherEnv"), helper, path), unguarded);
+    assert.equal(scan(wrap(safe), helper, path).launches, 1);
+  }
+});
+
+test("only synchronous environment helpers return a proven object", () => {
+  for (const form of ["async function ", "function* "]) {
+    for (const name of ["tripwireChildEnv", "startupRejectingChildEnv"]) {
+      const decl = `function ${name}`;
+      assert.ok(helper.includes(decl));
+      assert.throws(() => scan(wrap(safe), helper.replace(decl, form + name)), /must return its matching effective/);
+    }
+  }
+});
+
+test("the dedicated environment key belongs to the guard helper", () => {
+  const key = "WAZA_E2E_REJECTING_COPILOT_CLI_PATH";
+  for (const expression of [`delete process.env.${key}`, `globalThis.process.env["${key}"] = undefined`]) {
+    assert.throws(() => scan(`${expression};`, helper, "/playwright.config.ts"), /dedicated tripwire environment key/);
+  }
+});
+
+test("runner forwarding requires a normal named first parameter", () => {
+  const body = "spawn(binary, [], { env });";
+  const run = (param) => scan(
+    `function startServer(${param}) { ${body} } startServer(tripwireChildEnv());`, helper, runnerFile,
+  );
+  assert.throws(() => run("...env"), /named non-rest env parameter/);
+  assert.equal(run("env").launches, 1);
+});
+
+test("child-process bindings cannot be re-exported or obtained from dynamic loaders", () => {
+  assert.throws(() => scan("export { spawn as launch };"), /must not be re-exported/);
+  assert.throws(() => scan('const load = process.getBuiltinModule; load("node:child_process");'), /static import/);
+  assert.throws(() => scan('const load = require; load("child_process");'), /static import/);
+  assert.equal(scan('const other = () => {}; other("node:path");').launches, 0);
+});
+
 test("real dashboard sources retain the guard, including the dedicated startup server", () => {
   const sources = { "/playwright.config.ts": read("/playwright.config.ts") };
   for (const entry of readdirSync(new URL("e2e/", web), { recursive: true, withFileTypes: true })) {
