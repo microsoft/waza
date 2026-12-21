@@ -713,15 +713,16 @@ type PairQuality struct {
 
 // SkillImpactTrialSummary counts pairs; absent quality is never reported as zero.
 type SkillImpactTrialSummary struct {
-	Tasks              int                      `json:"tasks,omitempty"`
-	PlannedPairs       int                      `json:"planned_pairs"`
-	CompletePairs      int                      `json:"complete_pairs"`
-	IncompletePairs    int                      `json:"incomplete_pairs"`
-	ErrorPairs         int                      `json:"error_pairs"`
-	MismatchedPairs    int                      `json:"mismatched_pairs"`
-	Quality            *PairedQualitySummary    `json:"quality,omitempty"`
-	QualityUnavailable string                   `json:"quality_unavailable,omitempty"`
-	Efficiency         *PairedEfficiencySummary `json:"efficiency,omitempty"`
+	Tasks              int                   `json:"tasks,omitempty"`
+	PlannedPairs       int                   `json:"planned_pairs"`
+	CompletePairs      int                   `json:"complete_pairs"`
+	IncompletePairs    int                   `json:"incomplete_pairs"`
+	ErrorPairs         int                   `json:"error_pairs"`
+	MismatchedPairs    int                   `json:"mismatched_pairs"`
+	Quality            *PairedQualitySummary `json:"quality,omitempty"`
+	QualityUnavailable string                `json:"quality_unavailable,omitempty"`
+	// Efficiency summarizes complete pairs' efficiency deltas (#1170).
+	Efficiency *PairedEfficiencySummary `json:"efficiency,omitempty"`
 }
 
 // PairedEfficiencySummary lists measures that no pair could compare in Unavailable.
