@@ -2444,12 +2444,12 @@
     {
       "file": "internal/harborimport/grade.go",
       "function": "gradeTrialResults",
-      "complexity": 24
+      "complexity": 18
     },
     {
       "file": "internal/harborimport/grade.go",
       "function": "hostSupport",
-      "complexity": 20
+      "complexity": 16
     },
     {
       "file": "internal/harborimport/grade.go",

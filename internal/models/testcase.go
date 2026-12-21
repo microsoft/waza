@@ -279,12 +279,8 @@ type BehaviorRules struct {
 
 // HasRules reports whether any behavioral constraint is configured.
 func (b BehaviorRules) HasRules() bool {
-	return b.MaxToolInvocations > 0 ||
-		b.MaxRounds > 0 ||
-		b.MaxTokens > 0 ||
-		b.MaxResponseTimeMs > 0 ||
-		len(b.MustUseTool) > 0 ||
-		len(b.ForbidTool) > 0
+	return b.MaxToolInvocations > 0 || b.MaxRounds > 0 || b.MaxTokens > 0 ||
+		b.MaxResponseTimeMs > 0 || len(b.MustUseTool) > 0 || len(b.ForbidTool) > 0
 }
 
 // ValidatorInline is a validator embedded in a test case

@@ -221,6 +221,7 @@ func TestRunAllRejectsPairwiseExpectationNameCollisionBeforeCreatingGraders(t *t
 		{name: "_output_contains", expectation: models.TaskExpectation{MustInclude: []string{"required"}}},
 		{name: "_output_not_contains", expectation: models.TaskExpectation{MustExclude: []string{"forbidden"}}},
 		{name: "_output_contains_any", expectation: models.TaskExpectation{MayInclude: []string{"accepted"}}},
+		{name: "_behavior", expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxRounds: 1}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -429,93 +430,47 @@ func TestEvaluateExpectations_Combined(t *testing.T) {
 	assert.True(t, results["_output_contains_any"].Passed)
 }
 
-func TestEvaluateExpectations_Behavior(t *testing.T) {
-	t.Run("repro issue 1467 required_tools grep fails when unused", func(t *testing.T) {
-		tc := &models.TestCase{
-			TestID: "expected-behavior",
-			Expectation: models.TaskExpectation{
-				BehaviorRules: models.BehaviorRules{
-					MustUseTool:        []string{"grep"},
-					MaxToolInvocations: 0,
-				},
-			},
-		}
-		gCtx := &Context{
-			Output:  "hello",
-			Session: &models.SessionDigest{ToolCallCount: 0, ToolsUsed: nil},
-		}
-		results, err := RunAll(context.Background(), nil, tc, gCtx, "", "", false)
-		require.NoError(t, err)
-		r, ok := results["_behavior"]
-		require.True(t, ok, "expected _behavior validation result")
-		assert.Equal(t, models.GraderKindBehavior, r.Type)
-		assert.False(t, r.Passed)
-		assert.Equal(t, 0.0, r.Score)
-		assert.Equal(t, 1.0, r.Weight)
-		assert.Contains(t, r.Feedback, "Required tool not used: grep")
-	})
+func TestRunAllBehaviorExpectations(t *testing.T) {
+	for _, tt := range []struct {
+		name, failure string
+		rules         models.BehaviorRules
+		usage         *models.UsageStats
+		timing        bool
+	}{
+		{name: "missing required grep", failure: "Required tool not used: grep", rules: models.BehaviorRules{MustUseTool: []string{"grep"}}},
+		{name: "iteration limit exceeded", failure: "Iteration count 4 exceeds max allowed 2", rules: models.BehaviorRules{MaxRounds: 2}, usage: &models.UsageStats{Turns: 4}},
+		{name: "missing tokens", failure: "Token usage unavailable", rules: models.BehaviorRules{MaxTokens: 1}},
+		{name: "missing iterations", failure: "Iteration count unavailable", rules: models.BehaviorRules{MaxRounds: 1}},
+		{name: "missing duration", failure: "Duration unavailable", rules: models.BehaviorRules{MaxResponseTimeMs: 1}},
+		{name: "recorded zero", rules: models.BehaviorRules{MaxTokens: 1, MaxRounds: 1, MaxResponseTimeMs: 1}, usage: &models.UsageStats{}, timing: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc := &models.TestCase{Expectation: models.TaskExpectation{BehaviorRules: tt.rules}}
+			gCtx := &Context{Session: &models.SessionDigest{Usage: tt.usage}, DurationPresent: tt.timing}
+			results, err := RunAll(t.Context(), nil, tc, gCtx, "", "", false)
+			require.NoError(t, err)
+			require.Contains(t, results, "_behavior")
+			result := results["_behavior"]
+			require.Equal(t, models.GraderKindBehavior, result.Type)
+			require.Equal(t, 1.0, result.Weight)
+			require.Equal(t, tt.failure == "", result.Passed)
+			require.Equal(t, boolToFloat(tt.failure == ""), result.Score)
+			if tt.failure != "" {
+				require.Contains(t, result.Feedback, tt.failure)
+			}
+		})
+	}
+}
 
-	t.Run("passes when all behavior constraints are satisfied", func(t *testing.T) {
-		tc := &models.TestCase{
-			Expectation: models.TaskExpectation{
-				BehaviorRules: models.BehaviorRules{
-					MaxToolInvocations: 3,
-					MaxRounds:          2,
-					MaxTokens:          1000,
-					MaxResponseTimeMs:  30000,
-					MustUseTool:        []string{"grep"},
-					ForbidTool:         []string{"rm"},
-				},
-			},
-		}
-		gCtx := &Context{
-			DurationMS: 500,
-			Session: &models.SessionDigest{
-				ToolCallCount: 2,
-				ToolsUsed:     []string{"grep", "read"},
-				Usage: &models.UsageStats{
-					InputTokens:  200,
-					OutputTokens: 300,
-					Turns:        2,
-				},
-			},
-		}
-		results, err := RunAll(context.Background(), nil, tc, gCtx, "", "", false)
-		require.NoError(t, err)
-		r, ok := results["_behavior"]
-		require.True(t, ok)
-		assert.True(t, r.Passed)
-		assert.Equal(t, 1.0, r.Score)
-	})
-
-	t.Run("fails when max_iterations exceeded", func(t *testing.T) {
-		tc := &models.TestCase{
-			Expectation: models.TaskExpectation{
-				BehaviorRules: models.BehaviorRules{
-					MaxRounds: 2,
-				},
-			},
-		}
-		gCtx := &Context{
-			Session: &models.SessionDigest{
-				Usage: &models.UsageStats{Turns: 4},
-			},
-		}
-		results, err := RunAll(context.Background(), nil, tc, gCtx, "", "", false)
-		require.NoError(t, err)
-		r, ok := results["_behavior"]
-		require.True(t, ok)
-		assert.False(t, r.Passed)
-		assert.Equal(t, 0.0, r.Score)
-		assert.Contains(t, r.Feedback, "Iteration count 4 exceeds max allowed 2")
-	})
-
-	t.Run("skipped when no behavior rules are set", func(t *testing.T) {
-		tc := &models.TestCase{}
-		gCtx := &Context{Session: &models.SessionDigest{}}
-		results, err := RunAll(context.Background(), nil, tc, gCtx, "", "", false)
-		require.NoError(t, err)
-		_, ok := results["_behavior"]
-		assert.False(t, ok)
-	})
+func TestRunAllBehaviorPropagatesCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	tc := &models.TestCase{Expectation: models.TaskExpectation{MustInclude: []string{"ok"}, BehaviorRules: models.BehaviorRules{MaxRounds: 1}}}
+	results, err := RunAll(ctx, nil, tc, &Context{Output: "ok"}, "", "", false)
+	require.ErrorIs(t, err, context.Canceled)
+	var runErr *RunError
+	require.ErrorAs(t, err, &runErr)
+	require.Equal(t, models.GraderKindBehavior, runErr.Kind)
+	require.Len(t, results, 1)
+	require.True(t, results["_output_contains"].Passed)
 }

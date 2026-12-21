@@ -82,6 +82,26 @@ func TestExportExampleGolden(t *testing.T) {
 	require.ErrorContains(t, err, "must not exist")
 }
 
+func TestExportDefersBehaviorOnlyExpectations(t *testing.T) {
+	dir := t.TempDir()
+	eval := filepath.Join(dir, "eval.yaml")
+	require.NoError(t, os.WriteFile(eval, []byte("name: example\nconfig: {executor: mock, trials_per_task: 1, timeout_seconds: 30}\ntasks: [task.yaml]\n"), 0o600))
+	task := "id: behavior\nname: behavior\ninputs: {prompt: do work}\nexpected:\n  behavior: {max_iterations: 2}\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte(task), 0o600))
+	out := filepath.Join(dir, "out")
+	_, err := Export(eval, Options{OutDir: out, VerifierBinary: testBinary(t)})
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(out, "behavior", MetadataFile))
+	require.NoError(t, err)
+	var meta Metadata
+	require.NoError(t, json.Unmarshal(data, &meta))
+	require.Len(t, meta.DeferredGraders, 1)
+	require.Equal(t, map[string]any{
+		"name": "_expectations", "type": "expectations",
+		"config": map[string]any{"behavior_rules": map[string]any{"max_rounds": float64(2)}},
+	}, meta.DeferredGraders[0].Grader)
+}
+
 func TestExportDefersOutputAndRejectsUnsafeInputs(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "tasks")
 	_, err := Export(filepath.Join(examplePath(), "eval.yaml"), Options{OutDir: out, VerifierBinary: testBinary(t)})
