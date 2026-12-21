@@ -117,7 +117,8 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
   `unavailable` map of measure to reason. The per-task trial `summary` gains
   `efficiency` with per-measure `unit`, `source`, `pairs`, `unavailable`, means,
   `mean_delta`, optional `delta_std_dev` and `relative_mean_delta`, plus a list of
-  measures no pair could compare.
+  measures no pair could compare. Top-level `skill_impact_summary` gains the same
+  `efficiency` shape, counting all pairs and weighting task means equally.
 - Measures are actor-session `input_tokens`, `output_tokens`, provider-reported
   `ai_credits`, `duration_ms`, `tool_calls` and `tool_errors`. Unavailable and
   non-comparable values are omitted with a reason, never written as zero, and cost

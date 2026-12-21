@@ -2774,7 +2774,7 @@ Each complete pair (including pairwise-judged tasks) also records `efficiency`: 
 | `tool_calls` | calls | `session_digest.tool_call_count` | none |
 | `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count) |
 
-Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. Efficiency never changes quality scores, verdicts or exit codes.
+Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. `skill_impact_summary.efficiency` has the same shape: `pairs` and `unavailable` count every task's pairs, while means, deltas and SD weight each task's means equally. The console prints an `efficiency:` line under each `trials:` line and under `Paired trials`, giving each measure's mean delta and relative change and naming unavailable measures. Efficiency never changes quality scores, verdicts or exit codes.
 
 ### prompt Grader with Pairwise Mode
 

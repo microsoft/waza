@@ -1,7 +1,9 @@
 package orchestration
 
 import (
+	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/models"
@@ -66,7 +68,7 @@ func TestPairEfficiency_UnavailableReasons(t *testing.T) {
 	}
 }
 
-func TestSkillImpactEfficiency_TaskSummary(t *testing.T) {
+func TestSkillImpactEfficiency_TaskAndEvalSummaries(t *testing.T) {
 	c1, c2 := effRun(100, 10, 1000, nil, 1, false), effRun(300, 10, 1000, nil, 1, false)
 	c2.RunNumber = 2
 	b1, b2 := effRun(200, 10, 1000, nil, 1, false), effRun(200, 10, 1000, nil, 1, false)
@@ -84,4 +86,21 @@ func TestSkillImpactEfficiency_TaskSummary(t *testing.T) {
 	assert.InDelta(t, 141.42, *in.DeltaStdDev, 0.01)
 	assert.Equal(t, "tokens", in.Unit)
 	assert.Equal(t, []string{"ai_credits"}, task.Unavailable)
+
+	eval := merged.SkillImpactSummary.Efficiency
+	require.NotNil(t, eval)
+	in = eval.Measures["input_tokens"]
+	assert.Equal(t, 3, in.Pairs)
+	assert.Equal(t, -50.0, in.MeanDelta, "mean of task means (0 and -100), not of 3 pairs")
+	assert.Equal(t, 3, eval.Measures["tool_calls"].Pairs)
+
+	var out bytes.Buffer
+	printTrialSummary(&out, "    trials", merged.TestOutcomes[0].SkillImpact.Trials)
+	printTrialSummary(&out, "Paired trials", &models.SkillImpactTrials{Summary: *merged.SkillImpactSummary})
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	require.Len(t, lines, 4)
+	assert.True(t, strings.HasPrefix(lines[0], "    trials: 2/2 pairs complete"), lines[0])
+	assert.Equal(t, "    efficiency: input_tokens Δ +0 (+0.0%) · output_tokens Δ +0 (+0.0%) · duration_ms Δ +0 (+0.0%) · tool_calls Δ +0 (+0.0%) · tool_errors Δ +0 · ai_credits unavailable", lines[1])
+	assert.True(t, strings.HasPrefix(lines[2], "Paired trials: 3/4 pairs complete (1 incomplete"), lines[2])
+	assert.Equal(t, "efficiency: input_tokens Δ -50 (-28.6%) · output_tokens Δ +0 (+0.0%) · duration_ms Δ +0 (+0.0%) · tool_calls Δ +0 (+0.0%) · tool_errors Δ +0 · ai_credits unavailable", lines[3])
 }

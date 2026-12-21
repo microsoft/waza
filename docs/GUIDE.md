@@ -1672,7 +1672,8 @@ the run exits `1` unless the mean is positive. Each task records the counts in
 `skill_impact.pairwise_summary`.
 With `--trials N`, `--baseline` also pairs run N of each arm into
 `skill_impact.trials` (pair states, win/tie/loss, mean and SD of score deltas,
-`low_sample`) and writes an equal-task-weight `skill_impact_summary`; see
+`low_sample`, and actor-session `efficiency` deltas for tokens, AI credits,
+duration and tool calls) and writes an equal-task-weight `skill_impact_summary`; see
 [Repeated baseline trials](https://microsoft.github.io/waza/reference/cli/#repeated-baseline-trials).
 Each judge pass must call `set_pairwise_winner` with a valid verdict, and
 pairwise grader names must not collide with another grader on that task.
