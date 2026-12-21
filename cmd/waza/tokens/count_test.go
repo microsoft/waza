@@ -288,3 +288,51 @@ func TestCountRejectsInvalidFormat(t *testing.T) {
 	cmd.SetArgs([]string{"testdata/count", "--format", "bad"})
 	require.ErrorContains(t, cmd.Execute(), "invalid format")
 }
+
+func TestCount_BareDirectoryNameFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte("# Guide\nSome words.\n"), 0o644))
+	t.Chdir(dir)
+
+	out := new(bytes.Buffer)
+	cmd := newCountCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json", "docs"})
+	require.NoError(t, cmd.Execute())
+
+	var result CountJSONOutput
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	require.Equal(t, 1, result.TotalFiles)
+	require.Contains(t, result.Files, "docs/guide.md")
+}
+
+func TestCount_SkillNameTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills", "docs")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: docs\ndescription: \"desc\"\n---\n# Docs skill\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte("# Guide\n"), 0o644))
+	t.Chdir(dir)
+
+	out := new(bytes.Buffer)
+	cmd := newCountCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json", "docs"})
+	require.NoError(t, cmd.Execute())
+
+	var result CountJSONOutput
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	require.Equal(t, 1, result.TotalFiles)
+	require.Contains(t, result.Files, "SKILL.md")
+}
+
+func TestCount_BareNameWithoutSkillOrPathReportsSkillNotFound(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	cmd := newCountCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetArgs([]string{"docs"})
+	require.EqualError(t, cmd.Execute(), `skill "docs" not found in workspace`)
+}

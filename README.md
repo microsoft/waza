@@ -1357,7 +1357,7 @@ waza migrate results.json
 
 Generate a skill-to-eval coverage grid showing which skills are fully covered, partially covered, or missing evals.
 
-**Note**: Full coverage requires at least one active task discovered through `tasks:` or selected through `tasks_from:`, plus 2+ grader types. Unmatched task patterns and empty CSV selections count as zero tasks. The coverage percentage reflects only fully covered skills.
+**Note**: Full coverage requires at least one active task discovered through `tasks:` or selected through `tasks_from:`, plus 2+ grader types across the eval and its selected tasks. Unmatched task patterns and empty CSV selections count as zero tasks. The coverage percentage reflects only fully covered skills.
 
 | Flag | Short | Description |
 |------|-------|-------------|
@@ -2047,6 +2047,8 @@ Render a session timeline from an NDJSON event log.
 ```bash
 waza session view session-2025-06-15.ndjson
 ```
+
+`run_complete` events are rendered as `✓ Run <n> complete  tools=<count>` (or `✗` for non-passing statuses, with `errors=<count>` appended when errors are present). Older logs that omit `status` omit the status icon (`Run <n> complete`).
 
 ## Cloud Storage
 
@@ -2828,11 +2830,13 @@ hooks:
 
 Hook commands support `{{.Vars.key}}` for user-defined values from the eval's
 top-level `inputs` section. Waza splits the configured command into process
-arguments, then renders each argument before starting the hook. A standalone
-placeholder remains one argument when its value contains whitespace or is
-empty. An invalid template or missing key fails that hook instead of passing
-the placeholder literally. Waza does not invoke a shell implicitly; use an
-explicit shell command when shell syntax is required.
+arguments—honoring single and double quotes (with `\"` and `\\` escapes inside
+double quotes)—then renders each argument before starting the hook. An
+unterminated quote fails the hook. A standalone placeholder remains one
+argument when its value contains whitespace or is empty. An invalid template
+or missing key fails that hook instead of passing the placeholder literally.
+Waza does not invoke a shell implicitly; use an explicit shell command when
+shell syntax is required.
 
 An empty rendered executable is rejected even when `error_on_fail` is false.
 When hooks are configured, both hook configuration and eval inputs participate

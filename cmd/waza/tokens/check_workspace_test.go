@@ -346,3 +346,56 @@ tokens:
 	assert.Contains(t, result, "sk-a")
 	assert.Contains(t, result, "sk-b")
 }
+
+// --- Bare directory names fall back to paths (Issue #1548) ---
+
+func runCheckJSON(t *testing.T, args ...string) checkReport {
+	t.Helper()
+	out := new(bytes.Buffer)
+	cmd := newCheckCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs(append([]string{"--format", "json"}, args...))
+	require.NoError(t, cmd.Execute())
+
+	var report checkReport
+	require.NoError(t, json.Unmarshal(out.Bytes(), &report))
+	return report
+}
+
+func checkedFiles(report checkReport) []string {
+	files := make([]string, 0, len(report.Results))
+	for _, r := range report.Results {
+		files = append(files, r.File)
+	}
+	return files
+}
+
+func TestWorkspace_CheckBareDirectoryNameFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte("# Guide\nSome words.\n"), 0o644))
+	t.Chdir(dir)
+
+	report := runCheckJSON(t, "docs")
+	assert.Equal(t, []string{"docs/guide.md"}, checkedFiles(report))
+}
+
+func TestWorkspace_CheckSkillsDirectoryNameFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, filepath.Join(dir, "skills", "alpha"), "alpha")
+	t.Chdir(dir)
+
+	report := runCheckJSON(t, "skills")
+	assert.Equal(t, []string{"skills/alpha/SKILL.md"}, checkedFiles(report))
+}
+
+func TestWorkspace_CheckSkillNameTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, filepath.Join(dir, "skills", "docs"), "docs")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte("# Guide\n"), 0o644))
+	t.Chdir(dir)
+
+	report := runCheckJSON(t, "docs")
+	assert.Equal(t, []string{"SKILL.md"}, checkedFiles(report))
+}
