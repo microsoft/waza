@@ -61,6 +61,28 @@ test.describe("Dashboard", () => {
     await expect(passRateValue).toBeVisible();
     await expect(passRateValue).toHaveClass(/text-green-500/);
   });
+
+  test("pass rate and avg duration show unavailable when there are no runs", async ({
+    page,
+  }) => {
+    await mockEmptyAPIs(page);
+    await page.goto("/");
+
+    const cards = page.locator("div.grid").first();
+    const passRateCard = cards
+      .locator("div")
+      .filter({ hasText: /^Pass Rate$/ })
+      .locator("..");
+    const passRateValue = passRateCard.locator("p");
+    await expect(passRateValue).toHaveText("—");
+    await expect(passRateValue).not.toHaveClass(/text-red-500/);
+
+    const avgDurationCard = cards
+      .locator("div")
+      .filter({ hasText: /^Avg Duration$/ })
+      .locator("..");
+    await expect(avgDurationCard.locator("p")).toHaveText("—");
+  });
 });
 
 test.describe("Runs Table", () => {

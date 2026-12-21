@@ -22,7 +22,7 @@ The landing page shows all evaluation runs at a glance. Six KPI cards summarize 
 - **AI Credits** — authoritative final usage from the SDK's `session.usage.getMetrics` (nano-AI units ÷ 1e9), with shutdown metrics as fallback. Totals include task, trigger, and prompt-grader sessions this waza run started, counting resumed sessions once; they do not include account usage outside waza. If any contributing session lacks credits, the total shows `—`, not a partial subtotal or estimate. Display preserves up to nine fractional digits
 - Estimated USD is not shown in the primary billing UI; legacy cost fields remain available in the API for compatibility
 - **Judge model indicator** — a ⚖ icon next to the model name indicates a separate judge model was used for grading
-- **Export CSV** — download the full runs table for offline analysis. AI Credits preserves the numeric API value without rounding; unavailable credits produce an empty cell
+- **Export CSV** — download the full runs table for offline analysis. Duration is in seconds without rounding. Pass Rate is an unrounded numeric fraction (for example, `0.5` for 50%; `0` for a run with no tasks). AI Credits preserves the numeric API value; unavailable credits produce an empty cell
 - **Click any row** to drill into that run's detail view
 
 Storage-backed listings load the stored outcomes to retain complete credit and model usage fields. Azure Blob listings download known blob paths directly, with at most eight concurrent downloads, rather than enumerating the container again for each run. Storage failures are reported instead of presenting partial billing summaries.
@@ -38,7 +38,7 @@ Clicking a run opens its detail page. The Tasks tab shows every task in the eval
 - **Statistical confidence** — tasks run with multiple trials show a 95% confidence interval range under the weighted score
 - **Trial Pass Rate** — the recorded pass-rate estimate, Wilson interval, and passed/total trial counts appear separately from the weighted-score interval
 - **Recorded reliability** — the suite success-rate interval and pass^k curve show stored evidence; absent historical fields are **Not assessed**, not reconstructed estimates
-- **Export CSV** — export task-level results for the current run
+- **Export CSV** — export task and grader results with unrounded durations (seconds) and numeric scores (for example, `0.335` for 33.5%). The filename includes the full run ID
 
 ## Run Detail — Usage by model
 

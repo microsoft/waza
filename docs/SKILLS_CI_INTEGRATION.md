@@ -333,7 +333,7 @@ Capture detailed execution logs:
 waza run eval/eval.yaml --transcript-dir transcripts/
 ```
 
-Creates one JSON file per task execution in `transcripts/`.
+Creates one JSON file per task execution in `transcripts/`. With `trials_per_task` above 1, the file keeps task-level fields (status, timing, prompt) at the top level and records each trial's events, final output, validations, session digest and error in a `trials` array.
 
 ## Grader Types
 

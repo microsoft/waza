@@ -364,6 +364,11 @@ Diagnostics contain stable `code`, `state`, `severity`, `source`,
 optional `task_id`/`requirement_id`, `message`, and `remediation`.
 Configuration/credential payloads are not included in messages; authored
 requirement descriptions are intent, not secrets storage.
+`eval.schema` and `task.schema` messages name the failing location and reason,
+for example `at /: missing property 'metrics'`. Map keys that are not schema
+property names appear as `*`, unexpected property names are only counted, and
+reasons that would echo a value name only the failed keyword, such as
+`value does not satisfy 'pattern'`. `waza check` shows the unredacted detail.
 
 Use a CLI build containing #660 for this command. Requirements remain optional
 descriptive metadata in existing v1 tasks; older readers can ignore them.

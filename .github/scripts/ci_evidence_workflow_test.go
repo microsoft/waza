@@ -376,7 +376,10 @@ func checkBrowserEvidence(source []byte) error {
 	if err := checkBrowserSanitizedArtifacts(steps); err != nil {
 		return err
 	}
-	if err := checkBrowserOutputContracts(steps, condition); err != nil {
+	if err := checkBrowserOutputContracts(steps); err != nil {
+		return err
+	}
+	if err := checkBrowserStaticGuard(job, steps, condition); err != nil {
 		return err
 	}
 	if err := checkBrowserExecutionCount(job); err != nil {
@@ -411,20 +414,38 @@ func checkBrowserSanitizedArtifacts(steps map[string]releaseStep) error {
 	return nil
 }
 
-func checkBrowserOutputContracts(steps map[string]releaseStep, condition string) error {
+func checkBrowserOutputContracts(steps map[string]releaseStep) error {
 	ordinaryUpload := steps["Upload dashboard test evidence"]
 	if ordinaryUpload.If != "always() && steps.tests.outcome != 'skipped' && steps.tests.outcome != ''" ||
 		ordinaryUpload.With["path"] != "web/test-results/\n" ||
 		ordinaryUpload.With["include-hidden-files"] != "true" || ordinaryUpload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("ordinary browser artifacts must retain only current-run Playwright outputs, fail closed, and exclude raw reporter inputs")
 	}
-	producerTest := steps["Test current browser reporter evidence contract"]
-	if producerTest.If != condition || producerTest.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs" {
-		return fmt.Errorf("current Playwright producer contract must execute after install")
-	}
 	budget := steps["Check dashboard wall-time budget"]
 	if budget.If != "steps.tests.outcome == 'success'" || budget.Run != "node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json" {
 		return fmt.Errorf("successful dashboard runs must enforce the wall-time budget from the actual report")
+	}
+	return nil
+}
+
+const browserStaticGuardStep = "Test browser reporter and runtime guard contracts"
+
+func checkBrowserStaticGuard(job releaseJob, steps map[string]releaseStep, condition string) error {
+	install, contract := steps["Install dependencies"], steps[browserStaticGuardStep]
+	if install.ID != "install" || install.If != condition || install.WorkingDirectory != "web" || install.Run != "npm ci" ||
+		contract.If != condition || contract.WorkingDirectory != "" ||
+		contract.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs .github/scripts/ci-evidence-runtime-guard.test.cjs" {
+		return fmt.Errorf("Playwright reporter and runtime guard contracts require locked dashboard dependencies")
+	}
+	positions := make(map[string]int, len(job.Steps))
+	for index, step := range job.Steps {
+		positions[step.Name] = index + 1
+	}
+	contractAt := positions[contract.Name]
+	if positions[install.Name] >= contractAt || positions["Install and prove rejecting runtime guard"] >= contractAt ||
+		contractAt >= positions["Discover dashboard tests without execution"] || contractAt >= positions["Test dashboard"] ||
+		contractAt >= positions["Smoke release-media screenshot journey"] {
+		return fmt.Errorf("dashboard static guard must run after setup and before all Playwright steps")
 	}
 	return nil
 }
@@ -908,6 +929,7 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 		{"retention-days: 14", "retention-days: 90"},
 		{"if: steps.tests.outcome == 'success'", "if: false"},
 		{"ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json", "ci-evidence-dashboard-budget.cjs /dev/null"},
+		{" .github/scripts/ci-evidence-runtime-guard.test.cjs", ""},
 		{"id: release-media", "id: release_media"},
 		{"id: guard", "id: runtime_guard"},
 		{`      - name: Install and prove rejecting runtime guard
@@ -957,6 +979,32 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCIBrowserStaticGuardStepOrder(t *testing.T) {
+	source := readReleaseWorkflow(t, "web-ci.yml")
+	const block = `      - name: ` + browserStaticGuardStep + `
+        if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
+        run: node --test .github/scripts/ci-evidence-playwright.test.cjs .github/scripts/ci-evidence-runtime-guard.test.cjs
+
+`
+	if err := checkBrowserEvidence(source); err != nil {
+		t.Fatal(err)
+	}
+	without := replaceEvidenceWorkflowText(t, source, block, "")
+	alternative := "      - name: Discover dashboard tests without execution\n"
+	moved := replaceEvidenceWorkflowText(t, without, alternative, block+alternative)
+	if err := checkBrowserEvidence(moved); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"Install dependencies", "Test dashboard", "Smoke release-media screenshot journey", "Reject dashboard Copilot runtime launches"} {
+		marker := "      - name: " + step + "\n"
+		changed := replaceEvidenceWorkflowText(t, without, marker, block+marker)
+		err := checkBrowserEvidence(changed)
+		if err == nil || !strings.Contains(err.Error(), "static guard must run after setup") {
+			t.Errorf("static guard immediately before %q: wanted order failure, got %v", step, err)
+		}
 	}
 }
 

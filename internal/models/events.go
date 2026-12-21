@@ -226,8 +226,8 @@ func derefBool(value *bool) bool {
 // FilterToolCalls goes through the list of session events and correlates tool starts
 // with Success.
 func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
-	toolCallsMap := map[string]*ToolCall{}
-	var toolCallIDs []string // preserve the start order of the events.
+	openStarts := make(copilotevents.OpenToolStarts)
+	var toolCalls []ToolCall
 
 	for _, evt := range sessionEvents {
 		switch evt.Type() {
@@ -237,7 +237,7 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 				continue
 			}
 
-			tc := &ToolCall{
+			tc := ToolCall{
 				ID:   start.ToolCallID,
 				Name: start.ToolName,
 			}
@@ -256,27 +256,22 @@ func FilterToolCalls(sessionEvents []copilot.SessionEvent) []ToolCall {
 				}
 			}
 
-			toolCallsMap[start.ToolCallID] = tc
-			toolCallIDs = append(toolCallIDs, start.ToolCallID)
+			openStarts.Add(start.ToolCallID, len(toolCalls))
+			toolCalls = append(toolCalls, tc)
 		case copilot.SessionEventTypeToolExecutionComplete:
 			complete, ok := copilotevents.ToolComplete(evt)
 			if !ok || complete.ToolCallID == "" {
 				continue
 			}
-			tc := toolCallsMap[complete.ToolCallID]
-			if tc == nil {
+			pos, ok := openStarts.Complete(complete.ToolCallID)
+			if !ok {
 				continue
 			}
 
+			tc := &toolCalls[pos]
 			tc.Success = complete.Success
 			tc.Result = complete.Result
 		}
-	}
-
-	var toolCalls []ToolCall
-
-	for _, id := range toolCallIDs {
-		toolCalls = append(toolCalls, *toolCallsMap[id])
 	}
 
 	return toolCalls

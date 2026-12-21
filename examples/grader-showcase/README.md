@@ -19,7 +19,7 @@ waza run examples/grader-showcase/eval.yaml -v
 
 Run a specific task:
 ```bash
-waza run examples/grader-showcase/eval.yaml -v --filter="regex-demo"
+waza run examples/grader-showcase/eval.yaml -v --task regex-demo-001
 ```
 
 ## Available Graders
@@ -386,11 +386,11 @@ waza run examples/grader-showcase/eval.yaml -o results.json
 
 ### Filter Specific Tasks
 ```bash
-# Run only text demo
-waza run examples/grader-showcase/eval.yaml --filter="text"
+# Run tasks tagged text
+waza run examples/grader-showcase/eval.yaml --tags text
 
 # Run only behavior and action sequence demos
-waza run examples/grader-showcase/eval.yaml --filter="behavior|action"
+waza run examples/grader-showcase/eval.yaml --task behavior-demo-001 --task action-sequence-demo-001
 ```
 
 ## Related Documentation

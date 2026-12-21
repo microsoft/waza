@@ -56,6 +56,43 @@ func TestToolConstraintGradeWithNullOrOmittedLiveArguments(t *testing.T) {
 	}
 }
 
+func TestToolConstraintDuplicateStartEvidence(t *testing.T) {
+	const search = `{"toolCallId":"c1","toolName":"search","arguments":{"query":"auth"}}`
+	const other = `{"toolCallId":"c1","toolName":"other","arguments":{}}`
+	const distinct = `{"toolCallId":"c2","toolName":"other","arguments":{}}`
+	for _, tc := range []struct {
+		name, first, second, tool string
+		wantError, wantPass       bool
+	}{
+		{"search first", search, other, "^search$", true, false},
+		{"search last", other, search, "^search$", true, false},
+		{"distinct IDs", search, distinct, "^search$", false, false},
+		{"unrelated constraint", search, other, "^unrelated$", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := decodeEventLines(t, wireEvent("tool.execution_start", tc.first), wireEvent("tool.execution_start", tc.second))
+			grader, err := graders.NewToolConstraintGrader("query", models.ToolConstraintGraderParameters{
+				RejectTools: []models.ToolSpecParameters{{Tool: tc.tool, Args: map[string]argmatcher.Matcher{
+					"query": {Kind: argmatcher.KindEquals, Equals: "auth"},
+				}}},
+			})
+			require.NoError(t, err)
+			ctx := &graders.Context{
+				Session:    &models.SessionDigest{ToolCalls: models.FilterToolCalls(events)},
+				ToolEvents: buildToolEvents(events),
+			}
+			result, err := grader.Grade(t.Context(), ctx)
+			if tc.wantError {
+				require.ErrorContains(t, err, `duplicate digest tool call ID "c1"`)
+				require.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantPass, result.Passed)
+		})
+	}
+}
+
 func TestRunBenchmarkPreservesFreeformToolEvidence(t *testing.T) {
 	const patch = "*** Begin Patch\n*** Add File: report.txt\n+PRIVATE_PATCH_CANARY\n*** End Patch"
 	var logs bytes.Buffer
@@ -153,6 +190,44 @@ func TestBuildToolEvents_PairsStartAndCompleteByID(t *testing.T) {
 	argsMap, ok := te.Args.(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "go test ./...", argsMap["command"])
+}
+
+func TestBuildToolEvents_PreservesDuplicateStartOccurrences(t *testing.T) {
+	t0 := time.Unix(1700000000, 0)
+	firstArgs := map[string]any{"query": "auth"}
+	secondArgs := map[string]any{"query": "docs"}
+	firstResult := &copilot.ToolExecutionCompleteResult{Content: "first"}
+	secondResult := &copilot.ToolExecutionCompleteResult{Content: "second"}
+	events := []copilot.SessionEvent{
+		mkEvent(t0, &copilot.AssistantMessageData{Content: "first turn"}),
+		mkEvent(t0.Add(time.Millisecond), &copilot.ToolExecutionStartData{ToolCallID: "c1", ToolName: "search", Arguments: firstArgs}),
+		mkEvent(t0.Add(2*time.Millisecond), &copilot.AssistantMessageData{Content: "second turn"}),
+		mkEvent(t0.Add(3*time.Millisecond), &copilot.ToolExecutionStartData{ToolCallID: "c1", ToolName: "other", Arguments: secondArgs}),
+		mkEvent(t0.Add(4*time.Millisecond), &copilot.ToolExecutionStartData{ToolCallID: "c1", ToolName: "pending"}),
+		mkEvent(t0.Add(5*time.Millisecond), &copilot.ToolExecutionCompleteData{ToolCallID: "c1", Success: true, Result: firstResult}),
+		mkEvent(t0.Add(9*time.Millisecond), &copilot.ToolExecutionCompleteData{ToolCallID: "c1", Success: false, Result: secondResult}),
+	}
+	tape := buildToolEvents(events)
+	calls := models.FilterToolCalls(events)
+	require.Len(t, tape, 3)
+	require.Len(t, calls, 3)
+	require.Equal(t, []string{"search", "other", "pending"}, []string{tape[0].ToolName, tape[1].ToolName, tape[2].ToolName})
+	require.Equal(t, []string{"search", "other", "pending"}, []string{calls[0].Name, calls[1].Name, calls[2].Name})
+	require.Equal(t, []int{1, 2, 3}, []int{tape[0].Sequence, tape[1].Sequence, tape[2].Sequence})
+	require.Equal(t, []int{1, 2, 2}, []int{tape[0].Turn, tape[1].Turn, tape[2].Turn})
+	require.Equal(t, []int64{4, 6, 0}, []int64{tape[0].DurationMs, tape[1].DurationMs, tape[2].DurationMs})
+	require.Equal(t, []bool{true, false, false}, []bool{tape[0].Success, tape[1].Success, tape[2].Success})
+	require.Equal(t, []bool{true, false, false}, []bool{calls[0].Success, calls[1].Success, calls[2].Success})
+	require.Equal(t, firstArgs, tape[0].Args)
+	require.Equal(t, secondArgs, tape[1].Args)
+	require.JSONEq(t, `{"query":"auth"}`, string(calls[0].ArgumentProjection))
+	require.JSONEq(t, `{"query":"docs"}`, string(calls[1].ArgumentProjection))
+	require.Equal(t, normalizeResultValue(firstResult), tape[0].Result)
+	require.Equal(t, normalizeResultValue(secondResult), tape[1].Result)
+	require.Equal(t, firstResult, calls[0].Result)
+	require.Equal(t, secondResult, calls[1].Result)
+	require.Nil(t, tape[2].Result)
+	require.Nil(t, calls[2].Result)
 }
 
 func TestBuildToolEvents_TurnIncrementsAtAssistantMessage(t *testing.T) {

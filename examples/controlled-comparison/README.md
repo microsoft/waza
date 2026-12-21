@@ -9,6 +9,9 @@ Run the base workflow in [the controlled comparison guide](../../docs/CONTROLLED
 Do not overwrite an existing policy, adopt historical outcomes, or resume an
 interrupted collection.
 
+For an ordinary gate instead of a release-policy collection, reuse this mock
+eval in the [offline strict gate CI example](https://microsoft.github.io/waza/guides/ci-cd/#offline-strict-gate).
+
 This fixture is intentionally not a native-Copilot example: its eval selects
 the mock executor. For native collection, use your own fixed-model Copilot SDK
 evals with no skills, deny-all client tools and supported text/string checks,
