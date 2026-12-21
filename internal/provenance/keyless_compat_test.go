@@ -14,7 +14,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
-	"io/fs"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -39,21 +38,19 @@ import (
 
 const frozenKeylessV130 = "testdata/keyless-sigstore-go-v1.3.0"
 
-func readBundleTree(t *testing.T, dir string) map[string][]byte {
+var frozenKeylessV130Members = []string{
+	"bundle.json", "statement.dsse.json", SigstoreEvidencePath, "artifacts/manifest.json",
+	"artifacts/objects/terminal.json", "inputs/request.json", "policy/policy.json",
+}
+
+func readFrozenKeylessV130(t *testing.T) map[string][]byte {
 	t.Helper()
 	files := map[string][]byte{}
-	require.NoError(t, filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return err
-		}
-		files[filepath.ToSlash(rel)], err = os.ReadFile(path)
-		return err
-	}))
-	require.NotEmpty(t, files)
+	for _, name := range frozenKeylessV130Members {
+		data, err := os.ReadFile(filepath.Join(frozenKeylessV130, "bundle", filepath.FromSlash(name)))
+		require.NoError(t, err)
+		files[name] = data
+	}
 	return files
 }
 
@@ -75,7 +72,7 @@ func TestKeylessVerifiesFrozenSigstoreGoV130Bundle(t *testing.T) {
 	require.Equal(t, keyID, report.Signer.KeyID)
 	require.True(t, report.Signer.Trusted)
 
-	files := readBundleTree(t, filepath.Join(frozenKeylessV130, "bundle"))
+	files := readFrozenKeylessV130(t)
 	var evidence protobundle.Bundle
 	require.NoError(t, protojson.Unmarshal(files[SigstoreEvidencePath], &evidence))
 	require.Equal(t, keylessMediaType, evidence.GetMediaType())
@@ -89,7 +86,7 @@ func TestKeylessVerifiesFrozenSigstoreGoV130Bundle(t *testing.T) {
 
 	for _, name := range []string{"bad SET", "bad checkpoint", "tampered payload", "tampered certificate", "tampered terminal", "wrong identity"} {
 		t.Run(name, func(t *testing.T) {
-			tampered := readBundleTree(t, filepath.Join(frozenKeylessV130, "bundle"))
+			tampered := readFrozenKeylessV130(t)
 			var b protobundle.Bundle
 			require.NoError(t, protojson.Unmarshal(tampered[SigstoreEvidencePath], &b))
 			entry := b.VerificationMaterial.TlogEntries[0]
