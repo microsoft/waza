@@ -650,6 +650,63 @@ type SkillImpactMetric struct {
 	// PairwiseSummary aggregates the observed pairwise judgments for the task.
 	// Absent when the task has no pairwise prompt graders or no judgments.
 	PairwiseSummary *PairwiseSummary `json:"pairwise_summary,omitempty"`
+	// Trials pairs run N of each arm. Absent in results written before #1169.
+	Trials *SkillImpactTrials `json:"trials,omitempty"`
+}
+
+// Skill-impact pair states. Only complete pairs contribute quality evidence.
+const (
+	PairComplete   = "complete"
+	PairIncomplete = "incomplete"
+	PairError      = "error"
+	PairMismatched = "mismatched"
+)
+
+// SkillImpactTrials holds a task's paired trials and their summary.
+type SkillImpactTrials struct {
+	Pairs   []SkillImpactPair       `json:"pairs"`
+	Summary SkillImpactTrialSummary `json:"summary"`
+}
+
+// SkillImpactPair is keyed by task test_id and run_number; evidence stays in runs.
+type SkillImpactPair struct {
+	RunNumber       int          `json:"run_number"`
+	State           string       `json:"state"`
+	Reason          string       `json:"reason,omitempty"`
+	CandidateStatus Status       `json:"candidate_status,omitempty"`
+	BaselineStatus  Status       `json:"baseline_status,omitempty"`
+	Quality         *PairQuality `json:"quality,omitempty"`
+}
+
+// PairQuality is a complete pair's pass/fail contrast and weighted-score delta.
+type PairQuality struct {
+	Outcome        string  `json:"outcome"`
+	CandidateScore float64 `json:"candidate_score"`
+	BaselineScore  float64 `json:"baseline_score"`
+	ScoreDelta     float64 `json:"score_delta"`
+}
+
+// SkillImpactTrialSummary counts pairs; absent quality is never reported as zero.
+type SkillImpactTrialSummary struct {
+	PlannedPairs       int                   `json:"planned_pairs"`
+	CompletePairs      int                   `json:"complete_pairs"`
+	IncompletePairs    int                   `json:"incomplete_pairs"`
+	ErrorPairs         int                   `json:"error_pairs"`
+	MismatchedPairs    int                   `json:"mismatched_pairs"`
+	Quality            *PairedQualitySummary `json:"quality,omitempty"`
+	QualityUnavailable string                `json:"quality_unavailable,omitempty"`
+}
+
+// PairedQualitySummary is descriptive; the sample SD is omitted below two samples.
+type PairedQualitySummary struct {
+	Wins              int      `json:"wins"`
+	Ties              int      `json:"ties"`
+	Losses            int      `json:"losses"`
+	CandidatePassRate float64  `json:"candidate_pass_rate"`
+	BaselinePassRate  float64  `json:"baseline_pass_rate"`
+	MeanScoreDelta    float64  `json:"mean_score_delta"`
+	ScoreDeltaStdDev  *float64 `json:"score_delta_std_dev,omitempty"`
+	LowSample         bool     `json:"low_sample"`
 }
 
 // PairwiseSummary counts the relative verdicts of pairwise prompt graders

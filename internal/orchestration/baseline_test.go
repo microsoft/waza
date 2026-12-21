@@ -763,6 +763,8 @@ func TestRunBenchmark_PairwiseUsesFinalMatchedBaselineTrials(t *testing.T) {
 	for _, run := range outcome.BaselineOutcome.TestOutcomes[0].Runs {
 		require.NotContains(t, run.Validations, "quality")
 	}
+	trials := outcome.TestOutcomes[0].SkillImpact.Trials.Summary
+	require.Equal(t, [2]int{2, 2}, [2]int{trials.PlannedPairs, trials.CompletePairs}, "stripped relative graders must not break pairs")
 	require.Len(t, partials, 4)
 	for _, partial := range partials[:2] {
 		require.True(t, partial.IsBaseline)
@@ -944,7 +946,7 @@ graders:
 }
 
 func TestMergeBaselineOutcomes_RequiresExpectedPairwiseResult(t *testing.T) {
-	runner := &EvalRunner{pairwiseTaskIDs: map[string]struct{}{"task-001": {}}}
+	runner := &EvalRunner{cfg: config.NewEvalConfig(&models.EvalSpec{Config: models.Config{TrialsPerTask: 1}}), pairwiseTaskIDs: map[string]struct{}{"task-001": {}}}
 	withSkills := &models.EvaluationOutcome{TestOutcomes: []models.TestOutcome{{
 		TestID: "task-001",
 		Runs: []models.RunResult{{
@@ -963,7 +965,7 @@ func TestMergeBaselineOutcomes_RequiresExpectedPairwiseResult(t *testing.T) {
 }
 
 func TestMergeBaselineOutcomes_PreservesOperationalErrorWithoutPairwiseResult(t *testing.T) {
-	runner := &EvalRunner{pairwiseTaskIDs: map[string]struct{}{"task-001": {}}}
+	runner := &EvalRunner{cfg: config.NewEvalConfig(&models.EvalSpec{Config: models.Config{TrialsPerTask: 1}}), pairwiseTaskIDs: map[string]struct{}{"task-001": {}}}
 	candidateRun := models.RunResult{
 		RunNumber:   1,
 		Status:      models.StatusError,

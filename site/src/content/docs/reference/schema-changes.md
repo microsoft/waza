@@ -110,6 +110,20 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Repeated skill-impact trials (additive results 1.9, #1169)
+
+- With `waza run --baseline` and `trials_per_task` (or `--trials`) of 1 or more, each task's
+  optional `skill_impact.trials` pairs run N of each arm: `pairs[]` with `run_number`,
+  `state` (`complete`, `incomplete`, `error`, `mismatched`), `reason`, both arm
+  statuses and, for complete comparable pairs, `quality`. Its `summary` counts pairs by
+  state and adds descriptive paired `quality` (wins, ties, losses, pass rates,
+  `mean_score_delta`, optional `score_delta_std_dev`, `low_sample`).
+- Missing quality is omitted with `quality_unavailable`, never written as zero.
+  Pairwise judge verdicts stay in `pairwise_summary`.
+- This is an optional addition under writer `1.9`, not a version bump. Historical
+  results are not backfilled, and `waza grade` does not recompute it, like the rest of
+  `skill_impact`. See [repeated baseline trials](../cli/#repeated-baseline-trials).
+
 ### Partial grader evidence (additive results 1.9, #1114)
 
 - When an operational grader error stops grading after earlier graders
