@@ -71,9 +71,10 @@ func (run *RunResult) unmarshalJSON(data []byte, exact bool) error {
 			for i, event := range wire.Transcript {
 				decoded.Transcript[i] = TranscriptEvent(event)
 			}
-			duration = wire.Duration
-			decoded.DurationMs = *cmp.Or(duration, &decoded.DurationMs)
 		}
+		// The wire field shadows the embedded one, so copy it for every run.
+		duration = wire.Duration
+		decoded.DurationMs = *cmp.Or(duration, &decoded.DurationMs)
 	} else {
 		if err := decoder.Decode(&decoded); err != nil {
 			return err
