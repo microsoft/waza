@@ -3,6 +3,7 @@ package orchestration
 import (
 	"bytes"
 	"encoding/json"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/copilotevents"
@@ -26,12 +27,9 @@ func buildToolEvents(events []copilot.SessionEvent) []models.ToolEvent {
 		return nil
 	}
 
-	type pending struct {
-		event models.ToolEvent
-		start copilot.SessionEvent
-	}
-	pendingByID := make(map[string]*pending)
-	orderedIDs := make([]string, 0, len(events))
+	openStarts := make(copilotevents.OpenToolStarts)
+	out := make([]models.ToolEvent, 0)
+	var startedAt []time.Time
 	turn := 1
 	seenAssistant := false
 
@@ -47,48 +45,43 @@ func buildToolEvents(events []copilot.SessionEvent) []models.ToolEvent {
 			if !ok || start.ToolCallID == "" || start.ToolName == "" {
 				continue
 			}
-			args := normalizeToolEventArgsValue(start.Arguments)
-			te := models.ToolEvent{
+			openStarts.Add(start.ToolCallID, len(out))
+			startedAt = append(startedAt, evt.Timestamp)
+			out = append(out, models.ToolEvent{
 				Turn:       turn,
+				Sequence:   len(out) + 1,
 				ToolCallID: start.ToolCallID,
 				ToolName:   start.ToolName,
-				Args:       args,
-			}
-			pendingByID[start.ToolCallID] = &pending{event: te, start: evt}
-			orderedIDs = append(orderedIDs, start.ToolCallID)
+				Args:       normalizeToolEventArgsValue(start.Arguments),
+			})
 		case copilot.SessionEventTypeToolExecutionComplete:
 			complete, ok := copilotevents.ToolComplete(evt)
 			if !ok || complete.ToolCallID == "" {
 				continue
 			}
-			p, ok := pendingByID[complete.ToolCallID]
+			pos, ok := openStarts.Complete(complete.ToolCallID)
 			if !ok {
 				continue
 			}
-			p.event.Success = complete.Success
+			event := &out[pos]
+			event.Success = complete.Success
 			if complete.Result != nil {
-				p.event.Result = normalizeResultValue(complete.Result)
+				event.Result = normalizeResultValue(complete.Result)
 			}
-			if !p.event.Success {
+			if !event.Success {
 				// Older completions carried errors only in their result.
 				if complete.Error != nil && complete.Error.Message != "" {
-					p.event.Error = complete.Error.Message
+					event.Error = complete.Error.Message
 				} else if s := stringifyResult(complete.Result); s != "" {
-					p.event.Error = s
+					event.Error = s
 				}
 			}
-			if dur := evt.Timestamp.Sub(p.start.Timestamp).Milliseconds(); dur > 0 {
-				p.event.DurationMs = dur
+			if dur := evt.Timestamp.Sub(startedAt[pos]).Milliseconds(); dur > 0 {
+				event.DurationMs = dur
 			}
 		}
 	}
 
-	out := make([]models.ToolEvent, 0, len(orderedIDs))
-	for i, id := range orderedIDs {
-		p := pendingByID[id]
-		p.event.Sequence = i + 1
-		out = append(out, p.event)
-	}
 	return out
 }
 

@@ -1291,6 +1291,9 @@ that the raw event cannot determine by itself. The decoder consumes known keys
 case-insensitively: `PATH` becomes typed `path`, not an extra argument named
 `PATH`. Competing aliases and conflicting values or identities produce a
 grading error. Explicit free-form or array arguments have no named keys.
+Live capture preserves each start when the SDK reuses a tool call ID. An
+argument check that needs that ID reports a grading error in both live grading
+and regrading, regardless of which start came first.
 A live call with null or omitted arguments also has no named keys; its empty
 recorded projection and matching event preserve that fact for regrading.
 Historical results can use typed fields and unambiguous string extras; missing
