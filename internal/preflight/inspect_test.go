@@ -251,6 +251,31 @@ func TestInspectExpectationResultNameCollisions(t *testing.T) {
 	}
 }
 
+func TestInspectSchemaDiagnosticsNameRedactedLocation(t *testing.T) {
+	eval := strings.Replace(validEval, "metrics:\n  - name: accuracy\n    weight: 1\n    threshold: 0.8\n", "", 1) +
+		"mcp_mocks: [{name: m, tools: {responses: {responses: [{return: 1, match_regex: {SECRET_FIELD: 5}}]}}}]\n"
+	task := strings.Replace(validTask, "inputs:\n", "inputs:\n  environment: {PRIVATE_SETTING: 7, name: 8, \"0\": 9}\n", 1)
+	require.NotEqual(t, validEval, eval)
+	require.NotEqual(t, validTask, task)
+	path, _ := writeSuite(t, eval, task)
+	r := Inspect(path, Options{})
+	var messages []string
+	for _, d := range r.Diagnostics {
+		if d.Code == "eval.schema" || d.Code == "task.schema" {
+			messages = append(messages, d.Message)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"Eval configuration does not match the embedded schema at /: missing property 'metrics'.",
+		"Eval configuration does not match the embedded schema at /mcp_mocks/0/tools/*/responses/0/match_regex/*: got number, want string.",
+		"Task does not match the embedded schema at /inputs/environment/*: got number, want string.",
+	}, messages)
+	data, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "PRIVATE_SETTING")
+	require.NotContains(t, string(data), "SECRET_FIELD")
+}
+
 func TestInspectUnsupportedTaskEnvironment(t *testing.T) {
 	for _, tt := range []struct {
 		name, field    string
