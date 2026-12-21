@@ -144,9 +144,9 @@ jobs:
         working-directory: web
         run: npm ci
 
-      - name: Test current browser reporter evidence contract
+      - name: Test browser reporter and runtime guard contracts
         if: steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' || inputs.pr_completeness_plan != ''
-        run: node --test .github/scripts/ci-evidence-playwright.test.cjs
+        run: node --test .github/scripts/ci-evidence-playwright.test.cjs .github/scripts/ci-evidence-runtime-guard.test.cjs
 
       - name: Lint dashboard
         id: lint

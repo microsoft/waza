@@ -140,9 +140,9 @@ Run with context directory (for file-based tasks):
 waza run examples/<example-name>/eval.yaml --context-dir examples/<example-name>/fixtures -v
 ```
 
-Run specific tasks only:
+Run only tasks whose name or ID matches a glob:
 ```bash
-waza run examples/<example-name>/eval.yaml --filter="task-name-pattern" -v
+waza run examples/<example-name>/eval.yaml --task="task-name-pattern" -v
 ```
 
 Save results to JSON:
