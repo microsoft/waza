@@ -418,9 +418,9 @@ func checkBrowserOutputContracts(steps map[string]releaseStep, condition string)
 		ordinaryUpload.With["include-hidden-files"] != "true" || ordinaryUpload.With["if-no-files-found"] != "error" {
 		return fmt.Errorf("ordinary browser artifacts must retain only current-run Playwright outputs, fail closed, and exclude raw reporter inputs")
 	}
-	producerTest := steps["Test current browser reporter evidence contract"]
-	if producerTest.If != condition || producerTest.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs" {
-		return fmt.Errorf("current Playwright producer contract must execute after install")
+	producerTest := steps["Test browser reporter and runtime guard contracts"]
+	if producerTest.If != condition || producerTest.Run != "node --test .github/scripts/ci-evidence-playwright.test.cjs .github/scripts/ci-evidence-runtime-guard.test.cjs" {
+		return fmt.Errorf("Playwright reporter and runtime guard contracts must execute after install")
 	}
 	budget := steps["Check dashboard wall-time budget"]
 	if budget.If != "steps.tests.outcome == 'success'" || budget.Run != "node .github/scripts/ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json" {
@@ -908,6 +908,7 @@ func TestCIBrowserEvidenceWorkflowContract(t *testing.T) {
 		{"retention-days: 14", "retention-days: 90"},
 		{"if: steps.tests.outcome == 'success'", "if: false"},
 		{"ci-evidence-dashboard-budget.cjs web/.ci-evidence-report.json", "ci-evidence-dashboard-budget.cjs /dev/null"},
+		{" .github/scripts/ci-evidence-runtime-guard.test.cjs", ""},
 		{"id: release-media", "id: release_media"},
 		{"id: guard", "id: runtime_guard"},
 		{`      - name: Install and prove rejecting runtime guard

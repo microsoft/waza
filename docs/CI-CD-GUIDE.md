@@ -758,6 +758,14 @@ offline documentation examples then run independently. Dashboard Chromium tests
 use two CI workers at file granularity; serial process-backed suites retain their
 ordering, and all tests still run with zero retries in dashboard CI.
 
+After locked dashboard dependencies are installed, CI parses the Playwright
+sources with TypeScript without executing them. Keep subprocess options
+statically resolvable and use `tripwireChildEnv()` for the child environment.
+Only the dedicated runner startup test may select `startupRejectingChildEnv()`.
+Run `node --test .github/scripts/ci-evidence-runtime-guard.test.cjs` from the
+repository root to check the sources and regression cases. This guard checks
+supported source forms; the hosted `no_launch` tripwire remains the runtime check.
+
 The Docker dashboard build also consumes `examples/runner/unit.json`, the
 captured request imported by Lab selection validation. Keep its explicit
 `.dockerignore` admission, web-builder `COPY`, and Docker workflow path trigger
