@@ -1,4 +1,5 @@
 'use strict';
+const { createHash } = require('node:crypto');
 const { TextDecoder } = require('node:util');
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && value.length === 40;
@@ -7,15 +8,18 @@ const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const record = (value, keys) => value !== null && typeof value === 'object' &&
   !Array.isArray(value) && Object.keys(value).length === keys.length &&
   keys.every(key => Object.hasOwn(value, key));
+const reviewSha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
-function validateSource(source) {
-  const keys = ['event', 'repository', 'base', 'target', 'run', 'attempt', 'pr', 'head'];
+// A reviewed source also binds the exact text the reviewer saw, including any lockfile summary and binary manifest.
+function validateSource(source, reviewed = false) {
+  const keys = ['event', 'repository', 'base', 'target', 'run', 'attempt', 'pr', 'head', ...reviewed ? ['reviewSha256'] : []];
   requireValue(source?.event === 'pull_request', 'Unsupported review event');
   requireValue(record(source, keys) && source.repository === 'microsoft/waza' &&
     sha(source.base) && sha(source.target) && source.base !== source.target &&
     decimal(source.run) && decimal(source.attempt), 'Malformed review source');
   requireValue(positiveInt(source.pr) && sha(source.head) && source.head !== source.target, 'Malformed pull request source');
+  requireValue(!reviewed || /^[a-f0-9]{64}$/.test(source.reviewSha256), 'Malformed reviewed text digest');
   return keys;
 }
 function modelFamily(model) {
@@ -56,8 +60,8 @@ function validateVerdict(bytes, expectedSource, expectedAuthors) {
     verdict.findings.length > 0 && verdict.findings.length <= 10 && verdict.findings.every(finding =>
       record(finding, ['severity', 'path', 'line', 'message']) && ['high', 'medium'].includes(finding.severity) &&
       oneLine(finding.path, 300) && positiveInt(finding.line) && oneLine(finding.message, 500)), 'Invalid review findings');
-  const keys = validateSource(expectedSource);
-  validateSource(verdict.source);
+  const keys = validateSource(expectedSource, true);
+  validateSource(verdict.source, true);
   requireValue(keys.every(key => verdict.source[key] === expectedSource[key]), 'Stale or mismatched review source');
   const preferred = candidates(expectedAuthors);
   candidates(verdict.authors);
@@ -88,4 +92,4 @@ function validatePassingVerdict(...args) {
   requireValue(verdict.verdict === 'pass', `Nonpassing review: ${verdict.verdict}`);
   return verdict;
 }
-module.exports = { candidates, modelFamily, validatePassingVerdict, validateSource, validateVerdict };
+module.exports = { candidates, modelFamily, reviewSha256, validatePassingVerdict, validateSource, validateVerdict };
