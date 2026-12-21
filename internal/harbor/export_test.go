@@ -597,6 +597,12 @@ func TestWorkspaceSkillDirectoriesStatOutcomes(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, dirs)
 
+	nestedUnderFile := workspace(t, "skills-file/nested")
+	require.NoError(t, os.WriteFile(filepath.Join(nestedUnderFile, "skills-file"), []byte("x"), 0o644))
+	dirs, err = WorkspaceSkillDirectories(nestedUnderFile)
+	require.NoError(t, err)
+	require.Empty(t, dirs)
+
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory permission denial is not enforced for this platform or user")
 	}

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/microsoft/waza/internal/discovery"
@@ -480,7 +481,7 @@ func WorkspaceSkillDirectories(specDir string) ([]string, error) {
 	}
 	skillsPath := filepath.Join(cfg.Dir, cfg.Paths.Skills)
 	stat, err := os.Stat(skillsPath)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, nil
 	}
 	if err != nil {
