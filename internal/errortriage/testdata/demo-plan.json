@@ -20,7 +20,7 @@
       "classification": "expected_configuration",
       "proposal": {
         "title": "Investigate isolation preflight error isolation_invalid_input",
-        "body": "Usage telemetry recorded 50 occurrences of `isolation preflight` error `isolation_invalid_input` (stage input, taxonomy 1.0) from 2026-12-05 to 2026-12-19. Category expected_configuration, severity error, classification expected_configuration.\n\nOccurrences count events, not users. The group carries no message, path, version or user identifier, so reproduce it before changing behavior. The labels link this issue to the group; keep them while it tracks it.\n",
+        "body": "Usage telemetry recorded 50 occurrences of `isolation preflight` error `isolation_invalid_input` (stage input, taxonomy 1.0) from 2026-12-05 to 2026-12-19. Category expected_configuration, severity error, classification expected_configuration.\n\nOccurrences count events, not users. The group carries no message, path, version or user identifier, so reproduce it before changing behavior. The labels link this issue to the group; keep them while it tracks it.",
         "labels": [
           "telemetry:error-group",
           "error-group:isolation_invalid_input"

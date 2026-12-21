@@ -400,6 +400,23 @@ test('focused planner still accepts in-focus briefs and closure-only coverage', 
   assert(!f.writes.some(([, data]) => data.issue_number === 43));
 });
 
+test('focused planner accepts omitted releases without accepting malformed arrays or unsummarized versions', async () => {
+  const run = context('workflow_dispatch', { inputs: { issue_number: '1546' } });
+  const f = fake({ issues: [issue(1546, ['priority:p1'])], repoLabels: plannerLabels() });
+  const { releases, ...proposal } = fullPlan([reprioritize(1546)]);
+  await assert.rejects(planRelease(f.github, context('schedule', {}), proposal, true), /Invalid or over-limit planning batch/);
+  for (const invalid of [null, {}]) {
+    await assert.rejects(planRelease(f.github, run, { ...proposal, releases: invalid }, true), /Invalid or over-limit planning batch/);
+  }
+  await assert.rejects(planRelease(f.github, run, { ...proposal,
+    issues: [{ ...reprioritize(1546), release: 'v0.42.7' }] }, true), /Release mapping is missing its release summary/);
+  assert.deepEqual(f.writes, []);
+  assert.match(await planRelease(f.github, run, { ...proposal, releases }, false), /0 release proposals/);
+  await planRelease(f.github, run, proposal, true);
+  assert.deepEqual(f.issues[0].labels, names(['priority:p0']));
+  assert(!f.writes.some(([verb]) => verb === 'milestone'));
+});
+
 test('focused planner skips unrelated release summaries and still applies the focused brief', async () => {
   // Replays run 50326366821: a focused brief arrived with unassigned summaries, one for a closed milestone.
   const closed = { number: 1, title: 'v0.42.8', state: 'closed' };
@@ -703,10 +720,10 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   const tracker = issue(20, ['agent:tracking', 'release:v0.42.6'], {
     title: 'Release v0.42.6', body: 'Existing scope.\n\n<!-- waza-release-scope:7,9,10 -->', milestone,
   });
-  const gating = issue(10, readyTags, { body: 'gh-aw-workflow-id: go-fan', author_association: 'MEMBER' });
+  const gating = issue(10, [...readyTags, 'release:backlog'], { body: 'gh-aw-workflow-id: go-fan', author_association: 'MEMBER' });
   const ordinary = issue(9, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone });
   const carried = issue(7, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at: '2026-12-01T00:00:00Z' });
-  const f = fake({ issues: [...Array.from({ length: 8 }, (_, i) => i === 6 ? carried : issue(i + 1)), ordinary, gating, tracker],
+  const f = fake({ issues: [...Array.from({ length: 8 }, (_, i) => i === 6 ? carried : issue(i + 1, ['release:backlog'])), ordinary, gating, tracker],
     repoLabels: plannerLabels(), milestones: [milestone] });
   const first = [7, 9, 1, 2, 3, 4, 5, 6];
   const run = async (keep, receipt, extra) => {
@@ -721,6 +738,7 @@ test('sweep admission binds its receipt, rotates only on success, and keeps unre
   await assert.rejects(run([...first, 8], {}), /outside the selected cohort/);
   await assert.rejects(run(first, { cohort: first.toReversed() }), /sweep evidence does not match/);
   await assert.rejects(run(first, { snapshot: '2026-12-11T00:00:01Z' }), /sweep evidence does not match/);
+  await assert.rejects(run(first, { intake: 9 }), /sweep evidence does not match/);
   assert.deepEqual(f.writes, []);
   process.env.WAZA_PLANNING_WRITES = 'false';
   assert.match(await run(first, {}), /Cutover disabled/);
@@ -795,7 +813,7 @@ test('unverified open-release members lead the cohort, so a nine-member release 
 test('sweep rotation wraps at its cycle ceiling despite sustained intake', () => {
   const snapshot = '2026-12-11T00:00:00Z';
   const plan = n => issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)', body: `Plan.\n\n<!-- waza-planner-cursor:v1 ${n} -->` });
-  const open = Array.from({ length: 18 }, (_, i) => issue(i + 1));
+  const open = Array.from({ length: 18 }, (_, i) => issue(i + 1, ['release:backlog']));
   const wrap = sweepSelection([...open, plan('8 10')], snapshot);
   assert.deepEqual(wrap.cohort, [9, 10, 1, 2, 3, 4, 5, 6], 'issues above the ceiling wait for the next cycle');
   assert.equal(wrap.next, '6 18');
@@ -805,6 +823,44 @@ test('sweep rotation wraps at its cycle ceiling despite sustained intake', () =>
   assert.throws(() => sweepSelection([...open, plan('x')], snapshot), /Invalid planner sweep cursor/);
   assert.throws(() => sweepSelection([...open, plan('10 9')], snapshot), /Invalid planner sweep cursor/);
   assert.deepEqual(sweepSelection([issue(1), ...open], snapshot).cohort, [1, 2, 3, 4, 5, 6, 7, 8], 'repeated pages do not consume slots');
+});
+
+test('sweep intake advances its own cursor through unlabeled issues above the ceiling while the walk advances', () => {
+  const snapshot = '2026-12-11T00:00:00Z';
+  const plan = issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)',
+    body: '<!-- waza-planner-cursor:v1 4 12 -->' });
+  // Labels never change between sweeps: kept, needs-decision and closure-candidate issues stay unlabeled.
+  const unlabeled = Array.from({ length: 30 }, (_, i) => issue(i + 1, i % 3 ? [] : ['type:bug']));
+  const excluded = [issue(31, [], { pull_request: {} }), issue(32, ['type:roadmap']),
+    issue(33, [], { created_at: '2026-12-11T00:00:01Z' })];
+  const open = [...excluded, ...unlabeled.toReversed(), plan];
+  const sweep = () => {
+    const result = sweepSelection(open, snapshot);
+    plan.body = `<!-- waza-planner-cursor:v1 ${result.next} -->`;
+    return result;
+  };
+  const expected = [
+    [[13, 14, 15, 16, 17, 18, 19, 5], '5 12 19', 0],
+    [[20, 21, 22, 23, 24, 25, 26, 6], '6 12 26', 19],
+    [[27, 28, 29, 30, 7, 8, 9, 10], '10 12 30', 26],
+    [[11, 12, 1, 2, 3, 4, 5, 6], '6 30', 30],
+    [[7, 8, 9, 10, 11, 12, 13, 14], '14 30', 0],
+  ];
+  for (const [cohort, next, intake] of expected) {
+    const result = sweep();
+    assert.deepEqual([result.cohort, result.next, result.intake], [cohort, next, intake]);
+  }
+  plan.body = '<!-- waza-planner-cursor:v1 28 30 25 -->';
+  assert.equal(sweepSelection(open, snapshot).next, '6 30 25', 'a wrap at an unchanged ceiling keeps the intake cursor');
+  plan.body = '<!-- waza-planner-cursor:v1 4 12 x -->';
+  assert.throws(() => sweepSelection(open, snapshot), /Invalid planner sweep cursor/);
+
+  const milestone = { state: 'open', title: 'v0.42.7' };
+  const members = Array.from({ length: 6 }, (_, i) => issue(i + 40, ['release:v0.42.7'], { milestone }));
+  plan.body = '<!-- waza-planner-cursor:v1 8 12 13 -->';
+  const priority = sweepSelection([...open, ...members], snapshot);
+  assert.deepEqual(priority.cohort, [40, 41, 42, 43, 44, 45, 14, 9], 'release verification leads, with a walk slot even during a burst');
+  assert.equal(priority.next, '9 12 14');
 });
 
 test('fixed but unpublished issues are never closure candidates', async () => {
@@ -1341,6 +1397,36 @@ test('ready proposals are sized, and work over 400 lines is planned as one recor
   await assert.rejects(planRelease(mention.github, run, fullPlan([{ ...ready({ lines: 550, layers: [layers[0],
     { title: 'Fix (@spboyer)', lines: 250 }] }), number: 49 }], { releases }), true), /without mentions/);
   assert.deepEqual(mention.writes, []);
+});
+
+test('planner allows word-internal @ but rejects mentions before writing', async t => {
+  const run = context('schedule', {});
+  const releases = [{ version: 'v0.43.0', summary: 'Cover pass@k.' }];
+  const layers = [{ title: 'pass@k estimator and results schema', lines: 280 },
+    { title: 'API, dashboard and docs', lines: 260 }];
+  const proposal = { ...keep(1518), release: 'v0.43.0', readiness: 'ready', dependencies: [],
+    evidence: 'Verified with user@host.', acceptance: 'Works.', size: { lines: 540, layers } };
+  const fixture = () => fake({ issues: [issue(1518, readyTags)], repoLabels: plannerLabels() });
+  const plan = item => fullPlan([item], { releases });
+
+  await t.test('writes the observed stack unchanged', async () => {
+    const f = fixture();
+    await planRelease(f.github, run, plan(proposal), true);
+    const stack = f.writes.find(([verb, data]) => verb === 'comment' && data.body.includes('waza-stack-plan:v1'));
+    assert.equal(stack?.[1].issue_number, 1518);
+    assert.match(stack[1].body, /^1\. pass@k estimator and results schema \(about 280 lines\)\n2\. API, dashboard and docs \(about 260 lines\)$/m);
+  });
+
+  for (const text of ['@octocat', 'ping @org/team', 'Fix (@octocat)']) {
+    await t.test(`rejects ${text} in a layer title and in generated evidence`, async () => {
+      const f = fixture();
+      const size = { ...proposal.size, layers: [layers[1], { ...layers[0], title: text }] };
+      await assert.rejects(planRelease(f.github, run, plan({ ...proposal, size }), true), /without mentions/);
+      const plain = { ...proposal, size: { lines: 90 }, evidence: text };
+      await assert.rejects(planRelease(f.github, run, plan(plain), true), /Invalid generated text/);
+      assert.deepEqual(f.writes, []);
+    });
+  }
 });
 
 test('a full-repo planning batch stays under the 10,240-byte safe-job input cap', () => {

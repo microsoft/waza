@@ -14,6 +14,7 @@ on:
 concurrency:
   group: waza-planner
   cancel-in-progress: false
+  queue: max
   job-discriminator: ${{ github.run_id }}
 permissions:
   contents: read
@@ -318,7 +319,8 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   checking the reason it closed and the corresponding evidence.
 - `releases`: objects with `version` and `summary` for planned releases.
   Include a release entry for each proposed version assignment. Omit
-  unrelated releases during a focused pass.
+  unrelated releases during a focused pass. If none remain, a focused
+  batch may omit this array; a sweep must send `[]` when there are none.
 - `briefs`: objects with `number`, `question`, `options` (two or three
   plain-text strings in A/B/C order), `recommendation` (letter), and
   `blocks` (array of the other issues the decision blocks; never include the
