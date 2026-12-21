@@ -19,14 +19,15 @@ func graderIDs(input *admitted) []string {
 		ids = append(ids, g.Identifier)
 	}
 	for _, check := range []struct {
-		name string
-		size int
+		name   string
+		active bool
 	}{
-		{"_output_contains", len(input.task.Expectation.MustInclude)},
-		{"_output_not_contains", len(input.task.Expectation.MustExclude)},
-		{"_output_contains_any", len(input.task.Expectation.MayInclude)},
+		{"_output_contains", len(input.task.Expectation.MustInclude) != 0},
+		{"_output_not_contains", len(input.task.Expectation.MustExclude) != 0},
+		{"_output_contains_any", len(input.task.Expectation.MayInclude) != 0},
+		{"_behavior", input.task.Expectation.BehaviorRules.HasRules()},
 	} {
-		if check.size != 0 {
+		if check.active {
 			ids = append(ids, check.name)
 		}
 	}

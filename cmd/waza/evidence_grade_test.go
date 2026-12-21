@@ -268,6 +268,10 @@ func TestPreservedGradeOutputExpectationCombinations(t *testing.T) {
 		_, err := preservedGradeInputs(spec, &models.TestCase{Expectation: expectation})
 		require.ErrorContains(t, err, "does not support expected.output_")
 	}
+	_, err := preservedGradeInputs(spec, &models.TestCase{
+		Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MustUseTool: []string{"grep"}}},
+	})
+	require.ErrorContains(t, err, "does not support expected.behavior")
 }
 
 func TestPreservedGradeRequiredPathsRemainSortedAndDeduplicated(t *testing.T) {

@@ -101,15 +101,16 @@ func ValidatePairwiseGraderNames(specGraders []models.GraderConfig, tc *models.T
 			}
 		}
 		expectations := []struct {
-			name  string
-			count int
+			name   string
+			active bool
 		}{
-			{name: "_output_contains", count: len(tc.Expectation.MustInclude)},
-			{name: "_output_not_contains", count: len(tc.Expectation.MustExclude)},
-			{name: "_output_contains_any", count: len(tc.Expectation.MayInclude)},
+			{name: "_output_contains", active: len(tc.Expectation.MustInclude) > 0},
+			{name: "_output_not_contains", active: len(tc.Expectation.MustExclude) > 0},
+			{name: "_output_contains_any", active: len(tc.Expectation.MayInclude) > 0},
+			{name: "_behavior", active: tc.Expectation.BehaviorRules.HasRules()},
 		}
 		for _, expectation := range expectations {
-			if expectation.count == 0 {
+			if !expectation.active {
 				continue
 			}
 			if err := add(expectation.name, false, "expectation-level"); err != nil {
@@ -262,7 +263,29 @@ func evaluateExpectations(tc *models.TestCase, gCtx *Context) map[string]models.
 		}
 	}
 
+	if res, ok := evaluateBehaviorExpectation(exp.BehaviorRules, gCtx); ok {
+		results["_behavior"] = res
+	}
+
 	return results
+}
+
+func evaluateBehaviorExpectation(rules models.BehaviorRules, gCtx *Context) (models.GraderResults, bool) {
+	if !rules.HasRules() {
+		return models.GraderResults{}, false
+	}
+	bg := &behaviorGrader{
+		name:           "_behavior",
+		maxToolCalls:   rules.MaxToolInvocations,
+		maxIterations:  rules.MaxRounds,
+		maxTokens:      rules.MaxTokens,
+		requiredTools:  rules.MustUseTool,
+		forbiddenTools: rules.ForbidTool,
+		maxDurationMS:  rules.MaxResponseTimeMs,
+	}
+	res, _ := bg.Grade(context.Background(), gCtx)
+	res.Weight = 1.0
+	return *res, true
 }
 
 func boolToFloat(b bool) float64 {

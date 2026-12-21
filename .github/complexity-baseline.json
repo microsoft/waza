@@ -1839,7 +1839,7 @@
     {
       "file": "internal/evidence/explain.go",
       "function": "resolveResult",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "internal/evidence/manifest.go",
