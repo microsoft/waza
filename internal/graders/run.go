@@ -100,17 +100,21 @@ func ValidatePairwiseGraderNames(specGraders []models.GraderConfig, tc *models.T
 				return err
 			}
 		}
+		if tc.Expectation.BehaviorRules.HasRules() {
+			if err := add("_behavior", false, "expectation-level"); err != nil {
+				return err
+			}
+		}
 		expectations := []struct {
-			name   string
-			active bool
+			name  string
+			count int
 		}{
-			{name: "_output_contains", active: len(tc.Expectation.MustInclude) > 0},
-			{name: "_output_not_contains", active: len(tc.Expectation.MustExclude) > 0},
-			{name: "_output_contains_any", active: len(tc.Expectation.MayInclude) > 0},
-			{name: "_behavior", active: tc.Expectation.BehaviorRules.HasRules()},
+			{name: "_output_contains", count: len(tc.Expectation.MustInclude)},
+			{name: "_output_not_contains", count: len(tc.Expectation.MustExclude)},
+			{name: "_output_contains_any", count: len(tc.Expectation.MayInclude)},
 		}
 		for _, expectation := range expectations {
-			if !expectation.active {
+			if expectation.count == 0 {
 				continue
 			}
 			if err := add(expectation.name, false, "expectation-level"); err != nil {

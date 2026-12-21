@@ -335,11 +335,12 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	tm.CostUSD = trialCost(r, traj)
 
 	run := models.RunResult{
-		RunNumber:   runNumber,
-		Attempts:    1,
-		DurationMs:  ev.durationMs,
-		Validations: map[string]models.GraderResults{},
-		Usage:       ev.usage,
+		RunNumber:           runNumber,
+		Attempts:            1,
+		DurationMs:          ev.durationMs,
+		DurationUnavailable: !ev.hasDur,
+		Validations:         map[string]models.GraderResults{},
+		Usage:               ev.usage,
 	}
 	run.SessionDigest = *sessionDigest(traj, ev.usage)
 	if traj != nil {

@@ -290,9 +290,11 @@ type RunResult struct {
 	// Status contains the overall status of the run.
 	// NOTE: if Status == [StatusError], then [ErrorMsg] will be set to the
 	// message from the error.
-	Status      Status                   `json:"status"`
-	DurationMs  int64                    `json:"duration_ms"`
-	Validations map[string]GraderResults `json:"validations"`
+	Status     Status `json:"status"`
+	DurationMs int64  `json:"duration_ms"`
+	// DurationUnavailable distinguishes unmeasured time from a recorded zero.
+	DurationUnavailable bool                     `json:"duration_unavailable,omitempty"`
+	Validations         map[string]GraderResults `json:"validations"`
 	// PartialValidations holds results from graders that completed before a
 	// later grader stopped grading with an operational error. It is set only on
 	// error runs, is incomplete evidence, and is never scored or counted toward

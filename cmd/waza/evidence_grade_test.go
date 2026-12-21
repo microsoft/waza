@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -188,6 +189,21 @@ func TestOrdinaryGradeBindsEveryEvidenceBearingRun(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, original, unchanged)
 		})
+	}
+}
+
+func TestRegradeBehaviorTimingDistinguishesRecordedZero(t *testing.T) {
+	tc := &models.TestCase{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxResponseTimeMs: 1}}}
+	for raw, want := range map[string]bool{
+		`{"duration_ms":0}`: true, `{"duration_ms":null}`: false, `{}`: false,
+		`{"duration_ms":0,"duration_unavailable":true}`: false,
+	} {
+		var run models.RunResult
+		require.NoError(t, json.Unmarshal([]byte(raw), &run))
+		graded, err := gradeRunWithJudge(t.Context(), &models.EvalSpec{}, tc, &run, "", "", io.Discard, false, evidenceGradeSource{})
+		require.NoError(t, err)
+		require.Contains(t, graded.Validations, "_behavior")
+		require.Equal(t, want, graded.Validations["_behavior"].Passed, raw)
 	}
 }
 

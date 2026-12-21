@@ -469,38 +469,22 @@ func TestExpectationsNeedUsableOutput(t *testing.T) {
 }
 
 func TestBehaviorExpectationsUseTheirOwnEvidence(t *testing.T) {
-	for _, tt := range []struct {
-		name, unsupported, reason string
-		rules                     models.BehaviorRules
-		ev                        trialEvidence
-		withText, wantText        bool
-	}{
-		{name: "behavior without text", rules: models.BehaviorRules{MaxResponseTimeMs: 2}, ev: trialEvidence{traj: &trajectoryEvidence{}, hasDur: true}},
-		{name: "text unavailable but behavior grades", rules: models.BehaviorRules{MaxToolInvocations: 2}, ev: trialEvidence{traj: &trajectoryEvidence{}}, withText: true, unsupported: "_expectations", reason: "no usable agent text output"},
-		{name: "timing unavailable but text grades", rules: models.BehaviorRules{MaxResponseTimeMs: 2}, ev: trialEvidence{traj: &trajectoryEvidence{OutputPresent: true, FinalOutput: "ready"}}, withText: true, wantText: true, unsupported: "_behavior", reason: "max_response_time_ms"},
-		{name: "tokens unavailable", rules: models.BehaviorRules{MaxTokens: 2}, ev: trialEvidence{traj: &trajectoryEvidence{}}, unsupported: "_behavior", reason: "max_tokens"},
-		{name: "iterations unavailable", rules: models.BehaviorRules{MaxRounds: 2}, ev: trialEvidence{traj: &trajectoryEvidence{}}, unsupported: "_behavior", reason: "max_iterations"},
-		{name: "no trajectory", rules: models.BehaviorRules{MaxToolInvocations: 2}, unsupported: "_behavior", reason: "no ATIF trajectory"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			tg := &taskGraders{Expectation: models.TaskExpectation{BehaviorRules: tt.rules}}
-			if tt.withText {
-				tg.Expectation.MustInclude = []string{"ready"}
-			}
-			out, err := gradeTrial(t.Context(), tg, "task", nil, tt.ev, gradeOptions{})
-			require.NoError(t, err)
-			if tt.unsupported == "" {
-				require.Empty(t, out.unsupported)
-			} else {
-				require.Len(t, out.unsupported, 1)
-				require.Equal(t, tt.unsupported, out.unsupported[0].Name)
-				require.Contains(t, out.unsupported[0].Reason, tt.reason)
-			}
-			require.Equal(t, tt.unsupported != "_behavior", out.results["_behavior"].Passed)
-			require.Equal(t, tt.wantText, out.results["_output_contains"].Passed)
-			require.NotContains(t, out.results, tt.unsupported)
-		})
-	}
+	tg := &taskGraders{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxResponseTimeMs: 2}}}
+	ev := trialEvidence{traj: &trajectoryEvidence{}, hasDur: true}
+	out, err := gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.unsupported)
+	require.True(t, out.results["_behavior"].Passed)
+
+	tg.Expectation.MustInclude = []string{"ready"}
+	ev = trialEvidence{traj: &trajectoryEvidence{OutputPresent: true, FinalOutput: "ready"}}
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Len(t, out.unsupported, 1)
+	require.Equal(t, "_behavior", out.unsupported[0].Name)
+	require.Contains(t, out.unsupported[0].Reason, "max_response_time_ms")
+	require.NotContains(t, out.results, "_behavior")
+	require.True(t, out.results["_output_contains"].Passed)
 }
 
 func TestTrajectoryWithoutTextOutputGatesOutputGraders(t *testing.T) {

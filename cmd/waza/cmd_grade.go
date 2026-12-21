@@ -557,6 +557,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		CommandInvocations: run.CommandInvocations,
 		UserInputRequests:  models.UserInputRecordsOf(run.UserInputRequests),
 		DurationMS:         run.DurationMs,
+		DurationPresent:    !run.DurationUnavailable,
 		SessionID:          run.SessionDigest.SessionID,
 		WorkspaceDir:       workspace,
 		SkillInvocations:   skillInvocations,
@@ -643,16 +644,18 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 }
 
 func preservedGradeInputs(spec *models.EvalSpec, task *models.TestCase) ([]string, error) {
+	if task.Expectation.BehaviorRules.HasRules() {
+		return nil, fmt.Errorf("preserved-state grading does not support expected.behavior; grade recorded outputs without --evidence-snapshot")
+	}
 	for _, check := range []struct {
-		name    string
-		present bool
+		name   string
+		values []string
 	}{
-		{"output_contains", len(task.Expectation.MustInclude) > 0},
-		{"output_not_contains", len(task.Expectation.MustExclude) > 0},
-		{"output_contains_any", len(task.Expectation.MayInclude) > 0},
-		{"behavior", task.Expectation.BehaviorRules.HasRules()},
+		{"output_contains", task.Expectation.MustInclude},
+		{"output_not_contains", task.Expectation.MustExclude},
+		{"output_contains_any", task.Expectation.MayInclude},
 	} {
-		if check.present {
+		if len(check.values) > 0 {
 			return nil, fmt.Errorf("preserved-state grading does not support expected.%s; grade recorded outputs without --evidence-snapshot", check.name)
 		}
 	}
