@@ -88,13 +88,13 @@ function lockfileChanges(changes) {
 // Each parser requires image data and walks the format to its end marker, where the blob must end, so appended payloads are refused.
 function png(b) {
   if (!b.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return false;
-  const seen = new Set();
+  let idat = 0;
   for (let at = 8; at + 12 <= b.length;) {
     const size = b.readUInt32BE(at), end = at + 12 + size, type = b.toString('latin1', at + 4, at + 8);
     if (end > b.length || !/^[A-Za-z]{4}$/.test(type) || (at === 8) !== (type === 'IHDR') || (type === 'IHDR' && size !== 13) ||
       crc32(b.subarray(at + 4, end - 4)) !== b.readUInt32BE(end - 4)) return false;
-    seen.add(type);
-    if (type === 'IEND') return end === b.length && size === 0 && seen.has('IDAT');
+    if (type === 'IDAT') idat += size;
+    if (type === 'IEND') return end === b.length && size === 0 && idat > 0;
     at = end;
   }
   return false;
@@ -109,11 +109,17 @@ function jpeg(b) {
     if (marker === 0xd9) return at === b.length && scan;
     if (restart(marker) || marker === 0x01) continue;
     if (marker === undefined || marker === 0x00 || at + 2 > b.length || b.readUInt16BE(at) < 2) return false;
-    at += b.readUInt16BE(at);
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) frame = true;
-    if (marker === 0xda && !(scan = frame)) return false;
+    const length = b.readUInt16BE(at), sof = marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker);
+    // Header minimums count at least one component; an out-of-range count byte is undefined and fails the comparison.
+    if (sof && !(b[at + 7] > 0 && length >= 8 + 3 * b[at + 7])) return false;
+    if (marker === 0xda && !(frame && b[at + 2] > 0 && length >= 6 + 2 * b[at + 2])) return false;
+    frame ||= sof;
+    at += length;
+    if (marker !== 0xda) continue;
     // Entropy-coded scan data ends at the first marker that is neither a stuffed zero nor a restart.
-    if (marker === 0xda) while (at < b.length && !(b[at] === 0xff && b[at + 1] !== 0x00 && !restart(b[at + 1]))) at++;
+    const coded = at;
+    while (at < b.length && !(b[at] === 0xff && b[at + 1] !== 0x00 && !restart(b[at + 1]))) at++;
+    scan ||= at > coded;
   }
   return false;
 }
@@ -131,7 +137,8 @@ function gif(b) {
     if (kind === 0x21) at++;
     else if (kind === 0x2c && at + 9 <= b.length) {
       at += 10 + table(b[at + 8]);
-      image = true;
+      // The first sub-block after the LZW minimum code size must carry image data.
+      image ||= b[at] > 0;
     }
     else return false;
     if (!blocks()) return false;
@@ -141,14 +148,21 @@ function gif(b) {
 function webp(b) {
   if (b.length < 20 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WEBP' ||
     b.readUInt32LE(4) + 8 !== b.length || !['VP8 ', 'VP8L', 'VP8X'].includes(b.toString('latin1', 12, 16))) return false;
-  let at = 12, image = false;
-  while (at + 8 <= b.length) {
-    const type = b.toString('latin1', at, at + 4), size = b.readUInt32LE(at + 4), data = at + 8;
-    if ((type === 'VP8L' && b[data] === 0x2f) || (type === 'VP8 ' && b.toString('hex', data + 3, data + 6) === '9d012a') ||
-      type === 'ANMF') image = true;
-    at = data + size + (size & 1);
-  }
-  return at === b.length && image;
+  const walk = (start, end, counts) => {
+    let at = start, image = false;
+    while (at + 8 <= end) {
+      const type = b.toString('latin1', at, at + 4), size = b.readUInt32LE(at + 4), data = at + 8;
+      if (size > end - data) return false;
+      image ||= counts(type, data, size);
+      at = data + size + (size & 1);
+    }
+    return at === end && image;
+  };
+  // A frame needs a VP8L or VP8 chunk holding its whole header and signature; an ANMF needs its header and a nested frame.
+  const frame = (type, data, size) => type === 'VP8L' ? size >= 5 && b[data] === 0x2f :
+    type === 'VP8 ' && size >= 10 && b.toString('hex', data + 3, data + 6) === '9d012a';
+  return walk(12, b.length, (type, data, size) => frame(type, data, size) ||
+    (type === 'ANMF' && size >= 24 && walk(data + 16, data + size, frame)));
 }
 const rasters = [[/\.png$/i, png], [/\.jpe?g$/i, jpeg], [/\.gif$/i, gif], [/\.webp$/i, webp]];
 const imageRoots = ['docs/images/', 'site/public/images/', 'web/public/'];

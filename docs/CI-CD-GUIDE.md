@@ -335,8 +335,13 @@ still reads "No eligible verdict"; the run link shows the oversize error. The
 reviewer rejects LFS pointer changes. A binary file may change only at a
 regular non-executable path under `docs/images/`, `site/public/images/` or
 `web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
-whose structure parses with nothing after its end marker; any other binary,
-including SVG, symlinks and appended payloads, fails the job. Allowed images
+whose structure parses with nonempty image data and nothing after its end
+marker; any other binary,
+including SVG, symlinks and appended payloads, fails the job. The check does
+not decode pixels: the guarantee is a well-formed raster with nothing
+appended, and valid images can carry arbitrary bytes in ancillary chunks
+anyway, so decoding would add parser surface without strengthening it.
+Allowed images
 are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
 sizes (`null` for an absent side). A PR whose only changes are binary still

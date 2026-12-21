@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { crc32 } = require('node:zlib');
+const { crc32, deflateSync } = require('node:zlib');
 const { reviewSha256 } = require('./verdict-v1.cjs');
 const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
@@ -16,11 +16,27 @@ const chunk = (type, data) => {
   bytes.writeUInt32BE(crc32(bytes.subarray(4, 8 + data.length)), 8 + data.length);
   return bytes;
 };
-const png = (seed, image = chunk('IDAT', Buffer.from('789c030000000001', 'hex'))) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+// Minimal real images: a 1x1 grayscale PNG whose IDAT inflates to one filtered scanline, and Pillow-encoded 1x1 images.
+const png = (seed, image = chunk('IDAT', deflateSync(Buffer.from([0, 0])))) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
   chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0])), chunk('tEXt', Buffer.from(`seed\0${seed}`)), image, chunk('IEND', Buffer.alloc(0))]);
-const jpeg = Buffer.from('ffd8ffe000044a46ffc0000b080001000101011100ffda000212ff0034ffd9', 'hex');
-const gif = Buffer.from([...Buffer.from('GIF89a'), 1, 0, 1, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0, 0x3b]);
-const webp = Buffer.from('RIFF\x10\0\0\0WEBPVP8L\x04\0\0\0\x2f\0\0\0', 'latin1');
+const jpeg = Buffer.from(`ffd8ffe000104a46494600010100000100010000ffdb004300${'ff'.repeat(64)}ffc0000b080001000101011100` +
+  'ffc40014000100000000000000000000000000000003ffc40014100100000000000000000000000000000000ffda0008010100003f0037ffd9', 'hex');
+const gif = Buffer.from('474946383761010001008000000000000000002c000000000100010000080400010404003b', 'hex');
+const vp8l = Buffer.from('2f00000000071011fd0f4444ff03', 'hex');
+const riff = (...chunks) => {
+  const body = Buffer.concat([Buffer.from('WEBP'), ...chunks.map(([type, data]) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(data.length);
+    return Buffer.concat([Buffer.from(type, 'latin1'), size, data, Buffer.alloc(data.length & 1)]);
+  })]);
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(body.length);
+  return Buffer.concat([Buffer.from('RIFF'), size, body]);
+};
+const webp = riff(['VP8L', vp8l]);
+const lossy = riff(['VP8 ', Buffer.from('3001009d012a010001000cc0ce25a400037000feec670000', 'hex')]);
+const animated = (frame = riff(['VP8L', vp8l]).subarray(12)) => riff(['VP8X', Buffer.from('02000000000000000000', 'hex')],
+  ['ANIM', Buffer.alloc(6)], ['ANMF', Buffer.concat([Buffer.from('00000000000000000000000064000000', 'hex'), frame])]);
 
 test('captures immutable test-merge diffs without checking out the review target', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
@@ -305,14 +321,16 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
   const file = bytes => ['100644', bytes], odd = 'docs/images/q"u\note.webp';
   const base = tree({ 'notes.txt': file('before\n'), 'docs/images/shot.png': file(png('a')), 'web/public/old.gif': file(gif) });
   const head = tree({ 'notes.txt': file('after\n'), 'docs/images/shot.png': file(png('b')), 'web/public/old.gif': null,
-    'site/public/images/photo.jpg': file(jpeg), [odd]: file(webp) });
+    'site/public/images/photo.jpg': file(jpeg), [odd]: file(webp), 'web/public/anim.webp': file(animated()),
+    'web/public/lossy.webp': file(lossy) });
   const subject = review(base, head), diff = captureSnapshot(subject, git);
   const [text, manifest] = diff.split(/^(?=waza-binary-summary-v1: )/m);
   assert.equal(text, git('diff', '--no-color', '--function-context', base, subject.target, '--', 'notes.txt').toString());
   const record = (path, before, after) => JSON.stringify({ path, oldBlob: before && id(before), newBlob: after && id(after),
     oldSize: before?.length ?? null, newSize: after?.length ?? null });
   assert.deepEqual(manifest.split('\n').slice(1), [record(odd, null, webp), record('docs/images/shot.png', png('a'), png('b')),
-    record('site/public/images/photo.jpg', null, jpeg), record('web/public/old.gif', gif, null), '']);
+    record('site/public/images/photo.jpg', null, jpeg), record('web/public/anim.webp', null, animated()),
+    record('web/public/lossy.webp', null, lossy), record('web/public/old.gif', gif, null), '']);
   assert.ok(!diff.includes('\0') && !/^Binary files /m.test(diff) && !diff.includes('IHDR'));
 
   const rejected = [['assets/shot.png', file(png('c'))], ['xdocs/images/shot.png', file(png('c'))],
@@ -323,7 +341,13 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
     ['docs/images/short.webp', file(webp.subarray(0, -1))], ['docs/images/crc.png', file(Buffer.concat([png('c').subarray(0, -1), Buffer.from([0])]))],
     ['docs/images/blank.png', file(png('c', Buffer.alloc(0)))], ['docs/images/bare.jpg', file(Buffer.from('ffd8fffe000300ffd9', 'hex'))],
     ['docs/images/blank.gif', file(Buffer.concat([gif.subarray(0, 13), Buffer.from([0x3b])]))],
-    ['docs/images/bogus.webp', file(Buffer.concat([webp.subarray(0, -4), Buffer.alloc(4)]))]];
+    ['docs/images/bogus.webp', file(riff(['VP8L', Buffer.concat([Buffer.from([0x2e]), vp8l.subarray(1)])]))],
+    ['docs/images/empty-idat.png', file(png('c', chunk('IDAT', Buffer.alloc(0))))],
+    ['docs/images/empty-headers.jpg', file(Buffer.from('ffd8ffc00002ffda0002ffd9', 'hex'))],
+    ['docs/images/empty-scan.jpg', file(Buffer.from(jpeg.toString('hex').replace('3f0037ffd9', '3f00ffd9'), 'hex'))],
+    ['docs/images/empty-data.gif', file(Buffer.from(gif.toString('hex').replace('08040001040400', '0800'), 'hex'))],
+    ['docs/images/empty-anmf.webp', file(riff(['VP8X', Buffer.alloc(10)], ['ANMF', Buffer.alloc(0)]))],
+    ['docs/images/header-anmf.webp', file(animated(Buffer.alloc(0)))], ['docs/images/empty-vp8l.webp', file(riff(['VP8L', Buffer.alloc(0)]))]];
   for (const [path, entry] of rejected) {
     assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': file(`${path}\n`), [path]: entry }, head)), git),
       /is not an allowlisted raster image/, path);
