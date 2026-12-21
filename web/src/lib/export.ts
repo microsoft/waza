@@ -1,6 +1,10 @@
 import type { RunSummary, RunDetail } from "../api/client";
 
-function escapeCSV(value: string): string {
+type CSVCell = string | number;
+
+function escapeCSV(value: CSVCell): string {
+  if (typeof value === "number") return String(value);
+
   // Neutralize spreadsheet formula injection (including leading whitespace bypass)
   const FORMULA_RE = /^[\s]*[=+\-@]/;
   let safe = value;
@@ -13,7 +17,7 @@ function escapeCSV(value: string): string {
   return safe;
 }
 
-export function toCSV(headers: string[], rows: string[][]): string {
+export function toCSV(headers: string[], rows: CSVCell[][]): string {
   const headerLine = headers.map(escapeCSV).join(",");
   const dataLines = rows.map((row) => row.map(escapeCSV).join(","));
   return [headerLine, ...dataLines].join("\n");
@@ -54,13 +58,11 @@ export function exportRunsToCSV(runs: RunSummary[]) {
     r.outcome,
     String(r.passCount),
     String(r.taskCount),
-    r.taskCount > 0
-      ? `${Math.round((r.passCount / r.taskCount) * 100)}%`
-      : "0%",
+    r.taskCount > 0 ? r.passCount / r.taskCount : 0,
     String(r.tokens),
     // Empty cell (not a placeholder glyph) so spreadsheets keep the column numeric.
     r.aiCredits != null ? String(r.aiCredits) : "",
-    String(Math.round(r.duration)),
+    r.duration,
     r.timestamp,
   ]);
   downloadCSV(toCSV(headers, rows), "waza-runs.csv");
@@ -78,14 +80,14 @@ export function exportRunDetailToCSV(run: RunDetail) {
     "Grader Score",
     "Grader Message",
   ];
-  const rows: string[][] = [];
+  const rows: CSVCell[][] = [];
   for (const task of run.tasks) {
     if (task.graderResults.length === 0) {
       rows.push([
         task.name,
         task.outcome,
-        `${Math.round(task.score * 100)}%`,
-        String(Math.round(task.duration)),
+        task.score,
+        task.duration,
         "",
         "",
         "",
@@ -97,17 +99,17 @@ export function exportRunDetailToCSV(run: RunDetail) {
         rows.push([
           task.name,
           task.outcome,
-          `${Math.round(task.score * 100)}%`,
-          String(Math.round(task.duration)),
+          task.score,
+          task.duration,
           g.name,
           g.type,
           g.passed ? "yes" : "no",
-          `${Math.round(g.score * 100)}%`,
+          g.score,
           g.message,
         ]);
       }
     }
   }
-  const filename = `waza-run-${run.spec}-${run.id.slice(0, 8)}.csv`;
+  const filename = `waza-run-${run.spec}-${run.id}.csv`;
   downloadCSV(toCSV(headers, rows), filename);
 }
