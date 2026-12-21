@@ -427,16 +427,18 @@ func confidenceIntervalResponse(ci *statistics.ConfidenceInterval) *ConfidenceIn
 	}
 }
 
-func promptFromRun(run models.RunResult) string {
-	if run.Prompt != "" {
-		return run.Prompt
+func promptFromRun(run models.RunResult) *string {
+	if run.Prompt != nil {
+		prompt := *run.Prompt
+		return &prompt
 	}
 	for _, e := range run.Transcript {
 		if data, ok := e.Data.(*copilot.UserMessageData); ok && data.Content != "" {
-			return data.Content
+			prompt := data.Content
+			return &prompt
 		}
 	}
-	return ""
+	return nil
 }
 
 // ListRuns returns all runs sorted by the given field and order.

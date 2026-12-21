@@ -313,9 +313,10 @@ func TestTraceResponderFailurePreservesActorUsageAndPrivacy(t *testing.T) {
 					require.Empty(t, taskSpan.Events)
 				}
 				attrs := traceAttributes(turnSpan.Attributes)
-				require.Contains(t, run.Prompt, prompt)
+				require.NotNil(t, run.Prompt)
+				require.Contains(t, *run.Prompt, prompt)
 				if includePayloads {
-					require.Equal(t, run.Prompt, attrs["gen_ai.prompt"])
+					require.Equal(t, *run.Prompt, attrs["gen_ai.prompt"])
 					require.Equal(t, output, attrs["gen_ai.completion"])
 				} else {
 					require.NotContains(t, attrs, "gen_ai.prompt")

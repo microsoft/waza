@@ -63,7 +63,7 @@
   "internal/runnerunit/lifecycle_process_test.go": {
     "walkers": "67d62ce86be17285a8abf78326f15ae31312026440725152bd0c0798a35142bd",
     "roots": [],
-    "package": "55a88df8293b77b1a66c049fa08de8fc6538a6d3924e6bcf353fac6841f34304",
+    "package": "b26e6a6c39186e52c391d0a1385434f43615a3c9332cc5183aa877983980115b",
     "evidence": "Both snapshotFiles calls use the owning test t.TempDir."
   },
   "internal/snapshot/fixtures.go": {"walkers": "f16bf2aade4fb3902e781e13d3b55df2798d08fb77d7256dde74bf8011fe1aef"},

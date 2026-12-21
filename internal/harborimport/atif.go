@@ -105,13 +105,15 @@ type atifFinalMetrics struct {
 
 // trajectoryEvidence is the waza view of one ATIF trajectory.
 type trajectoryEvidence struct {
-	SessionID  string
-	Model      string
-	Prompt     string
-	Transcript []models.TranscriptEvent
-	ToolCalls  []models.ToolCall
-	ToolsUsed  []string
-	ToolEvents []models.ToolEvent
+	SessionID string
+	Model     string
+	Prompt    string
+	// RecordedPrompt is nil when the trajectory has no user message.
+	RecordedPrompt *string
+	Transcript     []models.TranscriptEvent
+	ToolCalls      []models.ToolCall
+	ToolsUsed      []string
+	ToolEvents     []models.ToolEvent
 	// SuccessKnown is index-aligned with ToolCalls and ToolEvents; false
 	// means the producer reported no success state for that call.
 	SuccessKnown []bool
@@ -225,6 +227,15 @@ func parseTrajectory(data []byte) (*atifTrajectory, error) {
 	return &traj, nil
 }
 
+// recordPrompt keeps the first non-empty user message as the prompt.
+// RecordedPrompt stays nil only when the trajectory has no user message.
+func (ev *trajectoryEvidence) recordPrompt(text string) {
+	if ev.Prompt == "" {
+		ev.Prompt = text
+		ev.RecordedPrompt = &ev.Prompt
+	}
+}
+
 // convertTrajectory maps ATIF steps onto waza transcript and tool evidence.
 // Tool calls keep step order then array order (duplicates included); results
 // join by source_call_id within the owning step, never by position.
@@ -254,9 +265,7 @@ func convertTrajectory(traj *atifTrajectory) (*trajectoryEvidence, error) {
 				ev.Transcript = append(ev.Transcript, transcriptEvent(&copilot.SystemMessageData{Content: text, Role: copilot.SystemMessageRoleSystem}))
 				continue
 			}
-			if ev.Prompt == "" {
-				ev.Prompt = text
-			}
+			ev.recordPrompt(text)
 			ev.Transcript = append(ev.Transcript, transcriptEvent(&copilot.UserMessageData{Content: text}))
 			continue
 		case "system":

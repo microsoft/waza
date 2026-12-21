@@ -51,7 +51,8 @@ func TestRunnerCompatSymlinkParentSourcesCompiledProcess(t *testing.T) {
 			require.Equal(t, "os-selected-suite", native.BenchName)
 			require.Len(t, native.TestOutcomes, 1)
 			require.Len(t, native.TestOutcomes[0].Runs, 1)
-			require.Equal(t, "hello", native.TestOutcomes[0].Runs[0].Prompt, "native resolves tasks from the cleaned eval directory")
+			require.NotNil(t, native.TestOutcomes[0].Runs[0].Prompt)
+			require.Equal(t, "hello", *native.TestOutcomes[0].Runs[0].Prompt, "native resolves tasks from the cleaned eval directory")
 
 			t.Run("local run", func(t *testing.T) {
 				compatArtifact := filepath.Join(directory, "compat.json")

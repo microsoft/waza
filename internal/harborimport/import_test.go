@@ -1054,3 +1054,27 @@ func TestReadRegularFileRejectsNonRegular(t *testing.T) {
 	_, err = readRegularFile(root, "result.json")
 	require.Error(t, err, "a directory where a file is expected must be rejected")
 }
+
+func TestImportRecordsPromptOnlyFromUserSteps(t *testing.T) {
+	for name, tc := range map[string]struct {
+		steps string
+		want  *string
+	}{
+		"no user step":      {steps: `{"step_id":1,"source":"agent","message":"done"}`},
+		"empty user prompt": {steps: `{"step_id":1,"source":"user","message":""},{"step_id":2,"source":"agent","message":"done"}`, want: new(string)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			job := filepath.Join(t.TempDir(), "job")
+			copyDir(t, fixtureJob, job)
+			paths, err := filepath.Glob(filepath.Join(job, "*", filepath.FromSlash(trajectoryRelPath)))
+			require.NoError(t, err)
+			require.NotEmpty(t, paths)
+			for _, path := range paths {
+				require.NoError(t, os.WriteFile(path, []byte(`{"schema_version":"ATIF-v1.8","steps":[`+tc.steps+`]}`), 0o600))
+			}
+			res := importFixture(t, Options{JobDir: job})
+			// Only the first trial of the fixture ships a trajectory.
+			require.Equal(t, tc.want, findTask(t, res.Outcome, "explain").Runs[0].Prompt)
+		})
+	}
+}
