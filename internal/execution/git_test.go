@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
@@ -101,6 +103,101 @@ func TestCloneGitResources_WorktreeWithBranchName_UsesDetach(t *testing.T) {
 	assert.Equal(t, "hello\n", string(got))
 }
 
+func TestWorktreeOperationsShareCommonDirectory(t *testing.T) {
+	source := initSourceRepo(t)
+	workspace := t.TempDir()
+	linked, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(workspace, "linked"), nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, linked.Cleanup(t.Context())) }()
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(workspace, "checkout"), nil)
+	require.NoError(t, err)
+	metadataOnly, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(workspace, "metadata-only"), nil)
+	require.NoError(t, err)
+	require.NoError(t, fixturedir.RemoveAll(metadataOnly.target))
+	resources := []models.GitResource{{Type: models.GitResourceTypeWorktree, Source: linked.target, Dest: "nested"}}
+
+	t.Run("while common directory is busy", func(t *testing.T) {
+		commonDir := worktree.commonDir
+		if runtime.GOOS == "windows" && len(filepath.VolumeName(commonDir)) == 2 {
+			commonDir = `\\?\` + strings.ToUpper(commonDir)
+		}
+		identity, err := directoryIdentity(commonDir)
+		require.NoError(t, err)
+		unlock, err := lockWorktreeOperations(t.Context(), commonDir, identity)
+		require.NoError(t, err)
+		defer unlock()
+
+		ctx, cancelWait := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancelWait()
+		_, err = CloneGitResources(ctx, resources, workspace)
+		for _, err := range []error{err, worktree.Cleanup(ctx), metadataOnly.CleanupMetadata(ctx)} {
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorContains(t, err, "waiting for git worktree operations")
+		}
+		require.NoDirExists(t, filepath.Join(workspace, "nested"))
+	})
+
+	nested, err := CloneGitResources(t.Context(), resources, workspace)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, nested[0].Cleanup(t.Context())) }()
+	require.NoError(t, worktree.Cleanup(t.Context()))
+	require.NoError(t, metadataOnly.CleanupMetadata(t.Context()))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.NoError(t, worktree.Cleanup(ctx))
+	require.NoError(t, metadataOnly.CleanupMetadata(ctx))
+}
+
+func TestShutdownReportsContendedWorktreeMetadataCleanup(t *testing.T) {
+	source := initSourceRepo(t)
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(t.TempDir(), "checkout"), nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, worktree.Cleanup(t.Context())) }()
+	require.NoError(t, fixturedir.RemoveAll(worktree.target))
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := lockWorktreeOperations(t.Context(), worktree.commonDir, worktree.commonIdentity)
+		require.NoError(t, err)
+		defer unlock()
+		engine := &CopilotEngine{}
+		err = engine.cleanupShutdownResources(t.Context(), nil, []GitResource{worktree})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, filepath.Base(worktree.adminDir))
+		require.Equal(t, []GitResource{worktree}, engine.gitResources)
+	})
+	require.NoError(t, worktree.CleanupMetadata(t.Context()))
+	require.NoDirExists(t, worktree.adminDir)
+}
+
+func TestDiagnosticTeardownRetainsContendedWorktreeMetadataCleanup(t *testing.T) {
+	source := initSourceRepo(t)
+	worktree, err := gitWorktreeAdd(t.Context(), source, "", filepath.Join(t.TempDir(), "checkout"), nil)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, worktree.Cleanup(t.Context())) }()
+	require.NoError(t, fixturedir.RemoveAll(worktree.target))
+	engine := &CopilotEngine{}
+	newOp := func() *diagnosticOperation {
+		return &diagnosticOperation{state: &diagnosticState{observer: func(ExecutionDiagnostic) error { return nil }}}
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := lockWorktreeOperations(t.Context(), worktree.commonDir, worktree.commonIdentity)
+		require.NoError(t, err)
+		defer unlock()
+		op := newOp()
+		engine.cleanupDiagnosticResources(t.Context(), op, nil, []GitResource{worktree})
+		require.Error(t, op.err())
+		require.Equal(t, []GitResource{worktree}, engine.gitResources)
+	})
+	retained := engine.gitResources
+	engine.gitResources = nil
+	op := newOp()
+	engine.cleanupDiagnosticResources(t.Context(), op, nil, retained)
+	require.NoError(t, op.err())
+	require.Empty(t, engine.gitResources)
+	require.NoDirExists(t, worktree.adminDir)
+}
+
 func TestCloneGitResourcesCleansEarlierWorktreeWhenLaterResourceFails(t *testing.T) {
 	source := initSourceRepo(t)
 	workspace := t.TempDir()
@@ -142,7 +239,7 @@ func TestRollbackGitResourcesUsesUncanceledContextAndJoinsCleanupErrors(t *testi
 	materializationErr := errors.New("git resource 1: checkout canceled")
 	cleanupErr := errors.New("cleanup probe failed")
 
-	err = rollbackGitResources(
+	failed, err := rollbackGitResources(
 		ctx,
 		[]GitResource{resources[0], &failingGitResource{err: cleanupErr}},
 		nil,
@@ -150,6 +247,7 @@ func TestRollbackGitResourcesUsesUncanceledContextAndJoinsCleanupErrors(t *testi
 	)
 	require.ErrorIs(t, err, materializationErr)
 	require.ErrorIs(t, err, cleanupErr)
+	require.Len(t, failed, 1)
 	require.NoDirExists(t, filepath.Join(workspace, "checkout"))
 	output, gitErr := runGit(t.Context(), source, "worktree", "list", "--porcelain")
 	require.NoError(t, gitErr)
@@ -166,6 +264,9 @@ func TestRollbackGitWorktreeAddIgnoresCanceledMaterializationContext(t *testing.
 	cancel()
 	cause := errors.New("record administrative directory")
 
+	unlock, err := lockWorktreeOperations(t.Context(), worktree.commonDir, worktree.commonIdentity)
+	require.NoError(t, err)
+	defer unlock()
 	err = rollbackGitWorktreeAdd(ctx, worktree, nil, cause)
 	require.ErrorIs(t, err, cause)
 	require.NoDirExists(t, worktree.target)
@@ -208,8 +309,12 @@ func TestRollbackGitWorktreeAddRecoversMetadataAfterTargetDisappears(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, fixturedir.RemoveAll(target))
 
-	worktree := &gitWorktree{sourceDir: source, target: target}
-	require.ErrorIs(t, worktree.recordAdminDir(t.Context()), fs.ErrNotExist)
+	commonDir, err := gitCommonDir(t.Context(), source)
+	require.NoError(t, err)
+	identity, err := directoryIdentity(commonDir)
+	require.NoError(t, err)
+	worktree := &gitWorktree{sourceDir: source, commonDir: commonDir, commonIdentity: identity, target: target}
+	require.ErrorIs(t, worktree.recordAdminDir(), fs.ErrNotExist)
 	recordedAdminDir := worktree.adminDir
 	require.NotEmpty(t, recordedAdminDir)
 	_, err = os.Lstat(target)
@@ -283,7 +388,7 @@ func TestGitWorktreeCleanupMetadataRetainsMismatchedBacklink(t *testing.T) {
 	require.DirExists(t, worktree.adminDir)
 
 	require.NoError(t, os.WriteFile(backlinkPath, originalBacklink, 0o600))
-	worktree.cleaned = false
+	worktree.cleaned.Store(false)
 	require.NoError(t, worktree.Cleanup(t.Context()))
 }
 

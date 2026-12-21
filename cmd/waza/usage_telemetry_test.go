@@ -246,6 +246,103 @@ func TestUsageTelemetry_ManagementCommandsAreLocalOnly(t *testing.T) {
 	assert.Empty(t, collector.take())
 }
 
+// Regression tests for #1479: runMain propagates this process's denial to child
+// processes by setting WAZA_TELEMETRY_OPTOUT=1. `waza telemetry status` must
+// report the environment the caller provided, not that propagated value.
+func TestUsageTelemetry_StatusIgnoresPropagatedOptOut(t *testing.T) {
+	// Behave like a released build so startup resolution reads the persistent
+	// setting and propagates the denial.
+	activate := func(t *testing.T) {
+		collector := newUsageCollector(t)
+		t.Cleanup(usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false))
+	}
+
+	t.Run("persistent disable", func(t *testing.T) {
+		isolateUsageTelemetry(t)
+		activate(t)
+		require.Equal(t, ExitSuccess, invokeCLI(t, "telemetry", "disable").code)
+		status := invokeCLI(t, "telemetry", "status")
+		require.Equal(t, ExitSuccess, status.code, status.stderr)
+		assert.Contains(t, status.stdout, "Product usage telemetry: inactive")
+		assert.Contains(t, status.stdout, "Persistent setting: disabled")
+		assert.Contains(t, status.stdout, usagetelemetry.ReasonUserDisabled)
+		assert.NotContains(t, status.stdout, usagetelemetry.ReasonEnvOptOut,
+			"WAZA_TELEMETRY_OPTOUT was not set by the caller")
+		// The status invocation resolved the persistent denial and propagated it.
+		assert.Equal(t, "1", os.Getenv(usagetelemetry.OptOutEnv), "denial must still reach child processes")
+	})
+
+	// status resolves flags from the real process arguments, which the
+	// in-process harness does not replace.
+	t.Run("--no-telemetry flag", func(t *testing.T) {
+		isolateUsageTelemetry(t)
+		activate(t)
+		previous := os.Args
+		os.Args = []string{"waza", "--no-telemetry", "telemetry", "status"}
+		t.Cleanup(func() { os.Args = previous })
+		status := invokeCLI(t, "--no-telemetry", "telemetry", "status")
+		require.Equal(t, ExitSuccess, status.code, status.stderr)
+		assert.Contains(t, status.stdout, "Product usage telemetry: inactive")
+		assert.Contains(t, status.stdout, usagetelemetry.ReasonFlag)
+		require.Equal(t, "1", os.Getenv(usagetelemetry.OptOutEnv), "the flag denial must have been propagated")
+		assert.NotContains(t, status.stdout, usagetelemetry.ReasonEnvOptOut,
+			"WAZA_TELEMETRY_OPTOUT was not set by the caller")
+	})
+
+	t.Run("project denial", func(t *testing.T) {
+		isolateUsageTelemetry(t)
+		activate(t)
+		require.NoError(t, os.WriteFile(".waza.yaml", []byte("telemetry:\n  disabled: true\n"), 0o644))
+		status := invokeCLI(t, "telemetry", "status")
+		require.Equal(t, ExitSuccess, status.code, status.stderr)
+		assert.Contains(t, status.stdout, "Product usage telemetry: inactive")
+		assert.Contains(t, status.stdout, usagetelemetry.ReasonProjectDisabled)
+		require.Equal(t, "1", os.Getenv(usagetelemetry.OptOutEnv), "the project denial must have been propagated")
+		assert.NotContains(t, status.stdout, usagetelemetry.ReasonEnvOptOut,
+			"WAZA_TELEMETRY_OPTOUT was not set by the caller")
+	})
+
+	t.Run("re-enabled after disable", func(t *testing.T) {
+		isolateUsageTelemetry(t)
+		activate(t)
+		require.Equal(t, ExitSuccess, invokeCLI(t, "telemetry", "disable").code)
+		require.Equal(t, ExitSuccess, invokeCLI(t, "telemetry", "enable").code)
+		status := invokeCLI(t, "telemetry", "status")
+		require.Equal(t, ExitSuccess, status.code, status.stderr)
+		assert.NotContains(t, status.stdout, usagetelemetry.ReasonEnvOptOut)
+		assert.NotContains(t, status.stdout, usagetelemetry.ReasonUserDisabled)
+	})
+}
+
+func TestUsageTelemetry_StatusReportsCallerOptOutEnv(t *testing.T) {
+	for _, value := range []string{"1", "true"} {
+		t.Run(value, func(t *testing.T) {
+			isolateUsageTelemetry(t)
+			t.Setenv(usagetelemetry.OptOutEnv, value)
+			resetRunGlobals()
+			reader, writer, err := os.Pipe()
+			require.NoError(t, err)
+			stdout := os.Stdout
+			os.Stdout = writer
+			captured := make(chan string)
+			go func() {
+				data, _ := io.ReadAll(reader)
+				captured <- string(data)
+			}()
+			var stderr bytes.Buffer
+			code := runMain(&stderr, []string{"telemetry", "status"})
+			os.Stdout = stdout
+			require.NoError(t, writer.Close())
+			out := <-captured
+			require.Equal(t, ExitSuccess, code, stderr.String())
+			assert.Contains(t, out, "Product usage telemetry: inactive")
+			assert.Contains(t, out, usagetelemetry.ReasonEnvOptOut,
+				"a caller-set WAZA_TELEMETRY_OPTOUT must still be reported")
+			assert.NotContains(t, out, usagetelemetry.ReasonUserDisabled)
+		})
+	}
+}
+
 func TestUsageTelemetry_CommandErrorCodeUsesOnlyTypedSentinels(t *testing.T) {
 	aggregate := fmt.Errorf("%w: C:\\secret", manifestaggregate.ErrInvalid)
 	isolation := fmt.Errorf("wrapped: %w", executionisolation.ErrInvalid)

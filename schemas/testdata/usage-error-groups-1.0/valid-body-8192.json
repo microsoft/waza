@@ -1,0 +1,43 @@
+{
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             "schema_version": "1.0",
+  "generated_at": "2026-12-19T06:00:00Z",
+  "window_days": 30,
+  "groups": [
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_start_failed",
+      "error_stage": "initialize",
+      "occurrences": 40,
+      "first_seen": "2026-11-20",
+      "last_seen": "2026-12-19"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "runner run",
+      "error_code": "copilot_session_create_failed",
+      "error_stage": "execute",
+      "occurrences": 12,
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-18"
+    },
+    {
+      "taxonomy_version": "1.0",
+      "command": "aggregate",
+      "error_code": "aggregate_invalid_input",
+      "error_stage": "input",
+      "occurrences": 5,
+      "first_seen": "2026-12-10",
+      "last_seen": "2026-12-10"
+    },
+    {
+      "taxonomy_version": "1.1",
+      "command": "run",
+      "error_code": "run_spec_invalid",
+      "error_stage": "input",
+      "occurrences": 2147483647,
+      "first_seen": "2026-11-21",
+      "last_seen": "2026-12-19"
+    }
+  ]
+}

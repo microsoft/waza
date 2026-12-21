@@ -29,6 +29,7 @@ import (
 	"github.com/microsoft/waza/internal/runnerterminal"
 	"github.com/microsoft/waza/internal/runnerunit"
 	"github.com/microsoft/waza/internal/schemaloader"
+	"github.com/microsoft/waza/internal/testutil/privacyseed"
 	"github.com/microsoft/waza/internal/webapi"
 	"github.com/microsoft/waza/schemas"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -54,6 +55,9 @@ func (c *runnerSDKClient) Start(context.Context) error {
 	c.starts.Add(1)
 	if c.mode == "startup-failure" {
 		return errors.New("injected startup rejection")
+	}
+	if c.mode == "startup-payload" {
+		return errors.Join(errors.New("copilot for "+privacyseed.Values[0]), errors.New(privacyseed.ProviderPayload))
 	}
 	if c.mode == "startup-hang" {
 		<-c.forced

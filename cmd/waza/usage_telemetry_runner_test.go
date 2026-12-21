@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/microsoft/waza/internal/testutil/privacyseed"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +26,7 @@ func TestUsageTelemetry_RunnerRunClassifiesTypedCopilotFailure(t *testing.T) {
 			SettingsPath: filepath.Join(t.TempDir(), "telemetry.json"), WorkDir: t.TempDir()})
 		require.True(t, policy.Enabled, "%v", policy.Reasons)
 		usagetelemetry.Start(policy, "1.0.0")
-		service, _ := runnerSDKService(t, "startup-failure")
+		service, _ := runnerSDKService(t, "startup-payload")
 		envelope := runCopilotCLI(t, t.Context(), service, request)
 		usagetelemetry.Shutdown(5 * time.Second)
 		return envelope.ExitCode, string(envelope.Outcome), collector.take()
@@ -48,4 +50,8 @@ func TestUsageTelemetry_RunnerRunClassifiesTypedCopilotFailure(t *testing.T) {
 	assert.Equal(t, "runner run", event["command"])
 	assert.Equal(t, "copilot_start_failed", event["error_code"])
 	assert.Equal(t, "initialize", event["error_stage"])
+	// The SDK's startup error carried a provider payload; no seed reaches either event.
+	sent, err := json.Marshal(append(offEvents, onEvents...))
+	require.NoError(t, err)
+	privacyseed.AssertAbsent(t, "runner run events", sent)
 }

@@ -87,12 +87,15 @@ network or model inference:
 node --test .github/scripts/pr-feedback-reflection.test.cjs
 ```
 
-After a successful stable-tag `Release` workflow run,
-`.github/workflows/pr-feedback-reflection.yml` collects the tag range from the
-preceding stable tag with a successful `Release` workflow run through the new
-tag. Failed releases do not advance the automatic predecessor. Manual dispatch
-accepts an explicit `to_tag` and optional `from_tag`; without `from_tag`, it
-uses the preceding successful release tag. It uploads
+After any completed stable-tag `Release` workflow run whose release is
+published, `.github/workflows/pr-feedback-reflection.yml` collects the tag range
+from the newest earlier published stable release through the new tag. A release
+is published when `.github/scripts/release_published.sh` finds a non-draft,
+non-prerelease GitHub release with every asset in
+`.github/release-published-assets.txt`; a late Release job failure does not
+matter, and an unpublished tag skips collection. Manual dispatch accepts an
+explicit `to_tag` and optional `from_tag`; without `from_tag`, it uses the newest
+earlier published stable release. It uploads
 `pr-feedback-evidence-<tag>-run-<run_id>-attempt-<run_attempt>` containing
 `pr-feedback-evidence.json` with `kind: waza.pr-feedback-evidence` and
 `schema: 1`, plus the `taxonomy.json` snapshot used for the retro. The release
@@ -673,20 +676,17 @@ write access must select **Approve workflows to run** in the PR's merge box.
 Approving workflow execution does not replace the required code review or
 passing checks.
 
-For historical releases before this handoff, Pages normally requires a
-successful Release run for the checked-out version's
-tag. Its fallback requires a completed tag-push Release run for the exact tag
-SHA and name. In the latest attempt, all jobs must be successful or skipped
-except `Release Extension`, whose only failed step must be `Create Release PR`;
-both `Publish Extension` and `Publish Extension Provenance` must have succeeded.
-The matching GitHub Release must also be non-draft and include `checksums.txt`.
-The fallback is recorded in the Pages job summary; it does not synchronize the
-registry. The Release workflow's downstream `Native package smoke` job is
-skipped in this case, so record native smoke evidence separately and distinguish
-a same-source rebuild from tests of the published bytes.
-New releases retain success-only native-smoke dependencies on both publishers
-and **Registry sync PR**; missing handoff verification is not made green by the
-historical Pages exception.
+Pages deploys when `.github/scripts/release_published.sh v$(cat version.txt)`
+reports the release published: a non-draft, non-prerelease GitHub release that
+lists every asset in `.github/release-published-assets.txt`. Release creates the
+GitHub release only after qualification, with all CLI assets in one
+`gh release create` call, so a later failure in `Release Extension` or
+**Registry sync PR** no longer withholds Pages. A completed Release run of any
+conclusion triggers a Pages build; an unpublished version skips Deploy and
+records the reason in the job summary. Pages does not synchronize the registry.
+When Release fails after publication, its downstream `Native package smoke` job
+is skipped, so record native smoke evidence separately and distinguish a
+same-source rebuild from tests of the published bytes.
 
 ## Release Media (Every Release)
 
