@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { tripwireChildEnv } from "./rejecting-copilot-cli";
 
 const digest = "a".repeat(64);
 
@@ -53,7 +54,7 @@ test.describe("Actual aggregate fetch, component and download callers", () => {
     const output = join(directory, "mixed.json");
     execFileSync("go", ["test", "-count=1", "-run", "^TestMixedIdentityPublicReportFixture$",
       "./internal/manifestaggregate", "-args", "-aggregate-mixed-identity-fixture-output", output], {
-      cwd: resolve(".."), timeout: 120_000,
+      cwd: resolve(".."), env: tripwireChildEnv(), timeout: 120_000,
     });
     mixed = JSON.parse(await readFile(output, "utf8"));
     server = await createServer({
@@ -494,7 +495,7 @@ test.describe("Actual aggregate fetch, component and download callers", () => {
       const output = join(directory, "canonical.json");
       execFileSync("go", ["test", "-count=1", "-run", "^TestLargeCanonicalPublicReportFitsAggregateProfile$",
         "./internal/manifestaggregate", "-args", "-aggregate-browser-fixture-output", output], {
-        cwd: resolve(".."), timeout: 180_000, env: { ...process.env, NO_COLOR: "1" },
+        cwd: resolve(".."), timeout: 180_000, env: tripwireChildEnv({ NO_COLOR: "1" }),
       });
       const canonical = await readFile(output);
       expect(canonical.length).toBeGreaterThan(16 * 1024 * 1024);
