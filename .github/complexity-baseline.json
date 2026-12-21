@@ -549,7 +549,7 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": "cmd/waza/cmd_coverage.go",

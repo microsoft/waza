@@ -100,11 +100,6 @@ graders:
     config:
       assertions:
         - "len(output) > 0"
-  - type: text
-    name: relevant_content
-    config:
-      regex_match:
-        - "(?i)(explain|describe|analyze|implement)"
 tasks:
   - %q
 `, name, name, name, engine, model, taskGlob)
@@ -149,6 +144,12 @@ expected:
     - "function"
   outcomes:
     - type: task_completed
+graders:
+  - type: text
+    name: relevant_content
+    config:
+      regex_match:
+        - "(?i)(explain|explanation|describe|analyze|implement)"
 `
 }
 

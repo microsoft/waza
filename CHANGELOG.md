@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
+- `waza new skill` grades only the basic-usage task on its content, so a fresh scaffold no longer fails its should-not-trigger and empty-prompt tasks by construction ([#1500](https://github.com/microsoft/waza/issues/1500)).
+- `waza coverage` counts the grader types of the selected tasks as well as the eval's, so a task-level grader counts toward full coverage ([#1500](https://github.com/microsoft/waza/issues/1500)).
 
 ## [0.42.9] - 2026-12-19
 
