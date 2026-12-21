@@ -18,8 +18,8 @@
     "refresh:docs-media": "WAZA_REFRESH_DOCS_MEDIA=1 playwright test --project=chromium --retries=0"
   },
   "dependencies": {
-    "@astrojs/mdx": "^8.1.6",
-    "@astrojs/starlight": "^0.43.2",
+    "@astrojs/mdx": "^8.2.0",
+    "@astrojs/starlight": "^0.43.3",
     "astro": "^7.4.14",
     "rehype-parse": "^9.0.1",
     "rehype-remark": "^10.0.1",
@@ -31,8 +31,8 @@
     "unist-util-visit": "^5.2.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.0",
-    "typescript": "7.0.2"
+    "@playwright/test": "^1.66.1",
+    "typescript": "7.1.2"
   },
   "overrides": {
     "esbuild": "0.28.1"
