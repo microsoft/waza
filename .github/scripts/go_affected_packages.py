@@ -181,21 +181,31 @@ def repo_read_root(value):
                                           for part in value.split("/"))
 
 
+FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
+def reviewed_declaration(source, text, declaration):
+    """Check every audited-bound rule except package freshness."""
+    if not isinstance(declaration, dict) or set(declaration) != {"walkers", "roots", "package", "evidence"}:
+        return False
+    signature = walker_signature(text)
+    bound = declaration["roots"]
+    evidence = declaration["evidence"]
+    package = declaration["package"]
+    return bool(signature and declaration["walkers"] == signature and not source.startswith(LINT_TESTED_PREFIX)
+                and isinstance(bound, list) and all(repo_read_root(path) for path in bound)
+                and isinstance(evidence, str) and evidence.strip() and (bound or source.endswith("_test.go"))
+                and isinstance(package, str) and FINGERPRINT.fullmatch(package))
+
+
 def declared_roots(sources, inventory):
     """Only apply audited bounds to the exact package sources that were reviewed."""
     roots = {}
     for source, _, text in sources:
         declaration = inventory.get(source)
-        if not isinstance(declaration, dict) or set(declaration) != {"walkers", "roots", "package", "evidence"}:
-            continue
-        signature = walker_signature(text)
-        bound = declaration.get("roots")
-        evidence = declaration.get("evidence")
-        if (signature and declaration["walkers"] == signature and not source.startswith(LINT_TESTED_PREFIX)
-                and isinstance(bound, list) and all(repo_read_root(path) for path in bound)
-                and isinstance(evidence, str) and evidence.strip() and (bound or source.endswith("_test.go"))
-                and declaration.get("package") == package_fingerprint(source, sources)):
-            roots[source] = [path.lower() for path in bound]
+        if (reviewed_declaration(source, text, declaration)
+                and declaration["package"] == package_fingerprint(source, sources)):
+            roots[source] = [path.lower() for path in declaration["roots"]]
     return roots
 
 
@@ -219,17 +229,22 @@ def read_walker_inventory(root):
 
 
 def check_walker_inventory(sources, inventory):
+    """Yield (is_error, message); a reviewed but stale fingerprint only warns."""
     observed = walker_inventory(sources)
-    verified = declared_roots(sources, inventory)
+    texts = {source: text for source, _, text in sources}
     for source in sorted(observed.keys() | inventory.keys()):
         entry = inventory.get(source)
         if source not in observed:
-            yield f"{source}: remove stale walker entry"
+            yield True, f"{source}: remove stale walker entry"
         elif not isinstance(entry, dict) or entry.get("walkers") != observed[source]:
-            yield f"{source}: declare reviewed walkers ({observed[source]})"
-        elif set(entry) != {"walkers"} and (set(entry) != {"walkers", "roots", "package", "evidence"}
-                                           or source not in verified):
-            yield f"{source}: recheck the read roots or use conservative selection ({package_fingerprint(source, sources)})"
+            yield True, f"{source}: declare reviewed walkers ({observed[source]})"
+        elif set(entry) != {"walkers"}:
+            fingerprint = package_fingerprint(source, sources)
+            if not reviewed_declaration(source, texts[source], entry):
+                yield True, f"{source}: recheck the read roots or use conservative selection ({fingerprint})"
+            elif entry["package"] != fingerprint:
+                yield False, (f"{source}: package changed since its read roots were reviewed; using conservative "
+                              f"selection until they are rechecked ({fingerprint})")
 
 
 def traversal_roots(source, text, cwd_unstable=False):
@@ -373,8 +388,15 @@ def main(argv):
     root = os.getcwd()
     if argv[1:] == ["--check-read-roots"]:
         issues = list(check_walker_inventory(list(go_sources(root)), read_walker_inventory(root)))
-        if issues:
-            raise SystemExit("\n".join(issues))
+        for _, warning in (issue for issue in issues if not issue[0]):
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                escaped = warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::warning file={WALK_INVENTORY}::{escaped}")
+            else:
+                print(f"warning: {warning}")
+        errors = [message for is_error, message in issues if is_error]
+        if errors:
+            raise SystemExit("\n".join(errors))
         return
     if len(argv) != 3:
         raise SystemExit("Usage: go_affected_packages.py PLAN.json OUT_DIR")

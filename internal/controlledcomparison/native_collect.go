@@ -365,7 +365,7 @@ func executeNativeAttempt(ctx context.Context, admitted *nativetask.Admitted, re
 				RequestedModel: request.ModelID, RequestedReasoning: request.ReasoningEffort, Availability: "unavailable",
 				Reason: "SDK event/usage model labels do not establish engine or provider model versions."}},
 		ActualRow: releasepolicy.ActualRunRow{Origin: origin, Run: models.RunResult{RunNumber: key.Trial, Attempts: key.Attempt,
-			Prompt: request.Message, Status: models.StatusError, Validations: map[string]models.GraderResults{},
+			Prompt: &request.Message, Status: models.StatusError, Validations: map[string]models.GraderResults{},
 			SessionDigest: models.SessionDigest{ToolsUsed: []string{}, Errors: []string{}}}},
 	}
 	var mu sync.Mutex

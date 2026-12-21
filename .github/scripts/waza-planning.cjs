@@ -10,6 +10,9 @@ const VERSION = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const BRIEF = /<!-- decision-brief:v1 id=([1-9]\d*-[a-z0-9-]+) rev=([1-9]\d*) blocks=(#[1-9]\d*(?:,#[1-9]\d*)*)? -->/;
 const FEEDBACK = '<!-- waza-author-feedback:v1 -->';
 const PLAN_TITLE = 'Release plan (maintained by release planner)';
+const SWEEP_LIMIT = 8;
+const RELEASE_PRIORITY_LIMIT = 6;
+const SWEEP_CURSOR = '<!-- waza-planner-cursor:v1 ';
 const GATING_HEADING = '### Workflow gating issues';
 const GATING_MARKER = /gh-aw-workflow-id:\s*([a-z0-9][a-z0-9-]*)/gi;
 // Default PR size in changed lines (AGENTS.md "PR size and stacking"); larger work is planned as a stack.
@@ -17,6 +20,7 @@ const PR_SIZE_LIMIT = 400;
 const MAX_STACK_LAYERS = 8;
 const STACK_PLAN = '<!-- waza-stack-plan:v1 -->';
 const STACK_DEFERRED = '<!-- waza-stack-deferred:v1 -->';
+const MENTION = /(?:^|\W)@[a-z\d]/i;
 
 // Review workflows that skip while an issue carrying their marker is open, read from their skip-if-match.
 function gatingWorkflowIds(dir = require('node:path').join(__dirname, '..', 'workflows')) {
@@ -42,8 +46,52 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 const editable = issue => issue.state === 'open' && !issue.pull_request && !labels(issue).includes('agent:tracking') && !labels(issue).includes('type:roadmap');
 const trusted = comment => ['spboyer', 'github-actions[bot]'].includes(comment.user?.login);
 
+function sweepSelection(open, snapshot) {
+  const trackers = open.filter(issue => issue.title === PLAN_TITLE && labels(issue).includes('agent:tracking'));
+  if (trackers.length > 1) throw new Error(`Duplicate tracker: ${PLAN_TITLE}`);
+  const tracker = trackers[0];
+  const markers = (tracker?.body ?? '').split(/\r?\n/).filter(line => line.startsWith(SWEEP_CURSOR));
+  const match = markers.length ? /^<!-- waza-planner-cursor:v1 (\d+)(?: (\d+)(?: (\d+))?)? -->$/.exec(markers[0]) : null;
+  const candidates = [...new Map(open.filter(issue => editable(issue) && !(Date.parse(issue.created_at) > Date.parse(snapshot)))
+    .map(issue => [issue.number, issue])).values()].sort((a, b) => a.number - b.number);
+  const top = Math.max(0, ...candidates.map(i => i.number));
+  const cursor = markers.length ? Number(match?.[1]) : 0;
+  // A cycle ends at the highest issue present when it began, so new intake cannot starve wrapped issues.
+  const ceiling = match?.[2] === undefined ? top : Number(match[2]);
+  const intakeCursor = Number(match?.[3] ?? 0);
+  if (markers.length > 1 || ![cursor, ceiling, intakeCursor].every(Number.isSafeInteger) || cursor < 0 || cursor > ceiling) throw new Error('Invalid planner sweep cursor.');
+  // Open-release members without a current verification go first, leaving rotation slots so the backlog still advances.
+  const verified = new Set(open.filter(issue => labels(issue).includes('agent:tracking') && /^Release v/.test(issue.title))
+    .flatMap(issue => /<!-- waza-release-verified:(\S*) -->/.exec(issue.body ?? '')?.[1]?.split(',') ?? []));
+  const priority = candidates.filter(i => i.milestone?.state === 'open' && VERSION.test(i.milestone.title ?? '') &&
+    !verified.has(`${i.number}@${i.updated_at}`)).slice(0, RELEASE_PRIORITY_LIMIT);
+  const rest = candidates.filter(i => !priority.includes(i));
+  const slots = SWEEP_LIMIT - priority.length;
+  // Unlabeled issues above the ceiling would wait a whole cycle; their own cursor advances so each is taken once, leaving the walk a slot.
+  const intake = rest.filter(i => i.number > Math.max(ceiling, intakeCursor) &&
+    !labels(i).some(label => label.startsWith('release:'))).slice(0, slots - 1);
+  const walk = rest.filter(i => !intake.includes(i));
+  const current = walk.filter(i => i.number > cursor && i.number <= ceiling);
+  const rotation = [...current, ...walk.filter(i => !current.includes(i))].slice(0, slots - intake.length);
+  const cohort = [...priority, ...intake, ...rotation].map(i => i.number);
+  const walkNext = rotation.length > current.length ? `${rotation.at(-1).number} ${top}` :
+    current.length > rotation.length ? `${rotation.at(-1).number} ${ceiling}` : `0 ${top}`;
+  // A raised ceiling brings earlier intake into the walk, so intake restarts above it.
+  const nextIntake = Number(walkNext.split(' ')[1]) !== ceiling ? 0 : intake.at(-1)?.number ?? intakeCursor;
+  const next = nextIntake ? `${walkNext} ${nextIntake}` : walkNext;
+  return { snapshot, tracker: tracker?.number ?? null, cursor, ceiling, intake: intakeCursor, cohort, next };
+}
+
 function scope(context) {
   if (context.repo.owner !== REPO.owner || context.repo.repo !== REPO.repo) throw new Error('Expected microsoft/waza.');
+}
+
+function focusNumber(input) {
+  if (input === undefined || input === '') return null;
+  if ((typeof input === 'string' && /^[1-9]\d*$/.test(input) || typeof input === 'number') && positive(Number(input))) {
+    return Number(input);
+  }
+  throw new Error('Invalid planner issue number.');
 }
 
 function currentBrief(comments, issue) {
@@ -118,7 +166,7 @@ async function gatingScopeHeld(github, number, issueLabels) {
 }
 
 function bodyText(text, max) {
-  if (typeof text !== 'string' || !text.trim() || text.length > max || /<!--|(?:^|\s)@[a-z\d-]+|<\s*\/?\s*[a-z]/i.test(text)) {
+  if (typeof text !== 'string' || !text.trim() || text.length > max || MENTION.test(text) || /<!--|<\s*\/?\s*[a-z]/i.test(text)) {
     throw new Error('Invalid generated text (empty, oversized, mention, or HTML).');
   }
   return text.trim();
@@ -334,7 +382,7 @@ function sizeProblem(size, ready) {
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > MAX_STACK_LAYERS) {
     return `changes over ${PR_SIZE_LIMIT} lines need 2 to ${MAX_STACK_LAYERS} stack layers`;
   }
-  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]|@[a-z\d]/i.test(layer.title) ||
+  if (layers.some(layer => typeof layer?.title !== 'string' || /[\r\n\u2028\u2029]/.test(layer.title) || MENTION.test(layer.title) ||
       !positive(layer.lines) || layer.lines > PR_SIZE_LIMIT)) {
     return `each stack layer needs a one-line title without mentions and at most ${PR_SIZE_LIMIT} lines`;
   }
@@ -344,7 +392,7 @@ function sizeProblem(size, ready) {
 
 // An omitted release or priority means keep, the same as null; explicit values are still validated.
 // `keep` lists unchanged, reviewed issues by number so a full sweep fits the 10,240-byte safe-job input cap.
-function normalizePlan(plan) {
+function normalizePlan(plan, focused) {
   if (!Array.isArray(plan?.issues)) return plan;
   if (plan.keep !== undefined && (!Array.isArray(plan.keep) || plan.keep.some(n => !positive(n)))) {
     throw new Error('Invalid planning batch: keep must list issue numbers.');
@@ -358,7 +406,7 @@ function normalizePlan(plan) {
       listed.add(closure.number);
     }
   }
-  return { ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
+  return { ...(focused ? { releases: [] } : {}), ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
     ...item,
     release: Object.hasOwn(item, 'release') ? item.release : null,
     priority: Object.hasOwn(item, 'priority') ? item.priority : null,
@@ -474,12 +522,10 @@ const stackLines = plan => plan.issues.filter(item => item.size?.layers)
   .map(item => `- #${item.number}: ${item.size.layers.length} layers (about ${item.size.lines} lines)`);
 const stackSection = plan => stackLines(plan).length ? `\n\n### Planned stacks\n${stackLines(plan).join('\n')}` : '';
 
-async function planRelease(github, context, proposal, enabled) {
+async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
-  const input = context.payload.inputs?.issue_number;
-  const focus = input === undefined || input === '' ? null : Number(input);
-  if (focus !== null && !positive(focus)) throw new Error('Invalid planner issue number.');
-  const plan = normalizePlan(proposal);
+  const focus = focusNumber(context.payload.inputs?.issue_number);
+  const plan = normalizePlan(proposal, focus !== null);
   validatePlan(plan);
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const { droppedVersions, skipped } = focus ? focusPlan(plan, proposal, focus) : { skipped: [] };
@@ -496,10 +542,21 @@ async function planRelease(github, context, proposal, enabled) {
   if (!(Date.parse(plan.snapshot) >= Date.parse(run.run_started_at))) {
     throw new Error('Digest snapshot predates this planning run.');
   }
-  const omitted = focus ? (covered.has(focus) ? [] : [focus]) :
-    [...byIssue.values()].filter(issue => !covered.has(issue.number) && Date.parse(issue.created_at) <= Date.parse(plan.snapshot))
-      .map(issue => issue.number);
+  const sweep = focus ? null : sweepSelection(open.filter(i => !i.pull_request), plan.snapshot);
+  if (receipt && (receipt.snapshot !== sweep?.snapshot || receipt.tracker !== sweep.tracker ||
+      receipt.cursor !== sweep.cursor || receipt.ceiling !== sweep.ceiling || (receipt.intake ?? 0) !== sweep.intake || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
+    throw new Error('Planner sweep evidence does not match the live cohort or proposal snapshot.');
+  }
+  const cohort = new Set(sweep?.cohort ?? [focus]);
+  const omitted = [...cohort].filter(n => !covered.has(n));
   if (omitted.length) throw new Error(`Complete planning batch omits open issues: ${omitted.map(n => `#${n}`).join(', ')}.`);
+  if ([...covered, ...plan.briefs.map(item => item.number)].some(n => !cohort.has(n))) {
+    throw new Error('Planning batch includes issues outside the selected cohort.');
+  }
+  const deferredEvidence = new Set(receipt?.deferred ?? []);
+  plan.issues = plan.issues.map(item => deferredEvidence.has(item.number) ?
+    { number: item.number, release: null, priority: null, readiness: 'keep', verified: false } : item);
+  for (const key of ['briefs', 'closures']) plan[key] = plan[key].filter(item => !deferredEvidence.has(item.number));
   if (droppedVersions?.size) {
     // A discarded assignment must not seed a release or steer the automatic gating destination.
     const currentVersion = byIssue.get(focus).milestone?.title;
@@ -529,6 +586,14 @@ async function planRelease(github, context, proposal, enabled) {
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
+  if (sweep) {
+    // Closure candidates outside this cohort stay listed, and keep gating intake off, until a later review drops them.
+    const prior = ((oldPlan?.body ?? '').replaceAll('\r\n', '\n').split('\n\n### Closure candidates (human review)\n')[1] ?? '').split('\n\n')[0];
+    plan.closures.push(...prior.split('\n').map(line => /^- #(\d+): (.+)$/.exec(line))
+      .filter(m => m && byIssue.has(Number(m[1])) && !cohort.has(Number(m[1])))
+      .map(m => ({ number: Number(m[1]), evidence: m[2], ...(gating.has(Number(m[1])) ? { gating_disposition: 'carried' } : {}) }))
+      .filter(c => c.gating_disposition || !unreleasedScope(byIssue.get(c.number), releases)));
+  }
   const closing = new Set(plan.closures.map(closure => closure.number));
   // A milestone left open after its release was published is not a scheduling target.
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
@@ -542,6 +607,11 @@ async function planRelease(github, context, proposal, enabled) {
   // Issues whose gating schedule is enforced here; readiness is derived from this set, never from proposal fields.
   const enforced = new Set();
   const deferredGating = new Set();
+  if (sweep) {
+    for (const number of gating.keys()) {
+      if (!cohort.has(number)) plan.issues.push({ number, release: null, priority: null, readiness: 'keep', verified: false });
+    }
+  }
   for (const item of plan.issues) {
     const workflow = gating.get(item.number);
     if (!workflow) continue;
@@ -561,6 +631,7 @@ async function planRelease(github, context, proposal, enabled) {
     item.release = earliest;
     proposedRelease.set(item.number, earliest);
     if (!['p0', 'p1'].includes(item.priority ?? priority)) item.priority = 'p1';
+    if (!cohort.has(item.number) || deferredEvidence.has(item.number)) continue;
     const recorded = item.size === undefined && (await commentsFor(github, item.number))
       .filter(c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN)).at(-1);
     const deferred = item.size?.deferred || recorded?.body?.includes(STACK_DEFERRED);
@@ -607,12 +678,14 @@ async function planRelease(github, context, proposal, enabled) {
   // A held entry persists across passes, including keep/backlog sweeps and focused passes on other issues,
   // until its issue is moved (blockers cleared), closed, or no longer agent:blocked.
   const HELD_LINE = /^- #(\d+) for (v\d+\.\d+\.\d+): patch candidate, blocked on .* \(scope ([a-z0-9.]+)\)$/;
-  const heldLines = body => (body ?? '').split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
+  const trackerText = body => (body ?? '').replaceAll('\r\n', '\n');
+  const heldLines = body => trackerText(body).split(`${HELD_HEADING}\n`)[1]?.split('\n\n')[0].split('\n')
     .filter(line => HELD_LINE.test(line)) ?? [];
   const heldFor = (body, inventory, version) => {
     const current = held.filter(h => version === undefined || h.version === version);
     const carried = heldLines(body).filter(line => {
       const [, n, v, from] = HELD_LINE.exec(line);
+      if (focus && Number(n) !== focus) return true;
       const issue = inventory.find(i => i.number === Number(n));
       return (version === undefined || v === version) && !cleared.has(Number(n)) && !held.some(h => h.number === Number(n)) &&
         issue?.state === 'open' && labels(issue).includes('agent:blocked') && scopeOf(issue) === from && releases.get(v)?.state === 'open';
@@ -676,6 +749,7 @@ async function planRelease(github, context, proposal, enabled) {
     }
   }
   for (const item of plan.issues) {
+    if (!cohort.has(item.number) && item.release === null) continue;
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
     if (!editable(issue)) throw new Error(`Issue #${item.number} changed during planning.`);
     if (item.release !== null && VERSION.test(item.release) && issue.milestone?.title !== item.release &&
@@ -768,7 +842,8 @@ async function planRelease(github, context, proposal, enabled) {
   }
   const refreshed = await inventory();
   const decisions = [];
-  for (const issue of refreshed.filter(issue => editable(issue) && labels(issue).some(l => ['agent:needs-decision', 'agent:blocked'].includes(l)))) {
+  for (const issue of refreshed.filter(issue => (!focus || issue.number === focus) && editable(issue) &&
+    labels(issue).some(l => ['agent:needs-decision', 'agent:blocked'].includes(l)))) {
     const history = await commentsFor(github, issue.number);
     const brief = currentBrief(history, issue.number);
     if (brief && !letterRecorded(brief)) {
@@ -777,32 +852,72 @@ async function planRelease(github, context, proposal, enabled) {
       decisions.push({ issue, url: brief.comment.html_url, question, recommendation, blocks: brief.blocks });
     }
   }
-  const decisionLines = entries => entries.map(({ issue, url, question, recommendation }) =>
-    `- [#${issue.number} decision](${url})${question ? `: ${question}` : ''}${recommendation ? ` (Recommendation: ${recommendation})` : ''}`).join('\n') || 'None found.';
+  const decisionHeading = '\n\n### Decisions needed\n';
+  const priorDecisionLines = body => {
+    const text = trackerText(body);
+    const heading = text.lastIndexOf(decisionHeading);
+    return heading === -1 ? [] : text.slice(heading + decisionHeading.length).split('\n\n', 1)[0].split('\n')
+      .filter(line => /^- \[#\d+ decision\]\(/.test(line));
+  };
+  const isFocusDecision = line => line.startsWith(`- [#${focus} decision](`);
+  const decisionLines = (entries, old) => {
+    const carried = focus ? priorDecisionLines(old?.body).filter(line => !isFocusDecision(line)) : [];
+    return [...carried, ...entries.map(({ issue, url, question, recommendation }) =>
+      `- [#${issue.number} decision](${url})${question ? `: ${question}` : ''}${recommendation ? ` (Recommendation: ${recommendation})` : ''}`)]
+      .join('\n') || 'None found.';
+  };
   const updateTracker = async (old, title, body, names, milestone) => {
     if (names.some(label => !known.has(label))) throw new Error(`Unregistered tracker label for ${title}.`);
     if (!old) return (await api.create({ ...REPO, title, body: body + notes(context), labels: names, milestone })).data;
+    const next = [...labels(old).filter(l => l !== 'release:ready'), ...names];
+    if (title === PLAN_TITLE) await setLabels(old, next);
     if (old.body?.split('\n\nGenerated by [Waza planning]')[0] !== body || (old.milestone?.number ?? null) !== (milestone ?? null)) {
       await api.update({ ...REPO, issue_number: old.number, body: body + notes(context), milestone: milestone ?? null });
     }
-    await setLabels(old, [...labels(old).filter(l => l !== 'release:ready'), ...names]);
+    if (title !== PLAN_TITLE) await setLabels(old, next);
     return old;
   };
+  const decisionMilestones = new Set();
+  const priorFocusTrackers = new Set();
+  if (focus) {
+    const decisionIssues = new Set(decisions.flatMap(({ issue, blocks }) => [issue.number, ...blocks]));
+    for (const issue of refreshed) {
+      if (decisionIssues.has(issue.number) && issue.milestone && editable(issue)) {
+        decisionMilestones.add(issue.milestone.number);
+      }
+      if (issue.title.startsWith('Release ') && !issue.pull_request && labels(issue).includes('agent:tracking') &&
+          (heldLines(issue.body).some(line => HELD_LINE.exec(line)[1] === String(focus)) ||
+           priorDecisionLines(issue.body).some(isFocusDecision))) {
+        priorFocusTrackers.add(issue.title);
+      }
+    }
+  }
   const summaries = [];
   for (const milestone of releases.values()) {
     const version = milestone.title;
     if (milestone.state !== 'open' || !VERSION.test(version)) continue;
     const release = plan.releases.find(item => item.version === version);
-    const old = trackerFor(refreshed, `Release ${version}`);
-    if (!release && !old) continue;
+    const title = `Release ${version}`;
     if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
-        !heldLines(old?.body).some(line => HELD_LINE.exec(line)[1] === String(focus))) continue;
+        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title)) continue;
+    const old = trackerFor(refreshed, title);
+    if (!release && !old) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
-    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') && !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)));
+    // An unselected member is not re-checked in the issue loop, so its live labels must still satisfy readiness.
+    const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
+      labels(issue).some(l => /^priority:p[012]$/.test(l)) && labels(issue).some(l => l.startsWith('type:')) &&
+      labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
+    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') &&
+      !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) && labelled(issue));
     // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
     const prerequisites = members.filter(releasePrerequisite);
-    const allReviewed = plan.complete === true && members.every(issue => plan.issues.some(item => item.number === issue.number && item.verified === true));
-    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->`;
+    // Verification survives rotation only while the member is unchanged since its review.
+    const priorVerified = new Set(/<!-- waza-release-verified:(\S*) -->/.exec(old?.body ?? '')?.[1]?.split(',') ?? []);
+    const verified = members.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
+      plan.issues.some(item => item.number === issue.number && item.verified === true));
+    const allReviewed = verified.length === members.length;
+    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
+      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
@@ -819,23 +934,24 @@ async function planRelease(github, context, proposal, enabled) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? (old.body ?? '').split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}\n\n### Decisions needed\n${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
-      d.blocks.some(number => members.some(member => member.number === number))))}\n\n${scopeMarker}`;
+    const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+      d.blocks.some(number => members.some(member => member.number === number))), old)}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
-    const tracker = await updateTracker(old, `Release ${version}`, body,
+    const tracker = await updateTracker(old, title, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);
   }
   const closureLines = plan.closures.map(closure => `- #${closure.number}: ${closure.evidence}`).join('\n') || 'None.';
   const gatingSummary = gatingSection(refreshed.filter(issue => gating.has(issue.number)).map(issue => issue.number));
   if (!focus) {
-    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}\n\n### Decisions needed\n${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}`,
+    const unreviewed = byIssue.size - cohort.size;
+    await updateTracker(oldPlan, PLAN_TITLE, `${plan.summary}${gatingSummary}${heldSection(heldFor(oldPlan?.body, refreshed))}\n\n### Release trackers\n${summaries.join('\n') || 'None.'}${decisionHeading}${decisionLines(decisions)}\n\n### Closure candidates (human review)\n${closureLines}\n\nSweep: ${cohort.size} reviewed; ${unreviewed} not reviewed.\n\n${SWEEP_CURSOR}${sweep.next} -->`,
       ['agent:tracking'], undefined);
   } else if (oldPlan) {
     // A focused pass leaves the overall plan alone except for its held section, which must not keep stale entries.
     const plan0 = trackerFor(refreshed, PLAN_TITLE) ?? oldPlan;
-    const text = (plan0.body ?? '').split('\n\nGenerated by [Waza planning]')[0];
+    const text = trackerText(plan0.body).split('\n\nGenerated by [Waza planning]')[0];
     const stripped = text.replace(/\n\n### Blocked patch candidates \(kept out of scope\)\n(?:- [^\n]*(?:\n|$))*/, '\n\n');
     const [head, ...rest] = stripped.replace(/\n\n\n+/g, '\n\n').split('\n\n### Release trackers');
     const body = `${head.replace(/\n+$/, '')}${heldSection(heldFor(text, refreshed))}${rest.length ? `\n\n### Release trackers${rest.join('\n\n### Release trackers')}` : ''}`;
@@ -849,6 +965,10 @@ const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const DIGEST_TRUSTED_BOTS = ['github-actions[bot]', 'dependabot[bot]'];
 const DIGEST_MARKERS = /decision-brief:v1|decision-pointer:v1|waza-decision-record:v1|waza-decision-label:v1|waza-author-feedback:v1/;
 const DIGEST_CHUNK_BYTES = 20000;
+const SWEEP_ISSUE_BYTES = 8000;
+const SWEEP_PULL_LIMIT = 40;
+const FOCUSED_CONTEXT_LIMIT = 20;
+const CLOSING_PULL_FIELDS = 'closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state } }';
 
 function compact(text, max) {
   const value = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -905,35 +1025,39 @@ function markerMetadata(comment) {
   };
 }
 
-async function linkedPullRequests(github) {
-  const links = new Map();
-  let after = null;
-  for (let page = 1; ; page++) {
-    const result = await github.graphql(`query($owner: String!, $repo: String!, $after: String) {
-      repository(owner: $owner, name: $repo) { issues(states: OPEN, first: 50, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { number closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state } } } } } }`,
-    { ...REPO, after });
-    const { nodes, pageInfo } = result.repository.issues;
-    for (const node of nodes) {
-      const refs = node.closedByPullRequestsReferences;
-      if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
-      links.set(node.number, refs.nodes.map(pr => ({ number: pr.number, state: pr.state })));
-    }
-    if (!pageInfo.hasNextPage) return links;
-    if (page > 50) throw new Error('Refusing to read more than 50 pages of linked pull requests.');
-    after = pageInfo.endCursor;
-  }
+function closingPulls(node) {
+  const refs = node.closedByPullRequestsReferences;
+  if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
+  return refs.nodes.map(pr => ({ number: pr.number, state: pr.state }));
 }
 
-async function buildDigest(github, now = new Date()) {
+async function linkedPullRequests(github, numbers) {
+  if (!numbers.length) return new Map();
+  if (!numbers.every(positive)) throw new Error('Invalid issue number in planner inventory.');
+  const fields = numbers.map(n => `i${n}: issue(number: ${n}) { number ${CLOSING_PULL_FIELDS} }`);
+  const result = await github.graphql(`query($owner: String!, $repo: String!) {
+    repository(owner: $owner, name: $repo) { ${fields.join('\n')} } }`, REPO);
+  return new Map(numbers.map(number => {
+    const node = result.repository[`i${number}`];
+    if (node?.number !== number) throw new Error(`Missing linked pull request evidence for #${number}.`);
+    return [number, closingPulls(node)];
+  }));
+}
+
+async function buildDigest(github, now = new Date(), input) {
+  const focus = focusNumber(input);
   const snapshot = now.toISOString();
   const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString();
-  const open = await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' });
-  const linked = await linkedPullRequests(github);
+  const open = (await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'open' })).filter(issue => !issue.pull_request);
+  const target = focus === null ? null : open.find(issue => issue.number === focus && editable(issue));
+  if (focus !== null && !target) throw new Error(`Focused planner target #${focus} is not an open implementation issue.`);
+  const sweep = target ? null : sweepSelection(open, snapshot);
+  const selected = new Set(sweep?.cohort ?? [focus]);
+  const linked = await linkedPullRequests(github, [...selected]);
   const gatingIds = gatingWorkflowIds();
   const issues = [];
-  for (const issue of open.filter(item => !item.pull_request)) {
+  const references = new Set();
+  for (const issue of open.filter(i => selected.has(i.number))) {
     const trusted = trustedAuthor(issue);
     const workflow = editable(issue) ? gatingWorkflow(issue, gatingIds) : null;
     const comments = issue.comments ? await pages(github, 'GET /repos/{owner}/{repo}/issues/{issue_number}/comments',
@@ -943,6 +1067,11 @@ async function buildDigest(github, now = new Date()) {
     const recent = comments.filter(c => trustedAuthor(c) && !markers.includes(c)).slice(-2);
     const authorReplies = comments.filter(c => c.user?.login === issue.user?.login && !markers.includes(c) && !recent.includes(c));
     const body = compact(issue.body, 1500);
+    if (target) {
+      for (const source of [issue, ...comments].filter(trustedAuthor)) {
+        for (const match of `${source.title ?? ''}\n${source.body ?? ''}`.matchAll(/#([1-9]\d*)\b/g)) references.add(Number(match[1]));
+      }
+    }
     issues.push({
       number: issue.number, title: trusted ? issue.title : null, title_withheld: !trusted,
       author: issue.user?.login, association: issue.author_association,
@@ -960,6 +1089,14 @@ async function buildDigest(github, now = new Date()) {
           text: trustedAuthor(c) ? text.text : null, text_truncated: trustedAuthor(c) && text.truncated, withheld: !trustedAuthor(c) };
       }),
     });
+    if (sweep && Buffer.byteLength(JSON.stringify(issues.at(-1))) > SWEEP_ISSUE_BYTES) {
+      // Trimmed evidence cannot verify a change, so the issue keeps its state and the rotation still advances.
+      Object.assign(issues.at(-1), { comments: [], evidence_deferred: true });
+      sweep.deferred = [...(sweep.deferred ?? []), issue.number];
+    }
+    if (sweep && Buffer.byteLength(JSON.stringify(issues.at(-1))) > SWEEP_ISSUE_BYTES) {
+      throw new Error(`Detailed sweep evidence exceeds ${SWEEP_ISSUE_BYTES} bytes on #${issue.number}.`);
+    }
   }
   const pulls = await pages(github, 'GET /repos/{owner}/{repo}/pulls', { state: 'open' });
   const closed = (await pages(github, 'GET /repos/{owner}/{repo}/issues', { state: 'closed', since }))
@@ -969,15 +1106,29 @@ async function buildDigest(github, now = new Date()) {
   const tags = await pages(github, 'GET /repos/{owner}/{repo}/tags', {});
   const commits = (await github.request('GET /repos/{owner}/{repo}/commits', { ...REPO, sha: 'main', per_page: 60 })).data;
   const tagNames = new Set(tags.map(tag => tag.name));
+  const contextIssue = i => ({ number: i.number, title: trustedAuthor(i) ? compact(i.title, 120).text : null,
+    milestone: i.milestone?.title ?? null, labels: labels(i) });
+  const contextRank = i => references.has(i.number) ? 2 :
+    target?.milestone && i.milestone?.title === target.milestone.title ? 1 : 0;
+  const focusedContext = candidates => candidates.filter(i => i.number !== focus)
+    .sort((a, b) => contextRank(b) - contextRank(a) || b.number - a.number).slice(0, FOCUSED_CONTEXT_LIMIT);
+  const relatedPulls = pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
+    head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
+    references: trustedAuthor(p) ? [...new Set(`${p.title ?? ''}\n${p.body ?? ''}`.match(/#\d+/g) ?? [])]
+      .filter(ref => selected.has(Number(ref.slice(1)))) : [] }))
+    .filter(pr => pr.references.length || [...linked.values()].some(links => links.some(link => link.number === pr.number)));
   const summary = {
-    snapshot, since, open_issues: issues.length,
+    snapshot, since, open_issues: open.length,
+    ...(target ? { focus, open_context: focusedContext(open).map(contextIssue) } : {}),
+    ...(sweep ? { cohort: sweep.cohort, inventory: open.map(i => ({ ...contextIssue(i),
+      review: !editable(i) ? 'not-implementation' : selected.has(i.number) ? 'selected' : 'unreviewed',
+      gating_workflow: editable(i) ? gatingWorkflow(i, gatingIds) : null,
+    })) } : {}),
     milestones: milestones.map(m => ({ number: m.number, title: m.title, state: m.state, open_issues: m.open_issues,
       closed_issues: m.closed_issues, tag_published: tagNames.has(m.title) })),
-    pulls: pulls.map(p => ({ number: p.number, title: trustedAuthor(p) ? p.title : null, draft: p.draft,
-      head: trustedAuthor(p) ? p.head?.ref : null, author: p.user?.login, withheld: !trustedAuthor(p),
-      references: trustedAuthor(p) ? [...new Set((p.body ?? '').match(/#\d+/g) ?? [])] : [] })),
-    closed: closed.map(i => ({ number: i.number, title: trustedAuthor(i) ? i.title : null, state_reason: i.state_reason, closed_at: i.closed_at,
-      milestone: i.milestone?.title ?? null, labels: labels(i) })),
+    pulls: sweep ? relatedPulls.slice(0, SWEEP_PULL_LIMIT) : relatedPulls,
+    ...(sweep ? { pulls_truncated: relatedPulls.length > SWEEP_PULL_LIMIT } : {}),
+    closed: focusedContext(closed).map(i => ({ ...contextIssue(i), state_reason: i.state_reason, closed_at: i.closed_at })),
     releases: releases.map(r => ({ tag: r.tag_name, published_at: r.published_at, prerelease: r.prerelease, draft: r.draft })),
     tags: tags.map(t => t.name),
     commits: commits.map(c => ({ sha: c.sha.slice(0, 12), date: c.commit.author?.date, subject: c.commit.message.split('\n')[0].slice(0, 120) })),
@@ -996,18 +1147,19 @@ async function buildDigest(github, now = new Date()) {
   if (current.length) chunks.push(current);
   summary.issue_files = chunks.map((chunk, index) => ({ file: `issues-${String(index + 1).padStart(2, '0')}.jsonl`,
     issues: chunk.map(item => item.number) }));
-  return { summary, chunks };
+  return { summary, chunks, sweep };
 }
 
-async function writeDigest(github, directory) {
+async function writeDigest(github, directory, input, receiptPath, now = new Date()) {
   const path = require('node:path');
-  const { summary, chunks } = await buildDigest(github);
+  const { summary, chunks, sweep } = await buildDigest(github, now, input);
   fs.mkdirSync(directory, { recursive: true });
   for (const [index, chunk] of chunks.entries()) {
     fs.writeFileSync(path.join(directory, summary.issue_files[index].file), chunk.map(item => JSON.stringify(item)).join('\n') + '\n');
   }
   fs.writeFileSync(path.join(directory, 'summary.json'), JSON.stringify(summary));
-  return `Planning digest: ${summary.open_issues} open issues in ${chunks.length} files at ${summary.snapshot}.`;
+  if (sweep) fs.writeFileSync(receiptPath, JSON.stringify(sweep));
+  return `Planning digest: ${summary.open_issues} open issues${summary.focus ? `, focused on #${summary.focus}` : ''} in ${chunks.length} files at ${summary.snapshot}.`;
 }
 
 async function apply(type, github, context) {
@@ -1017,9 +1169,15 @@ async function apply(type, github, context) {
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
   const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
   const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
-  return (type === 'apply_triage' ? triage : planRelease)(github, context, JSON.parse(selected[0].proposal), enabled);
+  const proposal = JSON.parse(selected[0].proposal);
+  if (type === 'apply_triage') return triage(github, context, proposal, enabled);
+  const focus = focusNumber(context.payload.inputs?.issue_number);
+  const receipt = focus ? undefined :
+    JSON.parse(fs.readFileSync(require('node:path').join(process.env.RUNNER_TEMP, 'waza-planner-sweep.json'), 'utf8'));
+  if (!focus && !receipt) throw new Error('Missing planner sweep evidence.');
+  return planRelease(github, context, proposal, enabled, receipt);
 }
 
 const TRIAGE_LABELS = Object.freeze({ types: Object.freeze([...TYPES]), areas: Object.freeze([...AREAS]), flags: Object.freeze([...FLAGS]) });
 
-module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, triage, TRIAGE_LABELS, writeDigest };
+module.exports = { apply, buildDigest, decide, decisionPreflight, gatingWorkflowIds, planRelease, sweepSelection, triage, TRIAGE_LABELS, writeDigest };

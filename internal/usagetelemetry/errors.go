@@ -10,6 +10,10 @@ import (
 // usage events (schemas/usage-error-taxonomy-1.0.json).
 const ErrorTaxonomyVersion = "1.0"
 
+// ErrorTaxonomy11Version is carried by schema 1.3 usage events
+// (schemas/usage-error-taxonomy-1.1.json).
+const ErrorTaxonomy11Version = "1.1"
+
 // ErrorCode is one typed cause from the closed 1.0 error taxonomy. Callers
 // select a code only from an errors.Is sentinel or exact typed diagnostic;
 // unknown causes use NoErrorCode and keep the unchanged 1.0 event.
@@ -25,16 +29,27 @@ const (
 	ErrorCopilotAuthFailed          ErrorCode = "copilot_auth_failed"
 	ErrorCopilotSessionCreateFailed ErrorCode = "copilot_session_create_failed"
 	ErrorCopilotSessionSendFailed   ErrorCode = "copilot_session_send_failed"
+
+	ErrorRunSpecNotFound           ErrorCode = "run_spec_not_found"
+	ErrorRunSpecInvalid            ErrorCode = "run_spec_invalid"
+	ErrorRunModuleOfflineMissing   ErrorCode = "run_module_offline_unavailable"
+	ErrorRunProgramGraderUntrusted ErrorCode = "run_program_grader_untrusted"
 )
 
-var errorStages = map[ErrorCode]string{
-	ErrorAggregateInvalidInput:      "input",
-	ErrorIsolationInvalidInput:      "input",
-	ErrorCopilotProviderFailed:      "initialize",
-	ErrorCopilotStartFailed:         "initialize",
-	ErrorCopilotAuthFailed:          "initialize",
-	ErrorCopilotSessionCreateFailed: "execute",
-	ErrorCopilotSessionSendFailed:   "execute",
+type errorEntry struct{ stage, taxonomy, schema string }
+
+var errorStages = map[ErrorCode]errorEntry{
+	ErrorAggregateInvalidInput:      {"input", ErrorTaxonomyVersion, "1.2"},
+	ErrorIsolationInvalidInput:      {"input", ErrorTaxonomyVersion, "1.2"},
+	ErrorCopilotProviderFailed:      {"initialize", ErrorTaxonomyVersion, "1.2"},
+	ErrorCopilotStartFailed:         {"initialize", ErrorTaxonomyVersion, "1.2"},
+	ErrorCopilotAuthFailed:          {"initialize", ErrorTaxonomyVersion, "1.2"},
+	ErrorCopilotSessionCreateFailed: {"execute", ErrorTaxonomyVersion, "1.2"},
+	ErrorCopilotSessionSendFailed:   {"execute", ErrorTaxonomyVersion, "1.2"},
+	ErrorRunSpecNotFound:            {"input", ErrorTaxonomy11Version, "1.3"},
+	ErrorRunSpecInvalid:             {"input", ErrorTaxonomy11Version, "1.3"},
+	ErrorRunModuleOfflineMissing:    {"input", ErrorTaxonomy11Version, "1.3"},
+	ErrorRunProgramGraderUntrusted:  {"input", ErrorTaxonomy11Version, "1.3"},
 }
 
 // ErrorSource is the typed CLI provenance of an execution. Only explicit CLI
@@ -48,6 +63,11 @@ const SourceRunnerRun ErrorSource = "runner run"
 // validates schema 1.2 (#1256). Consent, opt-out, offline and CI policy
 // still decide whether any event is sent; this only adds the typed fields.
 var errorCollectionOn = true
+
+// errorTaxonomy11On gates schema 1.3 emission. It stays off until the
+// collector validates and stores schema 1.3 (#1256); until then taxonomy 1.1
+// causes keep the unchanged 1.0 event.
+var errorTaxonomy11On = false
 
 type errorSourceKey struct{}
 
@@ -92,18 +112,19 @@ func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time
 }
 
 func errorFields(code ErrorCode, source ErrorSource) map[string]any {
-	stage, ok := errorStages[code]
-	if !ok {
+	entry, ok := errorStages[code]
+	if !ok || (entry.taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) {
 		return nil
 	}
-	extra := map[string]any{"taxonomy_version": ErrorTaxonomyVersion, "error_code": string(code), "error_stage": stage}
+	extra := map[string]any{"schema_version": entry.schema, "taxonomy_version": entry.taxonomy,
+		"error_code": string(code), "error_stage": entry.stage}
 	if source != "" {
 		extra["command"] = string(source)
 	}
 	return extra
 }
 
-// enqueueClassified enqueues the schema 1.2 event when a typed classification
+// enqueueClassified enqueues the schema 1.2 or 1.3 event when a typed classification
 // is permitted and satisfies the contract. Otherwise, including any contract
 // rejection, it enqueues the unchanged 1.0 event so usage evidence is kept.
 func (c *client) enqueueClassified(fields, extra map[string]any) {
@@ -113,7 +134,6 @@ func (c *client) enqueueClassified(fields, extra map[string]any) {
 	if extra != nil && errorCollectionOn && !c.policy.CI {
 		classified := maps.Clone(fields)
 		maps.Copy(classified, extra)
-		classified["schema_version"] = "1.2"
 		if c.enqueueLocked(classified, observedAt) {
 			return
 		}
