@@ -16,10 +16,7 @@ function directModules(manifest) {
       inRequire = true;
       continue;
     }
-    if (statement === ')') {
-      inRequire = false;
-      continue;
-    }
+    if (statement === ')') inRequire = false;
     const match = (inRequire ? statement : statement.replace(/^require\s+/, ''))
       .match(/^([a-z0-9.][a-z0-9_.\/-]*)\s+(v\S+)$/i);
     if (!match || (!inRequire && !/^require\s/.test(statement)) || /^indirect(?:\s|$)/.test(comment ?? '')) continue;
@@ -47,7 +44,7 @@ function latestTag(refs, prefix, major) {
   const tagRoot = `refs/tags/${prefix}`;
   let latest;
   for (const { ref } of refs) {
-    if (typeof ref !== 'string' || !ref.startsWith(tagRoot)) continue;
+    if (!ref.startsWith(tagRoot)) continue;
     const version = ref.slice(tagRoot.length);
     const parts = version.match(stableVersion)?.slice(1);
     if (!parts || (major ? parts[0] !== major : parts[0] !== '0' && parts[0] !== '1')) continue;
@@ -69,18 +66,14 @@ async function collectEvidence(manifest, get) {
     if (!repositories.has(repoKey)) {
       const metadata = await get(`repos/${repository}`);
       if (metadata?.private !== false) throw new Error(`Missing public repository metadata for ${repository}`);
-      if (metadata.pushed_at != null && typeof metadata.pushed_at !== 'string') {
-        throw new Error(`Invalid pushed_at for ${repository}`);
-      }
+      if (metadata.pushed_at != null && typeof metadata.pushed_at !== 'string') throw new Error(`Invalid pushed_at for ${repository}`);
       repositories.set(repoKey, metadata.pushed_at ?? '');
     }
     const endpoint = `repos/${repository}/git/matching-refs/tags/${prefix}v${major ? `${major}.` : ''}`;
     const key = endpoint.replace(repository, repoKey);
     if (!tags.has(key)) {
       const refs = await get(endpoint, true);
-      if (!Array.isArray(refs) || refs.some(entry => typeof entry?.ref !== 'string')) {
-        throw new Error(`Invalid tag response for ${endpoint}`);
-      }
+      if (!Array.isArray(refs) || refs.some(entry => typeof entry?.ref !== 'string')) throw new Error(`Invalid tag response for ${endpoint}`);
       tags.set(key, refs);
     }
     candidates.push({
@@ -138,5 +131,4 @@ async function main() {
 }
 
 if (require.main === module) void main();
-
 module.exports = { collectEvidence, createGet };
