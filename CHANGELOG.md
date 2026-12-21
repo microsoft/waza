@@ -36,8 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Fixed a race when concurrent tasks create or remove worktrees from the same Git repository ([#1534](https://github.com/microsoft/waza/issues/1534)).
-- `waza run` no longer rounds fractional Premium Requests to whole numbers in the
-  usage summary and model comparison table (0.33 was shown as 0).
 
 ## [0.42.9] - 2026-12-19
 
