@@ -1,0 +1,87 @@
+package orchestration
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/microsoft/waza/internal/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func effRun(in, out, durationMs int, credits *float64, calls int, failed ...bool) models.RunResult {
+	run := trialRun(1, models.StatusPassed, 1)
+	run.Attempts, run.DurationMs = 1, int64(durationMs)
+	run.Usage = &models.UsageStats{InputTokens: in, OutputTokens: out, AICredits: credits, Provider: "copilot"}
+	run.SessionDigest = models.SessionDigest{ToolCallCount: calls, SessionID: "actor"}
+	for _, f := range failed {
+		run.ToolEvents = append(run.ToolEvents, models.ToolEvent{Success: !f})
+	}
+	return run
+}
+
+func TestPairEfficiency_ZeroMissingAndMixedAvailability(t *testing.T) {
+	credits := 0.2
+	candidate := effRun(100, 50, 900, &credits, 2, false, true)
+	baseline := effRun(200, 50, 0, nil, 0)
+	baseline.DurationUnavailable = true
+
+	eff := pairEfficiency(&candidate, &baseline, false)
+	assert.Equal(t, map[string]string{"ai_credits": effNotReported, "duration_ms": effNotReported}, eff.Unavailable)
+	in := eff.Measures["input_tokens"]
+	assert.Equal(t, -100.0, in.Delta)
+	require.NotNil(t, in.RelativeDelta)
+	assert.InDelta(t, -0.5, *in.RelativeDelta, 1e-9)
+	assert.Equal(t, models.MeasureDelta{Candidate: 2, Baseline: 0, Delta: 2}, eff.Measures["tool_calls"], "zero baseline is measured; relative delta omitted")
+	assert.Equal(t, 1.0, eff.Measures["tool_errors"].Delta)
+
+	raw, err := json.Marshal(eff.Measures)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "ai_credits", "unavailable measures must not serialize as values")
+}
+
+func TestPairEfficiency_UnavailableReasons(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate  func(candidate, baseline *models.RunResult) bool
+		measure string
+		reason  string
+	}{
+		"all-zero usage":   {func(c, _ *models.RunResult) bool { c.Usage = &models.UsageStats{}; return false }, "input_tokens", effNotReported},
+		"provider differs": {func(c, _ *models.RunResult) bool { c.Usage.Provider = "byok"; return false }, "output_tokens", effProviderDiffers},
+		"grader shared session": {func(_, b *models.RunResult) bool {
+			b.GraderSessions = []models.SessionDigest{{SessionID: "actor"}}
+			return false
+		}, "input_tokens", effGraderSharedSession},
+		"incomplete events": {func(c, _ *models.RunResult) bool { c.SessionDigest.ToolCallCount = 3; return false }, "tool_errors", effIncompleteToolEvent},
+		"retried":           {func(_, b *models.RunResult) bool { b.Attempts = 2; return false }, "tool_calls", effRetried},
+		"cached":            {func(_, _ *models.RunResult) bool { return true }, "duration_ms", effCached},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate, baseline := effRun(10, 5, 100, nil, 1, false), effRun(10, 5, 100, nil, 1, false)
+			cached := tc.mutate(&candidate, &baseline)
+			eff := pairEfficiency(&candidate, &baseline, cached)
+			assert.Equal(t, tc.reason, eff.Unavailable[tc.measure])
+			assert.NotContains(t, eff.Measures, tc.measure)
+		})
+	}
+}
+
+func TestSkillImpactEfficiency_TaskSummary(t *testing.T) {
+	c1, c2 := effRun(100, 10, 1000, nil, 1, false), effRun(300, 10, 1000, nil, 1, false)
+	c2.RunNumber = 2
+	b1, b2 := effRun(200, 10, 1000, nil, 1, false), effRun(200, 10, 1000, nil, 1, false)
+	b2.RunNumber = 2
+	small, smallBase := effRun(50, 10, 500, nil, 0), effRun(150, 10, 500, nil, 0)
+	merged := mergeTrials(t, 2, false,
+		[][]models.RunResult{{c1, c2}, {small}}, [][]models.RunResult{{b1, b2}, {smallBase}})
+
+	task := merged.TestOutcomes[0].SkillImpact.Trials.Summary.Efficiency
+	require.NotNil(t, task)
+	in := task.Measures["input_tokens"]
+	assert.Equal(t, [2]int{2, 0}, [2]int{in.Pairs, in.Unavailable})
+	assert.Equal(t, [3]float64{200, 200, 0}, [3]float64{in.CandidateMean, in.BaselineMean, in.MeanDelta})
+	require.NotNil(t, in.DeltaStdDev)
+	assert.InDelta(t, 141.42, *in.DeltaStdDev, 0.01)
+	assert.Equal(t, "tokens", in.Unit)
+	assert.Equal(t, []string{"ai_credits"}, task.Unavailable)
+}

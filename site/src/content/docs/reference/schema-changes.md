@@ -110,6 +110,20 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Skill-impact efficiency deltas (additive results 1.9, #1170)
+
+- Complete `skill_impact.trials.pairs[]` gain optional `efficiency` with
+  `measures` (`candidate`, `baseline`, `delta`, optional `relative_delta`) and an
+  `unavailable` map of measure to reason. The per-task trial `summary` gains
+  `efficiency` with per-measure `unit`, `source`, `pairs`, `unavailable`, means,
+  `mean_delta`, optional `delta_std_dev` and `relative_mean_delta`, plus a list of
+  measures no pair could compare.
+- Measures are actor-session `input_tokens`, `output_tokens`, provider-reported
+  `ai_credits`, `duration_ms`, `tool_calls` and `tool_errors`. Unavailable and
+  non-comparable values are omitted with a reason, never written as zero, and cost
+  is never estimated. Quality fields are unchanged. See
+  [repeated baseline trials](../cli/#repeated-baseline-trials).
+
 ### Repeated skill-impact trials (additive results 1.9, #1169)
 
 - With `waza run --baseline` and `trials_per_task` (or `--trials`) of 1 or more, each task's

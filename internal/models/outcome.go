@@ -678,6 +678,22 @@ type SkillImpactPair struct {
 	CandidateStatus Status       `json:"candidate_status,omitempty"`
 	BaselineStatus  Status       `json:"baseline_status,omitempty"`
 	Quality         *PairQuality `json:"quality,omitempty"`
+	// Efficiency compares actor-session measurements of a complete pair (#1170).
+	Efficiency *PairEfficiency `json:"efficiency,omitempty"`
+}
+
+// PairEfficiency holds comparable measures and why each other measure is unavailable.
+type PairEfficiency struct {
+	Measures    map[string]MeasureDelta `json:"measures,omitempty"`
+	Unavailable map[string]string       `json:"unavailable,omitempty"`
+}
+
+// MeasureDelta omits RelativeDelta when the baseline value is zero.
+type MeasureDelta struct {
+	Candidate     float64  `json:"candidate"`
+	Baseline      float64  `json:"baseline"`
+	Delta         float64  `json:"delta"`
+	RelativeDelta *float64 `json:"relative_delta,omitempty"`
 }
 
 // PairQuality is a complete pair's pass/fail contrast and weighted-score delta.
@@ -690,14 +706,35 @@ type PairQuality struct {
 
 // SkillImpactTrialSummary counts pairs; absent quality is never reported as zero.
 type SkillImpactTrialSummary struct {
-	Tasks              int                   `json:"tasks,omitempty"`
-	PlannedPairs       int                   `json:"planned_pairs"`
-	CompletePairs      int                   `json:"complete_pairs"`
-	IncompletePairs    int                   `json:"incomplete_pairs"`
-	ErrorPairs         int                   `json:"error_pairs"`
-	MismatchedPairs    int                   `json:"mismatched_pairs"`
-	Quality            *PairedQualitySummary `json:"quality,omitempty"`
-	QualityUnavailable string                `json:"quality_unavailable,omitempty"`
+	Tasks              int                      `json:"tasks,omitempty"`
+	PlannedPairs       int                      `json:"planned_pairs"`
+	CompletePairs      int                      `json:"complete_pairs"`
+	IncompletePairs    int                      `json:"incomplete_pairs"`
+	ErrorPairs         int                      `json:"error_pairs"`
+	MismatchedPairs    int                      `json:"mismatched_pairs"`
+	Quality            *PairedQualitySummary    `json:"quality,omitempty"`
+	QualityUnavailable string                   `json:"quality_unavailable,omitempty"`
+	Efficiency         *PairedEfficiencySummary `json:"efficiency,omitempty"`
+}
+
+// PairedEfficiencySummary lists measures that no pair could compare in Unavailable.
+type PairedEfficiencySummary struct {
+	Measures    map[string]PairedMeasureSummary `json:"measures,omitempty"`
+	Unavailable []string                        `json:"unavailable,omitempty"`
+}
+
+// PairedMeasureSummary is descriptive; DeltaStdDev is omitted below two samples
+// and RelativeMeanDelta when the baseline mean is zero.
+type PairedMeasureSummary struct {
+	Unit              string   `json:"unit"`
+	Source            string   `json:"source"`
+	Pairs             int      `json:"pairs"`
+	Unavailable       int      `json:"unavailable"`
+	CandidateMean     float64  `json:"candidate_mean"`
+	BaselineMean      float64  `json:"baseline_mean"`
+	MeanDelta         float64  `json:"mean_delta"`
+	DeltaStdDev       *float64 `json:"delta_std_dev,omitempty"`
+	RelativeMeanDelta *float64 `json:"relative_mean_delta,omitempty"`
 }
 
 // PairedQualitySummary is descriptive; the sample SD is omitted below two samples.
