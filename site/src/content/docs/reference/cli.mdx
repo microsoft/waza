@@ -2760,25 +2760,9 @@ All config fields are optional. Omitted fields skip that constraint.
 
 ### Repeated baseline trials
 
-`waza run --baseline --trials N` (or `config.trials_per_task: N`) runs each task N times
-per arm in fresh workspaces and pairs run N of the skills-enabled arm with run N of the
-skills-disabled arm. Each task's `skill_impact.trials.pairs[]` records `run_number`,
-`state`, an optional `reason`, and both arm statuses; outputs and grader evidence stay
-in each arm's `runs[]`. Pair states (first match wins):
+`waza run --baseline --trials N` (or `config.trials_per_task: N`) runs each task N times per arm in fresh workspaces and pairs run N of the skills-enabled arm with run N of the skills-disabled arm. Each task's `skill_impact.trials.pairs[]` records `run_number`, `state`, an optional `reason`, and both arm statuses; outputs and grader evidence stay in each arm's `runs[]`. The first matching state wins: `incomplete` (a run is missing, skipped, or ungraded), `error` (either run errored), `mismatched` (the prompt, dependency modes, or grader names differ, ignoring relative pairwise judges the baseline cannot run), or `complete`, which adds `quality` with the pass/fail `outcome` (`win`, `tie`, `loss`), weighted scores, and `score_delta`.
 
-- `incomplete`: a run is missing, skipped, or ungraded
-- `error`: either run ended in an operational error
-- `mismatched`: the recorded prompt, dependency modes, or grader names differ
-- `complete`: comparable; adds `quality` with the pass/fail `outcome` (`win`, `tie`, `loss`), weighted scores, and `score_delta`
-
-`skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports
-wins, ties, losses, both pass rates, `mean_score_delta`, and the sample
-`score_delta_std_dev` (omitted below two pairs). `low_sample` is `true` below five
-complete pairs. With no complete pairs,
-`quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks
-use `pairwise_judged` and keep their verdicts in `pairwise_summary`. These figures are
-descriptive: waza reports no significance test, and the `--baseline` exit code is
-unchanged.
+`skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports wins, ties, losses, both pass rates, `mean_score_delta`, and the sample `score_delta_std_dev` (omitted below two pairs); `low_sample` is `true` below five complete pairs. With no complete pairs, `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks use `pairwise_judged` and keep their verdicts in `pairwise_summary`. These figures are descriptive: waza reports no significance test, and the `--baseline` exit code is unchanged.
 
 ### prompt Grader with Pairwise Mode
 

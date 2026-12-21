@@ -30,8 +30,9 @@ func mergeTrials(t *testing.T, trials int, pairwise bool, with, without [][]mode
 		if pairwise {
 			runner.pairwiseTaskIDs = map[string]struct{}{id: {}}
 			withoutSkills.TestOutcomes[i].Runs[0].Validations = nil // relative graders are stripped
+			delete(withSkills.TestOutcomes[i].Runs[0].Validations, "g")
 			withSkills.TestOutcomes[i].Runs[0].Validations["judge"] = models.GraderResults{
-				Details: map[string]any{"pairwise": models.PairwiseResult{Winner: "skill", PositionConsistent: true}},
+				Details: map[string]any{"mode": "pairwise", "pairwise": models.PairwiseResult{Winner: "skill", PositionConsistent: true}},
 			}
 		}
 	}
@@ -115,4 +116,9 @@ func TestSkillImpactTrials_PairwiseJudgedTaskOmitsQuality(t *testing.T) {
 	assert.Nil(t, trials.Pairs[0].Quality)
 	assert.Equal(t, qualityPairwiseJudged, trials.Summary.QualityUnavailable)
 	assert.NotNil(t, merged.TestOutcomes[0].SkillImpact.PairwiseSummary)
+
+	extra := trialRun(1, models.StatusPassed, 1)
+	extra.Validations["agent_tools_implicit"] = models.GraderResults{Score: 1}
+	merged = mergeTrials(t, 1, true, [][]models.RunResult{{extra}}, [][]models.RunResult{{trialRun(1, models.StatusPassed, 1)}})
+	assert.Equal(t, models.PairMismatched, merged.TestOutcomes[0].SkillImpact.Trials.Pairs[0].State, "only relative judges may differ")
 }
