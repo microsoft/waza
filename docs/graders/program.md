@@ -54,6 +54,8 @@ Waza writes the same run evidence that inline [`code`](code.md) graders receive 
 
 `null` for `tool_events`, `command_invocations`, or `user_input_requests` means no evidence was recorded or preserved for this run (for example, no `command_mocks` were configured, or a results file omits the field). It is not proof that zero calls happened. An empty list means the evidence was present and contained no calls. `waza grade --results` builds the file offline from the saved run.
 
+Numbers are written exactly as recorded. Python's `json` keeps large integers; JavaScript's `JSON.parse` rounds integers beyond `Number.MAX_SAFE_INTEGER` (2^53 − 1).
+
 **Example: Python grader checking mocked CLI calls**
 
 ```yaml

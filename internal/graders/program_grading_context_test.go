@@ -299,6 +299,43 @@ func TestGradingContextToolCalls_PreservesRecordedArgumentValues(t *testing.T) {
 	}
 }
 
+// The payload is exact, but each language decodes it natively: Python keeps the
+// integer, while JavaScript's Number rounds integers above 2^53-1.
+func TestCodeGraderToolCalls_LargeIntegerDecodingByLanguage(t *testing.T) {
+	startArgs := map[string]any{"limit": json.Number("9007199254740993")}
+	gradingCtx := &Context{
+		Transcript: []models.TranscriptEvent{toolStartEvent("c1", "search", startArgs)},
+		ToolEvents: []models.ToolEvent{{Sequence: 1, ToolCallID: "c1", ToolName: "search", Args: startArgs}},
+	}
+	for _, tc := range []struct {
+		name       string
+		language   models.Language
+		skip       func(*testing.T)
+		assertions []string
+	}{
+		{name: "python", language: models.LanguagePython, skip: skipIfNoPython, assertions: []string{
+			"str(tool_calls[0]['arguments']['limit']) == '9007199254740993'",
+			"str(tool_events[0]['args']['limit']) == '9007199254740993'",
+		}},
+		{name: "javascript", language: models.LanguageJavascript, skip: skipIfNoJavascript, assertions: []string{
+			"!Number.isSafeInteger(tool_calls[0].arguments.limit)",
+			"String(tool_calls[0].arguments.limit) === '9007199254740992'",
+			"String(tool_events[0].args.limit) === '9007199254740992'",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.skip(t)
+			g, err := NewInlineScriptGrader("large-int-"+tc.name, models.InlineScriptGraderParameters{
+				Language: tc.language, Assertions: tc.assertions,
+			})
+			require.NoError(t, err)
+			res, err := g.Grade(context.Background(), gradingCtx)
+			require.NoError(t, err)
+			require.True(t, res.Passed, res.Feedback)
+		})
+	}
+}
+
 func TestProgramAndCodeGrader_MCPToolCallArguments(t *testing.T) {
 	transcript := []models.TranscriptEvent{
 		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{

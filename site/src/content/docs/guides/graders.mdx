@@ -276,6 +276,8 @@ Evaluates Python or JavaScript assertion expressions against the execution conte
 The other evidence arrays default to empty when unavailable; absence is not proof that
 a dependency succeeded. `tool_calls[].arguments` carries MCP operation arguments;
 `tool_events[].args` keeps the raw payload, including freeform string arguments.
+JavaScript assertions decode numbers as `Number`, so integers beyond
+`Number.MAX_SAFE_INTEGER` round; use Python when exact large integers matter.
 `command_invocations` preserves completed exit zero distinctly from an interrupted attempt with no `exit_code`.
 
 #### Background shell lifecycle
@@ -1354,6 +1356,8 @@ Trust model: the grader program and other processes running as the same user are
 | `duration_ms`         | `int`          | Run duration in milliseconds                                                  |
 
 `null` for `tool_events`, `command_invocations`, or `user_input_requests` means no evidence was recorded or preserved for the run (for example, no `command_mocks` were configured). It does not prove that zero calls happened; an empty list does. `waza grade --results` builds the file offline from the saved run.
+
+Numbers are written exactly as recorded. Python's `json` keeps large integers; JavaScript's `JSON.parse` rounds integers beyond `Number.MAX_SAFE_INTEGER` (2^53 − 1).
 
 ### Example: shell script grader
 

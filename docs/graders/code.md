@@ -35,6 +35,8 @@ Evaluates expressions against the execution context using an inline script runne
 **Available Context Variables (JavaScript):**
 The same variables (`output`, `outcome`, `transcript`, `tool_calls`, `tool_events`, `errors`, `duration_ms`) are available, plus built-in JS globals: `Array`, `Object`, `String`, `Number`, `Boolean`, `Math`, `JSON`, `RegExp`, `parseInt`, `parseFloat`.
 
+JavaScript decodes every context number as a `Number`, so integers beyond `Number.MAX_SAFE_INTEGER` (2^53 − 1), such as a recorded tool argument of `9007199254740993`, round. Use Python, which keeps exact integers, when an assertion depends on such values.
+
 **Scoring:** `passed_assertions / total_assertions`
 
 **⚠️ Important:** Do NOT use generator expressions in assertions. They don't work with Python's `eval()` in restricted scope.
