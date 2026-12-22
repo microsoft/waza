@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -36,23 +37,31 @@ func TestSettingsLockWaitsForWindowsDeletion(t *testing.T) {
 	}
 	require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED, "fixture must hold a delete-pending lock")
 	denySettingsLockAccess(t, filepath.Dir(path), windows.FILE_LIST_DIRECTORY)
-	dir, err := os.Open(filepath.Dir(path))
-	if err == nil {
-		require.NoError(t, dir.Close())
-	}
-	require.ErrorIs(t, err, fs.ErrPermission, "fixture must deny directory listing")
 	synctest.Test(t, func(t *testing.T) {
+		runWithoutSettingsTestPrivileges(t, func() {
+			dir, err := os.Open(filepath.Dir(path))
+			if err == nil {
+				require.NoError(t, dir.Close())
+			}
+			require.ErrorIs(t, err, fs.ErrPermission, "fixture must deny directory listing")
+		})
 		require.ErrorIs(t, withSettingsLock(path, func() error {
 			return fmt.Errorf("callback ran before deletion completed")
 		}), errSettingsLocked)
 
-		done := make(chan error, 1)
-		go func() { done <- Enable(path) }()
-		synctest.Wait()
-		require.Empty(t, done, "acquisition must wait for the pending delete")
-		require.NoError(t, windows.CloseHandle(holder))
-		holder = windows.InvalidHandle
-		require.NoError(t, <-done)
+		released := make(chan error, 1)
+		runWithoutSettingsTestPrivileges(t, func() {
+			go func() {
+				synctest.Wait()
+				released <- windows.CloseHandle(holder)
+			}()
+			err := Enable(path)
+			waited := len(released) != 0
+			require.NoError(t, <-released)
+			holder = windows.InvalidHandle
+			require.True(t, waited, "acquisition must wait for the pending delete")
+			require.NoError(t, err)
+		})
 	})
 	settings, err := LoadSettings(path)
 	require.NoError(t, err)
@@ -67,11 +76,11 @@ func TestSettingsLockPreservesWindowsPermissionError(t *testing.T) {
 	denySettingsLockAccess(t, dir, fileAddFile)
 
 	synctest.Test(t, func(t *testing.T) {
-		done := make(chan error, 1)
-		go func() { done <- Enable(path) }()
-		synctest.Wait()
-		require.Len(t, done, 1, "an unwritable directory must not enter the contention wait")
-		requireSettingsLockPermissionError(t, <-done, "open", path+".lock")
+		runWithoutSettingsTestPrivileges(t, func() {
+			start := time.Now()
+			requireSettingsLockPermissionError(t, Enable(path), "open", path+".lock")
+			require.Equal(t, start, time.Now(), "an unwritable directory must not enter the contention wait")
+		})
 	})
 }
 
@@ -84,12 +93,13 @@ func TestSettingsLockPreservesWindowsStaleRemovalError(t *testing.T) {
 	const fileDeleteChild = 0x40
 	denySettingsLockAccess(t, lock, windows.DELETE)
 	denySettingsLockAccess(t, dir, fileDeleteChild)
-	requireSettingsLockPermissionError(t, os.Remove(lock), "remove", lock)
-
 	synctest.Test(t, func(t *testing.T) {
 		old := time.Now().Add(-2 * staleLockAge)
 		require.NoError(t, os.Chtimes(lock, old, old))
-		requireSettingsLockPermissionError(t, Enable(path), "remove", lock)
+		runWithoutSettingsTestPrivileges(t, func() {
+			requireSettingsLockPermissionError(t, os.Remove(lock), "remove", lock)
+			requireSettingsLockPermissionError(t, Enable(path), "remove", lock)
+		})
 	})
 	require.FileExists(t, lock)
 }
@@ -101,9 +111,28 @@ func TestSettingsLockPreservesWindowsStatError(t *testing.T) {
 	writeFile(t, lock, "")
 	denySettingsLockAccess(t, lock, windows.FILE_READ_ATTRIBUTES)
 	denySettingsLockAccess(t, dir, windows.FILE_LIST_DIRECTORY)
-	_, statErr := os.Stat(lock)
-	require.ErrorIs(t, statErr, fs.ErrPermission)
-	require.ErrorIs(t, Enable(path), fs.ErrPermission)
+	runWithoutSettingsTestPrivileges(t, func() {
+		_, statErr := os.Stat(lock)
+		require.ErrorIs(t, statErr, fs.ErrPermission)
+		require.ErrorIs(t, Enable(path), fs.ErrPermission)
+	})
+}
+
+func runWithoutSettingsTestPrivileges(t *testing.T, run func()) {
+	t.Helper()
+	var processToken, token windows.Token
+	require.NoError(t, windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_DUPLICATE, &processToken))
+	defer func() { require.NoError(t, processToken.Close()) }()
+	require.NoError(t, windows.DuplicateTokenEx(processToken,
+		windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_IMPERSONATE|windows.TOKEN_QUERY,
+		nil, windows.SecurityImpersonation, windows.TokenImpersonation, &token))
+	defer func() { require.NoError(t, token.Close()) }()
+	require.NoError(t, windows.AdjustTokenPrivileges(token, true, nil, 0, nil, nil))
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	require.NoError(t, windows.SetThreadToken(nil, token))
+	defer func() { require.NoError(t, windows.RevertToSelf()) }()
+	run()
 }
 
 func requireSettingsLockPermissionError(t *testing.T, err error, op, path string) {
