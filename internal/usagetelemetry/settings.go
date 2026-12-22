@@ -84,8 +84,14 @@ func withSettingsLockWait(path string, wait time.Duration, fn func() error) erro
 		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, errSettingsLockDeleting) {
 			return err
 		}
-		if errors.Is(err, fs.ErrExist) && removeStaleSettingsLock(lock) {
-			continue
+		if errors.Is(err, fs.ErrExist) {
+			removed, removeErr := removeStaleSettingsLock(lock)
+			if removeErr != nil {
+				return removeErr
+			}
+			if removed {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
 			return errSettingsLocked
@@ -94,13 +100,25 @@ func withSettingsLockWait(path string, wait time.Duration, fn func() error) erro
 	}
 }
 
-func removeStaleSettingsLock(lock string) bool {
+func removeStaleSettingsLock(lock string) (bool, error) {
 	info, err := os.Stat(lock)
-	if err != nil || time.Since(info.ModTime()) <= staleLockAge {
-		return false
+	if errors.Is(err, fs.ErrNotExist) || settingsLockRemovalContended(lock, err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if time.Since(info.ModTime()) <= staleLockAge {
+		return false, nil
 	}
 	err = os.Remove(lock)
-	return err == nil || errors.Is(err, fs.ErrNotExist)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if settingsLockRemovalContended(lock, err) {
+		return false, nil
+	}
+	return false, err
 }
 
 // Settings is the local-only persistent telemetry state.
