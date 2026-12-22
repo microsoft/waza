@@ -53,6 +53,10 @@ func PassAtK(successes, trials, k int) float64 {
 	if trials-successes < k {
 		return 1
 	}
+	if k == 1 {
+		// Same arithmetic as PassHatK, so pass@1 and pass^1 are bit-identical.
+		return float64(successes) / float64(trials)
+	}
 	// The ratio is the product of (1 - c/(n-i)); summing log1p and using expm1
 	// keeps precision when pass@k is close to zero.
 	logAllFail := 0.0

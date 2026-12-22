@@ -106,7 +106,7 @@ func TestBuildDigest_ReliabilityStatistics(t *testing.T) {
 
 	// pass@k averages 1 - C(n-c,k)/C(n,k): c=1,n=3 gives pass@2 = 2/3 where pass^2 = 0.
 	require.Len(t, d.Statistics.PassAtK, 3)
-	assert.InDelta(t, d.Statistics.PassHatK[0], d.Statistics.PassAtK[0], 1e-12)
+	assert.Equal(t, d.Statistics.PassHatK[0], d.Statistics.PassAtK[0])
 	assert.InDelta(t, (1+2.0/3.0)/2, d.Statistics.PassAtK[1], 1e-9)
 	assert.InDelta(t, 1.0, d.Statistics.PassAtK[2], 1e-9)
 

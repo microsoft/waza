@@ -107,10 +107,10 @@ func TestPassAtK(t *testing.T) {
 }
 
 func TestPassAtKKeepsPrecisionNearZero(t *testing.T) {
-	// One pass in a million trials at k=1 is exactly 1e-6; 1 - product would lose digits.
-	got := PassAtK(1, 1_000_000, 1)
-	if math.Abs(got-1e-6)/1e-6 > 1e-12 {
-		t.Errorf("PassAtK(1, 1e6, 1) = %g, want 1e-6", got)
+	// One pass in a million trials is 1e-6 at k=1 and about 2e-6 at k=2; 1 - product would lose digits.
+	got := PassAtK(1, 1_000_000, 2)
+	if want := 2.0 / 1_000_000; math.Abs(got-want)/want > 1e-13 {
+		t.Errorf("PassAtK(1, 1e6, 2) = %g, want %g", got, want)
 	}
 }
 
@@ -120,7 +120,7 @@ func TestPassAtKAndPassHatKBracketTheCurve(t *testing.T) {
 			prevAt, prevHat := 0.0, 1.0
 			for k := 1; k <= n; k++ {
 				at, hat := PassAtK(c, n, k), PassHatK(c, n, k)
-				if k == 1 && math.Abs(at-hat) > 1e-12 {
+				if k == 1 && at != hat {
 					t.Fatalf("n=%d c=%d: pass@1 %g != pass^1 %g", n, c, at, hat)
 				}
 				if at < prevAt-1e-12 || hat > prevHat+1e-12 || hat > at+1e-12 {
