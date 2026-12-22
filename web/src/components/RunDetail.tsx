@@ -140,7 +140,7 @@ function ReliabilityCard({ statistics, passed, total }: {
   return (
     <section className="rounded-lg border border-zinc-700 bg-zinc-800 p-4" data-testid="reliability-summary">
       <h2 className="font-medium text-zinc-100">Recorded reliability</h2>
-      <div className="mt-3 grid gap-4 sm:grid-cols-2">
+      <div className="mt-3 grid gap-4 sm:grid-cols-3">
         <div data-testid="suite-success-rate-ci">
           <h3 className="text-sm text-zinc-300">Suite success-rate interval</h3>
           <PassRateInterval ci={statistics?.successRateCI} />
@@ -148,24 +148,43 @@ function ReliabilityCard({ statistics, passed, total }: {
             <p className="mt-1 text-xs text-zinc-500">{passed}/{total} tasks passed (each task is one sample)</p>
           )}
         </div>
-        <div data-testid="pass-hat-k">
-          <h3 className="text-sm text-zinc-300">pass^k (all k trials pass)</h3>
-          {statistics?.passHatK?.length ? (
-            <>
-              <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
-                {statistics.passHatK.map((value, index) => (
-                  <li key={index}>pass^{index + 1}: {(value * 100).toFixed(1)}%</li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs text-zinc-500">Stored estimates averaged over tasks, not pass@k or a guarantee.</p>
-            </>
-          ) : <p className="text-xs text-zinc-500">Not assessed</p>}
-        </div>
+        <PassCurve
+          testId="pass-hat-k"
+          title="pass^k (all k trials pass)"
+          symbol="^"
+          curve={statistics?.passHatK}
+        />
+        <PassCurve
+          testId="pass-at-k"
+          title="pass@k (at least one of k trials passes)"
+          symbol="@"
+          curve={statistics?.passAtK}
+        />
       </div>
       <p className="mt-3 text-xs text-zinc-500">
-        Missing statistics are not reconstructed from scores or outcomes. These are not significance tests between runs.
+        Stored estimates averaged over tasks, not guarantees. Missing statistics are not reconstructed from scores or outcomes. These are not significance tests between runs.
       </p>
     </section>
+  );
+}
+
+function PassCurve({ testId, title, symbol, curve }: {
+  testId: string;
+  title: string;
+  symbol: "^" | "@";
+  curve?: number[];
+}) {
+  return (
+    <div data-testid={testId}>
+      <h3 className="text-sm text-zinc-300">{title}</h3>
+      {curve?.length ? (
+        <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
+          {curve.map((value, index) => (
+            <li key={index}>pass{symbol}{index + 1}: {(value * 100).toFixed(1)}%</li>
+          ))}
+        </ul>
+      ) : <p className="text-xs text-zinc-500">Not assessed</p>}
+    </div>
   );
 }
 
