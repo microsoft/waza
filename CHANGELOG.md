@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza run --output` and `--reporter junit:<path>` now create missing parent
   directories, so a finished benchmark is no longer lost when the results
   folder does not exist yet (#1496).
+- `waza tokens compare` now fails when a ref passed on the command line cannot
+  be resolved, instead of treating it as an empty baseline that let
+  `--threshold` and `--strict` gates pass (#1469).
 
 ## [0.42.9] - 2026-12-19
 
@@ -130,9 +133,6 @@ commit. Release tracking is [#1437](https://github.com/microsoft/waza/issues/143
 
 ### Fixed
 
-- `waza tokens compare` now fails when a ref passed on the command line cannot
-  be resolved, instead of treating it as an empty baseline that let
-  `--threshold` and `--strict` gates pass (#1469).
 - The azd extension publisher now sends only this version's changelog notes
   and rejects missing, duplicate, empty, or oversized sections before building
   or tagging the extension ([#1439](https://github.com/microsoft/waza/pull/1439)).

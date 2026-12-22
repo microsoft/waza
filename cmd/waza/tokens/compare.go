@@ -132,30 +132,10 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("not a git repository; compare command requires git")
 	}
 
-	// A ref the caller named must resolve: an empty baseline would mark every
-	// file as added and let --threshold and --strict gates pass.
-	for _, ref := range args {
-		if ref != git.WorkingTreeRef && !git.RefExists(rootDir, ref+"^{tree}") {
-			cmd.SilenceUsage = true
-			return fmt.Errorf("cannot resolve git ref %q (check the name; a shallow clone may need it fetched)", ref)
-		}
-	}
-
-	var baseRef, headRef string
-	switch len(args) {
-	case 0:
-		if skillsOnly {
-			baseRef = resolveSkillsBaseRef(rootDir)
-		} else {
-			baseRef = "HEAD"
-		}
-		headRef = git.WorkingTreeRef
-	case 1:
-		baseRef = args[0]
-		headRef = git.WorkingTreeRef
-	default:
-		baseRef = args[0]
-		headRef = args[1]
+	baseRef, headRef, err := resolveCompareRefs(rootDir, skillsOnly, args)
+	if err != nil {
+		cmd.SilenceUsage = true
+		return err
 	}
 
 	var comparisons []fileComparison
@@ -234,6 +214,30 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return buildFailureError(summary, threshold)
 	}
 	return nil
+}
+
+// resolveCompareRefs validates caller-supplied git refs and resolves the base
+// and head refs for comparison. An unresolved ref would otherwise be read as
+// an empty baseline, marking every file as added and letting --threshold and
+// --strict gates pass.
+func resolveCompareRefs(rootDir string, skillsOnly bool, args []string) (string, string, error) {
+	for _, ref := range args {
+		if ref != git.WorkingTreeRef && !git.RefExists(rootDir, ref+"^{tree}") {
+			return "", "", fmt.Errorf("cannot resolve git ref %q (check the name; a shallow clone may need it fetched)", ref)
+		}
+	}
+
+	switch len(args) {
+	case 0:
+		if skillsOnly {
+			return resolveSkillsBaseRef(rootDir), git.WorkingTreeRef, nil
+		}
+		return "HEAD", git.WorkingTreeRef, nil
+	case 1:
+		return args[0], git.WorkingTreeRef, nil
+	default:
+		return args[0], args[1], nil
+	}
 }
 
 // resolveSkillsBaseRef returns the default base ref for --skills mode.
