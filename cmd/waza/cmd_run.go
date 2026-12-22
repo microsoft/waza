@@ -1907,13 +1907,29 @@ func parseSnapshotUpdates(raw any) ([]graders.SnapshotUpdate, error) {
 	}
 }
 
-// formatPassHatK renders a pass^k curve, e.g. "pass^1=83%  pass^2=71%  pass^3=62%".
-func formatPassHatK(curve []float64) string {
+// formatPassCurve renders a pass curve, e.g. "pass^1=83%  pass^2=71%  pass^3=62%".
+func formatPassCurve(prefix string, curve []float64) string {
 	parts := make([]string, len(curve))
 	for i, v := range curve {
-		parts[i] = fmt.Sprintf("pass^%d=%.0f%%", i+1, v*100)
+		parts[i] = fmt.Sprintf("%s%d=%.0f%%", prefix, i+1, v*100)
 	}
 	return strings.Join(parts, "  ")
+}
+
+// printRecordedStatistics prints only the suite statistics the artifact recorded.
+func printRecordedStatistics(w *bytes.Buffer, s *models.StatisticalSummary) {
+	if s == nil {
+		return
+	}
+	if ci := s.SuccessRateCI; ci != nil {
+		fmt.Fprintf(w, "Success CI95:   [%.1f%%, %.1f%%]\n", ci.Lower*100, ci.Upper*100)
+	}
+	if len(s.PassHatK) > 0 {
+		fmt.Fprintf(w, "Reliability:    %s\n", formatPassCurve("pass^", s.PassHatK))
+	}
+	if len(s.PassAtK) > 0 {
+		fmt.Fprintf(w, "Any-pass:       %s\n", formatPassCurve("pass@", s.PassAtK))
+	}
 }
 
 func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
@@ -1935,14 +1951,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	fmt.Fprintf(w, "Min Score:      %.2f\n", digest.MinScore)
 	fmt.Fprintf(w, "Max Score:      %.2f\n", digest.MaxScore)
 	fmt.Fprintf(w, "Std Dev:        %.4f\n", digest.StdDev)
-	if s := digest.Statistics; s != nil {
-		if ci := s.SuccessRateCI; ci != nil {
-			fmt.Fprintf(w, "Success CI95:   [%.1f%%, %.1f%%]\n", ci.Lower*100, ci.Upper*100)
-		}
-		if len(s.PassHatK) > 0 {
-			fmt.Fprintf(w, "Reliability:    %s\n", formatPassHatK(s.PassHatK))
-		}
-	}
+	printRecordedStatistics(w, digest.Statistics)
 
 	duration := time.Duration(digest.DurationMs) * time.Millisecond
 	fmt.Fprintf(w, "Duration:       %v\n", duration)

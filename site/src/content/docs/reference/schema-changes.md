@@ -110,6 +110,19 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Pass@k curve (additive results 1.9, #1518)
+
+- Repeated-trial runs (`trials_per_task > 1`) add optional
+  `summary.statistics.pass_at_k` next to `pass_hat_k`. Element *k−1* is the
+  unbiased pass@k estimate 1 − C(n−c, k) / C(n, k), the chance that at least one
+  of *k* trials passes, averaged over tasks for *k* = 1 up to the fewest trials
+  any task ran. It uses the same recorded `passed_runs`/`total_runs` and
+  omission rules as `pass_hat_k`, so `pass_at_k[0]` equals `pass_hat_k[0]`.
+- Run detail maps it to `statistics.passAtK`. This is an optional addition under
+  writer `1.9`, not a version bump. Historical results are never backfilled;
+  readers show **Not assessed**. Task status, `success_rate`, `pass_hat_k`,
+  intervals, `waza gate` and exit codes are unchanged.
+
 ### Skill-impact efficiency deltas (additive results 1.9, #1170)
 
 - Complete `skill_impact.trials.pairs[]` gain optional `efficiency` with
