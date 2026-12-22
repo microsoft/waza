@@ -1365,6 +1365,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		if outcome != nil && spec.Baseline {
 			shutdownErr := shutdownEngine()
 			execution.UpdateOutcomeUsage(outcome, engine)
+			orchestration.RefreshSkillImpactEfficiency(outcome)
 			return outcome, composeBaselineRunError(ctx, outcome, err, shutdownErr, runnerOperationalCause(runner), spec.Config.ModelID)
 		}
 		return outcome, fmt.Errorf("benchmark failed: %w", err)
@@ -1430,6 +1431,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		outcome.EvaluationUsage.Sessions = append(outcome.EvaluationUsage.Sessions, supplementalUsage.Snapshot().Sessions...)
 	}
 	execution.UpdateOutcomeUsage(outcome, engine)
+	orchestration.RefreshSkillImpactEfficiency(outcome)
 
 	return finishRunOutcome(cmd, spec, outcome, runnerOperationalCause(runner))
 }

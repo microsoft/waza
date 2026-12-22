@@ -2803,6 +2803,18 @@ All config fields are optional. Omitted fields skip that constraint.
 
 `skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports wins, ties, losses, both pass rates, `mean_score_delta`, and the sample `score_delta_std_dev` (omitted below two pairs); `low_sample` is `true` below five complete pairs. Top-level `skill_impact_summary` records the number of paired `tasks`, sums the counts across them, but weights each task equally for pass rates, mean, and SD (spread of task means); it is `low_sample` when fewer than five tasks contribute or any task is low-sample. With no complete pairs, `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks use `pairwise_judged` and keep their verdicts in `pairwise_summary`, as does `skill_impact_summary` when its only complete pairs are pairwise-judged. These figures are descriptive: waza reports no significance test, and the `--baseline` exit code is unchanged. The console SKILL IMPACT report prints one `trials:` line per task and an overall `Paired trials` line.
 
+Each complete pair (including pairwise-judged tasks) also records `efficiency`: `measures` holds `candidate`, `baseline`, `delta`, and `relative_delta` (`delta / baseline`, omitted when the baseline is 0), and `unavailable` maps every other measure to its reason. Missing values are never written as 0. Measures compare the actor session only; grader, judge and responder usage is excluded, and cost is never estimated.
+
+| Measure | Unit | Source | Unavailable reason |
+|---|---|---|---|
+| `input_tokens`, `output_tokens` | tokens | actor-session SDK usage | `not_reported` (no usage, or that count is 0), `grader_shared_session`, `provider_differs` |
+| `ai_credits` | AI credits | provider-reported actor-session usage | `not_reported`, `grader_shared_session`, `provider_differs` |
+| `duration_ms` | ms | run wall clock | `not_reported` |
+| `tool_calls` | calls | `session_digest.tool_call_count` | none |
+| `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count, or a call has no recorded completion) |
+
+Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. Efficiency is recomputed after the engine shuts down, so final session usage is used. Efficiency never changes quality scores, verdicts or exit codes.
+
 ### prompt Grader with Pairwise Mode
 
 Use the `prompt` grader for LLM-as-judge evaluation. In **pairwise mode**, compare two approaches side-by-side to reduce position bias.

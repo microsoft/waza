@@ -35,6 +35,7 @@ func pairSkillImpactTrials(with, without *models.TestOutcome, planned int, pairw
 		trials.Pairs = append(trials.Pairs, pair)
 	}
 	trials.Summary.PlannedPairs = planned
+	setTrialEfficiency(trials, with, without)
 	switch {
 	case pairwise:
 		trials.Summary.QualityUnavailable = qualityPairwiseJudged
