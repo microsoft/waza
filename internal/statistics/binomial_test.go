@@ -106,6 +106,14 @@ func TestPassAtK(t *testing.T) {
 	}
 }
 
+func TestPassAtKZeroPassesIsPositiveZero(t *testing.T) {
+	for k := 1; k <= 3; k++ {
+		if got := PassAtK(0, 3, k); got != 0 || math.Signbit(got) {
+			t.Errorf("PassAtK(0, 3, %d) = %g, want +0", k, got)
+		}
+	}
+}
+
 func TestPassAtKKeepsPrecisionNearZero(t *testing.T) {
 	// One pass in a million trials is 1e-6 at k=1 and about 2e-6 at k=2; 1 - product would lose digits.
 	got := PassAtK(1, 1_000_000, 2)

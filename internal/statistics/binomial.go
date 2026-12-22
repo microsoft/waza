@@ -45,9 +45,9 @@ func PassHatK(successes, trials, k int) float64 {
 // the probability that at least one of k fresh trials of a task passes. For a
 // task that passed `successes` of its `trials` runs, it is
 // 1 - C(trials-successes, k) / C(trials, k).
-// Returns 0 when k is outside [1, trials].
+// Returns +0 when k is outside [1, trials] or no trial passed.
 func PassAtK(successes, trials, k int) float64 {
-	if k < 1 || k > trials {
+	if k < 1 || k > trials || successes < 1 {
 		return 0
 	}
 	if trials-successes < k {
