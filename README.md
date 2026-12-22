@@ -1301,18 +1301,24 @@ waza run eval.yaml --snapshot ./snapshots/
 # Re-check internal consistency (offline, fast)
 waza replay ./snapshots/my-task-run1.json
 
-# Bisect two snapshots and find first divergent turn
+# Find the first divergent turn in two snapshots' tool-call sequences
 waza replay ./snapshots/a.json --bisect ./snapshots/b.json --json
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--mode <mode>` | Replay mode: `model-replay` (default, offline consistency check) or `live` (unsupported; exits `2`) |
-| `--bisect <file>` | Path to second snapshot to bisect against the primary |
+| `--bisect <file>` | Compare the ordered tool names and arguments in a second snapshot against the primary |
 | `--json` | Emit machine-readable JSON instead of human summary |
-| `--strict` | Re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
+| `--strict` | In `model-replay` mode, re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
 
-Exit codes: `0` match, `1` divergence, `2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
+With `--bisect`, a match means only that the ordered tool names and arguments
+match, including the number of calls; it does not mean the snapshots or their
+outcomes match. JSON keeps `match` and identifies its scope with
+`"comparison_scope": "tool_names_and_arguments"`.
+
+Exit codes: `0` tool-call sequences match or replay succeeds, `1` divergence,
+`2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
 
 ### `waza adversarial`
 

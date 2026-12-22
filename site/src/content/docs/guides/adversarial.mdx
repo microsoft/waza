@@ -210,7 +210,9 @@ adversarial packs. For observed drift, capture two separately executed runs with
 `waza run --snapshot`, then use offline `waza replay before.json --bisect after.json`.
 The positional `before.json` is the baseline; `--bisect after.json` selects the
 comparison snapshot.
-That compares retained tool fingerprints, not causes or current model safety.
+That compares ordered tool names and arguments, not outcomes, causes, or current
+model safety. In JSON, `match` applies only to that comparison
+(`"comparison_scope": "tool_names_and_arguments"`).
 
 ## Schema reference
 

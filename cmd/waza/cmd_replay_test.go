@@ -86,6 +86,7 @@ func TestReplayHelpStatesUnsupportedLiveMode(t *testing.T) {
 	require.Contains(t, out.String(), "live          Unsupported; returns exit code 2.")
 	require.Contains(t, out.String(), "No live replay behavior or delivery date is promised.")
 	require.Contains(t, out.String(), "load / parse / snapshot IO / JSON output / unsupported or unknown mode error")
+	require.Contains(t, out.String(), "only ordered tool names and arguments")
 	require.NotContains(t, out.String(), "(planned)")
 	require.Contains(t, cmd.Flags().Lookup("mode").Usage, "live (unsupported; exits 2)")
 }
@@ -444,24 +445,83 @@ func TestReplayBisectDetectsDivergence(t *testing.T) {
 	var exit *ExitCodeError
 	require.True(t, errors.As(err, &exit))
 	require.Equal(t, 1, exit.Code)
-	require.Contains(t, out.String(), "DIVERGENCE")
+	require.Contains(t, out.String(), "DIVERGENCE in ordered tool names and arguments\nfirst divergent turn: 1\n")
 }
 
 func TestReplayBisectMatch(t *testing.T) {
 	dir := t.TempDir()
-	a := makeSnap(models.StatusPassed, false,
-		models.ToolEvent{Sequence: 1, Turn: 1, ToolName: "x"},
-	)
+	a := makeSnap(models.StatusPassed, false)
+	b := makeSnap(models.StatusFailed, false)
+	b.Task.TestID = "different-task"
+	b.Result.FinalOutput = "different output"
+	b.Result.Validations["good"] = models.GraderResults{Passed: false, Score: 0, Weight: 1}
+	a.EvalID, b.EvalID = "before-run", "after-run"
 	pa := writeSnapshot(t, dir, "a.json", a)
-	pb := writeSnapshot(t, dir, "b.json", a)
+	pb := writeSnapshot(t, dir, "b.json", b)
 
 	cmd := newReplayCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"--bisect", pb, pa})
+	cmd.SetArgs([]string{pa, "--bisect", pb})
 	require.NoError(t, cmd.Execute())
-	require.Contains(t, out.String(), "OK snapshots match")
+	require.Equal(t, "OK ordered tool names and arguments match\n", out.String())
+
+	out.Reset()
+	cmd = newReplayCommand()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{pa, "--bisect", pb, "--json"})
+	require.NoError(t, cmd.Execute())
+	expected, err := json.Marshal(map[string]any{
+		"match": true, "comparison_scope": "tool_names_and_arguments",
+		"baseline": pa, "replayed": pb, "divergences": nil,
+	})
+	require.NoError(t, err)
+	require.JSONEq(t, string(expected), out.String())
+}
+
+func TestReplayBisectJSONDivergence(t *testing.T) {
+	first := models.ToolEvent{Sequence: 1, Turn: 1, ToolName: "read", Args: map[string]any{"path": "a"}}
+	changed := first
+	changed.Args = map[string]any{"path": "b"}
+	tests := []struct {
+		name  string
+		left  []models.ToolEvent
+		right []models.ToolEvent
+		kind  snapshot.DivergenceKind
+	}{
+		{name: "arguments", left: []models.ToolEvent{first}, right: []models.ToolEvent{changed}, kind: snapshot.DivToolArgs},
+		{name: "event count", right: []models.ToolEvent{first}, kind: snapshot.DivLengthMismatch},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a := writeSnapshot(t, dir, "a.json", makeSnap(models.StatusPassed, false, tt.left...))
+			b := writeSnapshot(t, dir, "b.json", makeSnap(models.StatusPassed, false, tt.right...))
+			cmd := newReplayCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{a, "--bisect", b, "--json"})
+			var exit *ExitCodeError
+			require.ErrorAs(t, cmd.Execute(), &exit)
+			require.Equal(t, 1, exit.Code)
+
+			var result struct {
+				snapshot.CompareResult
+				Scope string `json:"comparison_scope"`
+				Turn  int    `json:"first_divergent_turn"`
+			}
+			require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+			require.False(t, result.Match)
+			require.Equal(t, "tool_names_and_arguments", result.Scope)
+			require.Equal(t, a, result.BaselinePath)
+			require.Equal(t, b, result.ReplayedPath)
+			require.Equal(t, 1, result.Turn)
+			require.Len(t, result.Divergences, 1)
+			require.Equal(t, tt.kind, result.Divergences[0].Kind)
+			require.Zero(t, result.Divergences[0].FirstDivergentIndex)
+		})
+	}
 }
 
 func TestReplayRejectsIncompatibleMajor(t *testing.T) {

@@ -197,8 +197,8 @@ func Compare(baseline, replayed *Snapshot, strictResult bool) CompareResult {
 
 // Bisect identifies the first divergent turn between baseline and failing.
 // Returns the 1-based turn number of the first event that diverges, or 0
-// when the snapshots match. The same Divergence slice that Compare emits
-// is returned so callers can render details.
+// when the ordered tool-name/argument sequences match. It returns the same
+// Divergence slice as Compare so callers can render details.
 //
 // Bisect prefers tool_events.Turn when populated (engines that track turn
 // boundaries); when Turn is 0 it falls back to the event sequence index.
