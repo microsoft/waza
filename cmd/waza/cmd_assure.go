@@ -117,7 +117,7 @@ grader defaults are unchanged. Exit 1 unless strict corpus assessment passes.`,
 			}
 			data = append(data, '\n')
 			if outputPath != "" {
-				if err := os.WriteFile(outputPath, data, 0o600); err != nil {
+				if err := writeAssuranceReport(outputPath, data); err != nil {
 					return errors.New("writing assurance report failed")
 				}
 			}
@@ -203,4 +203,11 @@ func loadAssuranceEvalSpec(ctx context.Context, path string) (*models.EvalSpec, 
 		spec.Graders[i] = merged
 	}
 	return spec, nil
+}
+
+func writeAssuranceReport(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }
