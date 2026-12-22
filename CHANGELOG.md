@@ -130,6 +130,9 @@ commit. Release tracking is [#1437](https://github.com/microsoft/waza/issues/143
 
 ### Fixed
 
+- `waza tokens compare` now fails when a ref passed on the command line cannot
+  be resolved, instead of treating it as an empty baseline that let
+  `--threshold` and `--strict` gates pass (#1469).
 - The azd extension publisher now sends only this version's changelog notes
   and rejects missing, duplicate, empty, or oversized sections before building
   or tagging the extension ([#1439](https://github.com/microsoft/waza/pull/1439)).

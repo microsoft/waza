@@ -1694,6 +1694,7 @@ Compare markdown token counts between git refs.
 With no arguments, compares HEAD to the working tree.
 With one ref, compares that ref to the working tree.
 With two refs, compares the first ref to the second.
+A ref you pass that cannot be resolved (for example a typo, or a branch missing from a shallow CI checkout) is an error.
 
 | Flag | Description |
 |------|-------------|

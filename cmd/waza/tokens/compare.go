@@ -30,6 +30,7 @@ func newCompareCmd() *cobra.Command {
 With no arguments, compares HEAD to the working tree.
 With one ref, compares that ref to the working tree.
 With two refs, compares the first ref to the second.
+A ref given on the command line that cannot be resolved is an error.
 
 Use --skills to restrict comparison to SKILL.md files under configured skill
 roots (skills/, .github/skills/, and paths.skills from .waza.yaml). In skills
@@ -129,6 +130,15 @@ func runCompare(cmd *cobra.Command, args []string) error {
 
 	if !git.IsInRepo(rootDir) {
 		return fmt.Errorf("not a git repository; compare command requires git")
+	}
+
+	// A ref the caller named must resolve: an empty baseline would mark every
+	// file as added and let --threshold and --strict gates pass.
+	for _, ref := range args {
+		if ref != git.WorkingTreeRef && !git.RefExists(rootDir, ref+"^{tree}") {
+			cmd.SilenceUsage = true
+			return fmt.Errorf("cannot resolve git ref %q (check the name; a shallow clone may need it fetched)", ref)
+		}
 	}
 
 	var baseRef, headRef string
@@ -256,9 +266,9 @@ func buildFailureError(summary comparisonSummary, threshold float64) error {
 }
 
 // listRefFiles returns the set of markdown files present at a git ref.
-// If the ref cannot be resolved or the listing fails for any reason, an
-// empty set is returned so that the comparison can proceed gracefully
-// (matching the former TypeScript implementation's behavior).
+// If the listing fails, an empty set is returned. Refs given on the command
+// line are checked by the caller, so this only covers default refs such as
+// HEAD in a repository without commits.
 func listRefFiles(dir, ref string) map[string]bool {
 	files := make(map[string]bool)
 	list, err := git.GetFilesFromRef(dir, ref)
