@@ -373,3 +373,28 @@ func TestRubricGoldens_OracleJudge(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRubric_UTF8BOM(t *testing.T) {
+	t.Run("LF", func(t *testing.T) {
+		data := []byte("\xef\xbb\xbf---\nname: bom-rubric\nversion: 1.0.0\nscale: pass-fail\ndescription: Rubric saved with UTF-8 BOM.\n---\n\nJudge the response.\n")
+		r, err := ParseRubric(data)
+		require.NoError(t, err)
+		require.Equal(t, "bom-rubric", r.Name)
+		require.Equal(t, "1.0.0", r.Version)
+		require.Equal(t, RubricScalePassFail, r.Scale)
+		require.Equal(t, "Judge the response.", r.Body)
+	})
+
+	t.Run("CRLF", func(t *testing.T) {
+		data := []byte("\xef\xbb\xbf---\r\nname: bom-crlf\r\nversion: 1.0.0\r\nscale: pass-fail\r\ndescription: Windows Notepad rubric.\r\n---\r\n\r\nJudge the response.\r\n")
+		r, err := ParseRubric(data)
+		require.NoError(t, err)
+		require.Equal(t, "bom-crlf", r.Name)
+		require.Equal(t, "Judge the response.", r.Body)
+	})
+
+	t.Run("BOMOnlyIsError", func(t *testing.T) {
+		_, err := ParseRubric([]byte("\xef\xbb\xbf"))
+		require.Error(t, err)
+	})
+}
