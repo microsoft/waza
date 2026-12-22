@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza run --output` and `--reporter junit:<path>` now create missing parent
   directories, so a finished benchmark is no longer lost when the results
   folder does not exist yet (#1496).
+- `waza assure --output` now creates missing parent directories before writing
+  the assurance report (#1602).
 
 ## [0.42.9] - 2026-12-19
 

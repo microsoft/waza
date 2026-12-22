@@ -1962,7 +1962,7 @@ waza assure eval.yaml --references labels.json \
 | `--references` | Required strict versioned label JSON; relative snapshots are rooted at this document's directory |
 | `--review` | Separate current-source supplied review declaration |
 | `--accept-review-source` | Explicit evaluator acceptance of that source; not human authentication |
-| `-o, --output` | Write standalone `waza.grader-assurance` report |
+| `-o, --output` | Write standalone `waza.grader-assurance` report (missing parent directories are created) |
 | `--calibrate` | Currently unavailable: report not assessed with zero paid calls and null usage/credits |
 
 Exit 1 unless the strict finite-corpus assessment passes. Missing evidence,
