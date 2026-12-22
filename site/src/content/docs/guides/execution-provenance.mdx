@@ -289,7 +289,7 @@ must not be described as independently verifying CT log inclusion.
 Image/version remain **declared** claims unless independently pinned with
 `--expect-image-digest` / `--expect-waza-version`; keyless signing does not
 turn them into measured deployment evidence. There is no managed-KMS support
-or key-revocation workflow. Waza currently uses sigstore-go v1.3.0.
+or key-revocation workflow. Waza currently uses sigstore-go v1.4.2.
 
 Signing requests use 30-second service timeouts and a 90-second signer context.
 Queued callers, GitHub OIDC token requests, and Fulcio requests honor caller
@@ -335,8 +335,8 @@ not successful provenance. Local-key usage below remains unchanged.
 - [GitHub OIDC reference: permissions, ambient credentials and claims](https://docs.github.com/en/actions/reference/security/oidc).
 - [Pinned Cosign v3.0.2 TUF initialization implementation](https://github.com/sigstore/cosign/blob/v3.0.2/cmd/cosign/cli/initialize/init.go)
   and [Sigstore root-signing repository](https://github.com/sigstore/root-signing).
-- [sigstore-go v1.3.0 Rekor v1 DSSE submission](https://github.com/sigstore/sigstore-go/blob/v1.3.0/pkg/sign/transparency.go)
-  and [Rekor DSSE canonicalization](https://github.com/sigstore/rekor/blob/v1.4.3/pkg/types/dsse/v0.0.1/entry.go):
+- [sigstore-go v1.4.2 Rekor v1 DSSE submission](https://github.com/sigstore/sigstore-go/blob/v1.4.2/pkg/sign/transparency.go)
+  and [Rekor v1.6.6 DSSE canonicalization](https://github.com/sigstore/rekor/blob/v1.6.6/pkg/types/dsse/v0.0.1/entry.go):
   the proposed envelope is validated, while the persisted entry contains
   signatures/verifiers and envelope/payload hashes, not its plaintext payload.
 

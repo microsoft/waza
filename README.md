@@ -988,7 +988,7 @@ waza new eval code-explainer --output evals/custom-code-explainer/eval.yaml
 
 ### `waza new task from-prompt <prompt> <task-path>`
 
-Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills).
+Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
 | Flag | Description |
 |------|-------------|
@@ -1020,7 +1020,7 @@ Run an evaluation benchmark from a spec file.
 | `--context-dir <dir>` | | Fixture directory (default: `./fixtures` relative to spec) |
 | `--workspace-root <dir>` | | Parent directory for private task workspaces. Relative paths resolve from the caller's current directory. `WAZA_WORKSPACE_ROOT` supplies the default when the flag is omitted; an explicit empty flag uses the OS temp directory. |
 | `--engine <name>` | | Override executor: `copilot-sdk`, `mock`, or `harbor` |
-| `--output <file>` | `-o` | Save results to JSON |
+| `--output <file>` | `-o` | Save results to JSON (missing parent directories are created) |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
 | `--transcript-dir <dir>` | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
@@ -1033,7 +1033,7 @@ Run an evaluation benchmark from a spec file.
 | `--cache` | | Enable result caching to speed up repeated runs |
 | `--no-cache` | | Explicitly disable result caching |
 | `--cache-dir <dir>` | | Cache directory (default: `.waza-cache`) |
-| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable) |
+| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable; missing parent directories are created) |
 | `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores. With `--trials N`, run N of each arm is paired into `skill_impact.trials` with descriptive win/tie/loss and score-delta summaries plus actor-session efficiency deltas (tokens, AI credits, duration, tool calls) ([details](https://microsoft.github.io/waza/reference/cli/#repeated-baseline-trials)) |
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
@@ -1520,8 +1520,26 @@ Performs five types of checks:
 The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
 must be a YAML string containing 1-500 decoded, untrimmed Unicode code points.
 Omitting the field passes; an empty string, `null`, or a mapping, sequence, number,
-or boolean produces an advisory spec warning. The check command still exits
-successfully for that warning, but the affected skill is not readiness-compliant.
+or boolean produces an advisory spec warning. By default the check command still exits
+successfully for that warning, but the affected skill is not readiness-compliant;
+`--strict` turns it into a failing exit.
+
+**Gating CI on spec compliance:** add `--strict` to exit 1 when any checked skill
+fails an Agent Skills spec check (`spec-*`, including an invalid optional
+`compatibility`). Heuristic readiness (compliance level, token budget, eval presence,
+links) and best-practice notes such as a missing `license` never affect the exit.
+Without `--strict`, output and exit codes are unchanged.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Check completed; with `--strict`, every checked skill is spec-valid |
+| `1` | `--strict` only: at least one skill failed a spec check (all skills are still reported) |
+| `2` | Usage, configuration, or runtime error, such as an unknown flag or a missing `SKILL.md` |
+
+```bash
+waza check skills/my-skill --strict             # single skill
+waza check --strict --format json > check.json  # every workspace skill, JSON report kept
+```
 
 Provides a plain-language summary and actionable next steps to improve the skill.
 

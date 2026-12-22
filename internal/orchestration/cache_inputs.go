@@ -1146,10 +1146,18 @@ func shouldIncludeWorkspaceDiscoveryEntry(ancestorRoot *os.Root, entryPath strin
 func validateWorkspaceDiscoveryEntry(ancestorRoot *os.Root, entryPath string, entry fs.DirEntry) error {
 	info, err := ancestorRoot.Stat(entryPath)
 	if err != nil {
+		// A rooted Stat refuses absolute and escaping links, including every
+		// Windows junction, which os reports as ModeIrregular rather than
+		// ModeSymlink. Follow the link only to pick the diagnostic.
+		if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			if target, statErr := os.Stat(filepath.Join(ancestorRoot.Name(), filepath.FromSlash(entryPath))); statErr == nil && target.IsDir() {
+				return fmt.Errorf("workspace discovery entry %q is a directory symlink or junction", entryPath)
+			}
+		}
 		return fmt.Errorf("checking workspace discovery entry %q: %w", entryPath, err)
 	}
 	if entry.Type()&fs.ModeSymlink != 0 && info.IsDir() {
-		return fmt.Errorf("workspace discovery entry %q is a directory symlink", entryPath)
+		return fmt.Errorf("workspace discovery entry %q is a directory symlink or junction", entryPath)
 	}
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("workspace discovery entry %q is not a regular file", entryPath)

@@ -46,8 +46,9 @@ func summarizeSkillImpactTrials(outcomes []models.TestOutcome) *models.SkillImpa
 	}
 	summary.Efficiency = summarizeTaskEfficiency(tasks)
 	if len(taskMeans) == 0 {
+		// Without per-task quality, any complete pairs came from pairwise tasks.
 		summary.QualityUnavailable = qualityNoCompletePairs
-		if pairwiseOnly {
+		if pairwiseOnly || summary.CompletePairs > 0 {
 			summary.QualityUnavailable = qualityPairwiseJudged
 		}
 		return summary

@@ -773,6 +773,8 @@ The generated task includes inferred validators based on:
 - Tool usage sequence
 - Skill invocation events
 
+Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
+
 **Flags:**
 - `--model` — Model used for recording (default: `claude-sonnet-4.5`)
 - `--testname` — Test ID/name to write to task YAML (default: `auto-generated-test`)
@@ -857,7 +859,7 @@ See the [migration guide](RUNNER_COMPATIBILITY_MIGRATION.md) and
 **Flags:**
 - `--context-dir` — Fixtures directory (default: `./fixtures`)
 - `--workspace-root <dir>` — Parent directory for private task workspaces (relative to the caller's current directory); defaults from `WAZA_WORKSPACE_ROOT`, then the OS temp directory. Keep it outside fixtures and active skill or agent discovery directories, including the current working directory when skills are enabled. An explicit `--workspace-root ""` overrides the environment.
-- `--output, -o` — Save results JSON
+- `--output, -o` — Save results JSON (missing parent directories are created)
 - `--verbose, -v` — Detailed progress output
 - `--parallel` — Run tasks concurrently
 - `--workers <n>` — Number of concurrent workers (default: auto)
@@ -911,6 +913,7 @@ waza run evals/code-explainer/eval.yaml -o results.json
 
 Use `waza run eval.yaml --output results.json --reporter junit:results.xml`
 to save JSON and JUnit XML, including when a completed evaluation fails grading.
+Missing parent directories for `--output` and `--reporter junit:<path>` are created automatically.
 The command retains its nonzero exit status; if writing the report also fails,
 the returned error includes both the grading failure and the write error.
 
@@ -1088,8 +1091,20 @@ The optional [`compatibility` field](https://agentskills.io/specification#compat
 is an environment-requirements string. When present, its decoded YAML value must
 contain 1-500 Unicode code points; Waza counts the value without trimming it.
 Omitting the field passes. An empty string, `null`, or a mapping, sequence,
-number, or boolean is an advisory spec failure: `waza check` retains its successful
-command exit policy, while the skill's readiness result is not compliant.
+number, or boolean is an advisory spec failure: by default `waza check` retains its
+successful command exit policy, while the skill's readiness result is not compliant.
+
+**Gating CI on spec compliance:** `--strict` exits 1 when any checked skill fails
+an Agent Skills spec check (`spec-*`), in every target mode and in `text` and
+`json` formats. A spec-valid skill still exits 0 even when its compliance level,
+token budget, links, or eval presence fall short. Multi-skill workspaces report
+every skill before the exit is decided. Usage and configuration errors (unknown
+flag, invalid `--format`, missing or unparsable `SKILL.md`) keep exit 2. Without
+`--strict`, output and exit codes are unchanged.
+
+```bash
+waza check skills/my-skill --strict
+```
 
 A complete minimal `SKILL.md` can declare the specification's compatibility
 example as follows:

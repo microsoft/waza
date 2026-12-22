@@ -171,6 +171,12 @@ func TestSkillImpactSummary_MixedPairwiseTasksAndRegrade(t *testing.T) {
 	assert.Nil(t, s.Quality.ScoreDeltaStdDev)
 	assert.Empty(t, s.QualityUnavailable)
 
+	mixed := summarizeSkillImpactTrials([]models.TestOutcome{
+		trials(models.SkillImpactTrialSummary{PlannedPairs: 2, CompletePairs: 2, QualityUnavailable: qualityPairwiseJudged}),
+		trials(models.SkillImpactTrialSummary{PlannedPairs: 2, ErrorPairs: 2, QualityUnavailable: qualityNoCompletePairs}),
+	})
+	assert.Equal(t, 2, mixed.CompletePairs)
+	assert.Equal(t, qualityPairwiseJudged, mixed.QualityUnavailable, "complete pairs exist, so the reason must not claim none")
 	regraded := RegradeOutcome(&models.EvaluationOutcome{SkillImpactSummary: s}, nil, "", "")
 	assert.Nil(t, regraded.SkillImpactSummary, "regrade drops per-task skill impact, so the aggregate must not survive")
 }

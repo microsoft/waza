@@ -362,3 +362,28 @@ tags:
 	require.Equal(t, "tools-team", rawFrontmatter["owner"])
 	require.Equal(t, []any{"utilities", "scoring"}, rawFrontmatter["tags"])
 }
+
+func TestUnmarshalText_UTF8BOM(t *testing.T) {
+	t.Run("LF", func(t *testing.T) {
+		content := []byte("\xef\xbb\xbf---\nname: bom-skill\ndescription: A skill saved with UTF-8 BOM\n---\n\n# BOM Skill\n")
+		var s Skill
+		require.NoError(t, s.UnmarshalText(content))
+		require.Equal(t, "bom-skill", s.Frontmatter.Name)
+		require.Equal(t, "A skill saved with UTF-8 BOM", s.Frontmatter.Description)
+		require.Equal(t, "\n\n# BOM Skill\n", s.Body)
+	})
+
+	t.Run("CRLF", func(t *testing.T) {
+		content := []byte("\xef\xbb\xbf---\r\nname: bom-crlf\r\ndescription: Windows Notepad skill\r\n---\r\n\r\n# Body\r\n")
+		var s Skill
+		require.NoError(t, s.UnmarshalText(content))
+		require.Equal(t, "bom-crlf", s.Frontmatter.Name)
+		require.Equal(t, "Windows Notepad skill", s.Frontmatter.Description)
+		require.Equal(t, "\r\n\r\n# Body\r\n", s.Body)
+	})
+
+	t.Run("BOMOnlyIsEmpty", func(t *testing.T) {
+		var s Skill
+		require.Error(t, s.UnmarshalText([]byte("\xef\xbb\xbf")))
+	})
+}

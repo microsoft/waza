@@ -147,3 +147,17 @@ func TestIsAgentFile(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAgentFrontmatter_UTF8BOM(t *testing.T) {
+	content := "\uFEFF---\nname: bom-agent\ndescription: Agent saved with UTF-8 BOM\ntools:\n  - search/codebase\nmodel: claude-sonnet-4\n---\n\nAgent body.\n"
+
+	fm, body, err := ParseAgentFrontmatter(content)
+	require.NoError(t, err)
+
+	assert.Equal(t, "bom-agent", fm.Name)
+	assert.Equal(t, "Agent saved with UTF-8 BOM", fm.Description)
+	require.NotNil(t, fm.Tools)
+	assert.Equal(t, []string{"search/codebase"}, *fm.Tools)
+	assert.Equal(t, "claude-sonnet-4", fm.Model)
+	assert.Contains(t, body, "Agent body.")
+}
