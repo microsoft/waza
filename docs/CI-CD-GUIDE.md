@@ -975,6 +975,13 @@ issue in, or proposed for, an unpublished release as a closure candidate.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
 
+The apply job lists unapplied `ready` proposals and unposted decision briefs in
+the run summary and planning trackers with their reasons. Dependencies must be
+issue numbers; a pull request or unavailable dependency withholds readiness
+for the affected proposal without stopping valid siblings. If a brief's issue
+lacks `agent:needs-decision` or `agent:blocked`, the run summary shows the brief
+for maintainer triage without posting a decision comment or adding a label.
+
 The repository variable `WAZA_PLANNING_WRITES` must be exactly `true` for the
 workflows to mutate Waza or dispatch another workflow. Leave it unset until
 parity is verified and the owners coordinate cutover. Do not disable full
