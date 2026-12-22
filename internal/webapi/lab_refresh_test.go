@@ -197,6 +197,59 @@ func TestClassicReadersReportInitialLoadError(t *testing.T) {
 	}
 }
 
+type refreshDuringReadStore struct {
+	*storage.LocalStore
+	afterList func()
+}
+
+func (s *refreshDuringReadStore) List(ctx context.Context, opts storage.ListOptions) ([]storage.ResultSummary, error) {
+	results, err := s.LocalStore.List(ctx, opts)
+	if hook := s.afterList; hook != nil {
+		s.afterList = nil
+		hook()
+	}
+	return results, err
+}
+
+func TestReadersKeepSnapshotDuringConcurrentRefresh(t *testing.T) {
+	for _, path := range []string{"/api/runs", "/api/summary", "/api/v1/lab/runs"} {
+		for _, change := range []string{"deleted", "replaced"} {
+			t.Run(change+path, func(t *testing.T) {
+				dir := t.TempDir()
+				file := filepath.Join(dir, "first.json")
+				writeOutcomeFile(t, file, labRefreshOutcome("first", 0.75))
+				backend := &refreshDuringReadStore{LocalStore: storage.NewDashboardLocalStore(dir)}
+				mux := http.NewServeMux()
+				RegisterRoutesWithStorage(mux, NewStorageAdapter(backend, "local"), &StorageConfig{Configured: true})
+				refreshed := false
+				backend.afterList = func() {
+					if change == "deleted" {
+						require.NoError(t, os.Remove(file))
+					} else {
+						writeOutcomeFile(t, file, labRefreshOutcome("second", 0.5))
+					}
+					labRefreshRequest(t, mux, path, http.StatusOK)
+					refreshed = true
+				}
+				body := labRefreshRequest(t, mux, path, http.StatusOK).Body.Bytes()
+				require.True(t, refreshed)
+				if path == "/api/summary" {
+					var summary SummaryResponse
+					require.NoError(t, json.Unmarshal(body, &summary))
+					require.Equal(t, 1, summary.TotalRuns)
+					require.Equal(t, 1, summary.TotalTasks)
+				} else {
+					var runs []RunSummary
+					require.NoError(t, json.Unmarshal(body, &runs))
+					require.Len(t, runs, 1)
+					require.Equal(t, "first", runs[0].ID)
+				}
+				labRefreshRequest(t, mux, "/api/runs/first", http.StatusNotFound)
+			})
+		}
+	}
+}
+
 type labRemoteSnapshotStore struct {
 	storage.ResultStore
 	lists, downloads int

@@ -63,6 +63,7 @@ type ListOptions struct {
 // suitable for listing without loading the full outcome.
 type ResultSummary struct {
 	skillUnavailable bool
+	outcome          *models.EvaluationOutcome
 
 	RunID     string    `json:"run_id"`
 	Skill     string    `json:"skill"`
