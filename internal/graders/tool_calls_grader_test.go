@@ -574,3 +574,13 @@ func TestToolCallsGrader_Expect_InvalidMatcher_ConstructError(t *testing.T) {
 	})
 	require.Error(t, err)
 }
+
+func TestFindToolEventForCall_DuplicateIDUsesOwnSequence(t *testing.T) {
+	events := []models.ToolEvent{
+		{Sequence: 1, ToolCallID: "c1", ToolName: "search", Args: map[string]any{"query": "auth"}},
+		{Sequence: 2, ToolCallID: "c1", ToolName: "search", Args: map[string]any{"query": "docs"}},
+	}
+	call := models.ToolCall{ID: "c1", Name: "search"}
+	require.Same(t, &events[0], findToolEventForCall(call, 0, events))
+	require.Same(t, &events[1], findToolEventForCall(call, 1, events))
+}

@@ -16,6 +16,7 @@ import (
 	_ "embed"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/models"
 )
 
@@ -246,46 +247,66 @@ type gradingContextPayload struct {
 	DurationMS         int64                      `json:"duration_ms"`
 }
 
-func gradingContextToolCallArgs(call models.ToolCall, index int, events []models.ToolEvent) map[string]any {
-	if event := findToolEventForCall(call, index, events); event != nil {
-		if event.Args == nil {
-			return map[string]any{}
-		}
-		if args, err := normalizeToolEventArgs(*event); err == nil {
-			if args == nil {
-				return map[string]any{}
-			}
-			return args
-		}
-		// Non-object (e.g. freeform string) arguments stay in tool_events[].args
-		// and transcript; do not fabricate structured fields for them.
-		return map[string]any{}
+// decodeGradingContextArgs returns recorded arguments as a JSON object,
+// keeping numbers as json.Number so large integers are not rounded. ok is
+// false for non-object (e.g. freeform string) arguments.
+func decodeGradingContextArgs(value any) (args map[string]any, ok bool) {
+	if value == nil {
+		return map[string]any{}, true
 	}
-
-	args, err := normalizeToolCallArgs(call)
-	if err != nil || args == nil {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&args); err != nil {
+		return nil, false
+	}
+	if args == nil {
 		args = map[string]any{}
 	}
-	if len(call.Arguments.Extra) == 0 && len(call.ArgumentProjection) > 0 {
-		var projected map[string]any
-		if err := json.Unmarshal(call.ArgumentProjection, &projected); err == nil {
-			for k, v := range projected {
-				if _, exists := args[k]; !exists {
-					args[k] = v
-				}
-			}
-		}
-	}
-	return args
+	return args, true
 }
 
-func buildGradingContextToolCalls(calls []models.ToolCall, events []models.ToolEvent) []gradingContextToolCall {
+// gradingContextToolCallArgs prefers the canonical tool event and otherwise
+// uses the transcript start's raw arguments, which, unlike the typed digest,
+// distinguish an explicit empty string from an unset field. Non-object
+// arguments stay in tool_events[].args and transcript as {} here.
+func gradingContextToolCallArgs(call models.ToolCall, index int, events []models.ToolEvent, startArgs any) map[string]any {
+	recorded := startArgs
+	if event := findToolEventForCall(call, index, events); event != nil {
+		recorded = event.Args
+	}
+	if args, ok := decodeGradingContextArgs(recorded); ok {
+		return args
+	}
+	return map[string]any{}
+}
+
+// toolStartArguments returns the raw arguments of the tool starts that
+// models.FilterToolCalls keeps, in the same order.
+func toolStartArguments(sessionEvents []copilot.SessionEvent) []any {
+	var out []any
+	for _, evt := range sessionEvents {
+		start, ok := copilotevents.ToolStart(evt)
+		if !ok || start.ToolName == "" || start.ToolCallID == "" {
+			continue
+		}
+		out = append(out, start.Arguments)
+	}
+	return out
+}
+
+func buildGradingContextToolCalls(sessionEvents []copilot.SessionEvent, events []models.ToolEvent) []gradingContextToolCall {
+	calls := models.FilterToolCalls(sessionEvents)
+	startArgs := toolStartArguments(sessionEvents)
 	out := make([]gradingContextToolCall, len(calls))
 	for i, call := range calls {
 		out[i] = gradingContextToolCall{
 			ID:                 call.ID,
 			Name:               call.Name,
-			Arguments:          gradingContextToolCallArgs(call, i, events),
+			Arguments:          gradingContextToolCallArgs(call, i, events, startArgs[i]),
 			ArgumentProjection: call.ArgumentProjection,
 			Result:             call.Result,
 			Success:            call.Success,
@@ -313,7 +334,7 @@ func newGradingContextPayload(gradingContext *Context) gradingContextPayload {
 		transcriptEvents = []models.TranscriptEvent{}
 	}
 
-	toolCalls := buildGradingContextToolCalls(models.FilterToolCalls(sessionEvents), gradingContext.ToolEvents)
+	toolCalls := buildGradingContextToolCalls(sessionEvents, gradingContext.ToolEvents)
 
 	return gradingContextPayload{
 		Output:             gradingContext.Output,

@@ -237,6 +237,68 @@ func TestProgramGrader_GradingContextOverridesInheritedValue(t *testing.T) {
 	require.NotEqual(t, stale, report.Path)
 }
 
+func toolStartEvent(id, name string, args any) models.TranscriptEvent {
+	return models.TranscriptEvent{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{
+		ToolCallID: id, ToolName: name, Arguments: args,
+	}}}
+}
+
+func gradingContextToolCallArguments(t *testing.T, gradingCtx *Context) []json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(newGradingContextPayload(gradingCtx))
+	require.NoError(t, err)
+	var payload struct {
+		ToolCalls []struct {
+			Arguments json.RawMessage `json:"arguments"`
+		} `json:"tool_calls"`
+	}
+	require.NoError(t, json.Unmarshal(data, &payload))
+	out := make([]json.RawMessage, len(payload.ToolCalls))
+	for i, call := range payload.ToolCalls {
+		out[i] = call.Arguments
+	}
+	return out
+}
+
+func TestGradingContextToolCalls_DuplicateIDsKeepEachCallsArguments(t *testing.T) {
+	gradingCtx := &Context{
+		Transcript: []models.TranscriptEvent{
+			toolStartEvent("c1", "search", map[string]any{"query": "auth"}),
+			toolStartEvent("c1", "search", map[string]any{"query": "docs"}),
+		},
+		ToolEvents: []models.ToolEvent{
+			{Sequence: 1, ToolCallID: "c1", ToolName: "search", Args: map[string]any{"query": "auth"}},
+			{Sequence: 2, ToolCallID: "c1", ToolName: "search", Args: map[string]any{"query": "docs"}},
+		},
+	}
+	args := gradingContextToolCallArguments(t, gradingCtx)
+	require.Len(t, args, 2)
+	require.JSONEq(t, `{"query":"auth"}`, string(args[0]))
+	require.JSONEq(t, `{"query":"docs"}`, string(args[1]))
+}
+
+func TestGradingContextToolCalls_PreservesRecordedArgumentValues(t *testing.T) {
+	const large = "9007199254740993"
+	startArgs := map[string]any{"limit": json.Number(large), "path": "a.txt", "file_text": ""}
+	for _, tc := range []struct {
+		name   string
+		events []models.ToolEvent
+	}{
+		{name: "with tool_events", events: []models.ToolEvent{{Sequence: 1, ToolCallID: "c1", ToolName: "create", Args: startArgs}}},
+		{name: "transcript only", events: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := gradingContextToolCallArguments(t, &Context{
+				Transcript: []models.TranscriptEvent{toolStartEvent("c1", "create", startArgs)},
+				ToolEvents: tc.events,
+			})
+			require.Len(t, args, 1)
+			require.JSONEq(t, `{"limit":`+large+`,"path":"a.txt","file_text":""}`, string(args[0]))
+			require.Contains(t, string(args[0]), large, "large integers must not round through float64")
+		})
+	}
+}
+
 func TestProgramAndCodeGrader_MCPToolCallArguments(t *testing.T) {
 	transcript := []models.TranscriptEvent{
 		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{
