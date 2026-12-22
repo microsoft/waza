@@ -118,11 +118,12 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
   statuses and, for complete comparable pairs, `quality`. Its `summary` counts pairs by
   state and adds descriptive paired `quality` (wins, ties, losses, pass rates,
   `mean_score_delta`, optional `score_delta_std_dev`, `low_sample`).
-- Missing quality is omitted with `quality_unavailable`, never written as zero.
-  Pairwise judge verdicts stay in `pairwise_summary`.
+- The top-level optional `skill_impact_summary` sums pair counts and weights tasks
+  equally for quality. Missing quality is omitted with `quality_unavailable`, never
+  written as zero. Pairwise judge verdicts stay in `pairwise_summary`.
 - This is an optional addition under writer `1.9`, not a version bump. Historical
-  results are not backfilled, and `waza grade` does not recompute it, like the rest of
-  `skill_impact`. See [repeated baseline trials](../cli/#repeated-baseline-trials).
+  results are not backfilled. `waza grade` rebuilds regraded tasks without
+  `skill_impact` and drops `skill_impact_summary`; rerun `waza run --baseline` to refresh. See [repeated baseline trials](../cli/#repeated-baseline-trials).
 
 ### Partial grader evidence (additive results 1.9, #1114)
 

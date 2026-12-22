@@ -101,6 +101,8 @@ type EvaluationOutcome struct {
 	Metadata        map[string]any           `json:"metadata,omitempty"`
 	IsBaseline      bool                     `json:"is_baseline,omitempty"`
 	BaselineOutcome *EvaluationOutcome       `json:"baseline_outcome,omitempty"`
+	// SkillImpactSummary aggregates paired baseline trials with equal task weight.
+	SkillImpactSummary *SkillImpactTrialSummary `json:"skill_impact_summary,omitempty"`
 	// EvaluationUsage is present for current evaluations, including cache-only
 	// runs. Its sessions, not cached task diagnostics, define billing scope.
 	EvaluationUsage *EvaluationUsage `json:"evaluation_usage,omitempty"`
@@ -695,6 +697,7 @@ type PairQuality struct {
 
 // SkillImpactTrialSummary counts pairs; absent quality is never reported as zero.
 type SkillImpactTrialSummary struct {
+	Tasks              int                   `json:"tasks,omitempty"`
 	PlannedPairs       int                   `json:"planned_pairs"`
 	CompletePairs      int                   `json:"complete_pairs"`
 	IncompletePairs    int                   `json:"incomplete_pairs"`
