@@ -31,6 +31,7 @@ const (
 )
 
 var errSettingsLocked = errors.New("telemetry settings are locked by another process")
+var errSettingsLockDeleting = errors.New("telemetry settings lock deletion is pending")
 
 // readRegularFile reads at most limit bytes from a regular file. Policy files
 // are read before every command, so FIFOs, devices, and directories are
@@ -74,17 +75,16 @@ func withSettingsLockWait(path string, wait time.Duration, fn func() error) erro
 	lock := path + ".lock"
 	deadline := time.Now().Add(wait)
 	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		f, err := openSettingsLock(lock)
 		if err == nil {
 			closeErr := f.Close()
 			fnErr := fn()
 			return errors.Join(fnErr, closeErr, os.Remove(lock))
 		}
-		if !errors.Is(err, fs.ErrExist) {
+		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, errSettingsLockDeleting) {
 			return err
 		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > staleLockAge {
-			_ = os.Remove(lock)
+		if errors.Is(err, fs.ErrExist) && removeStaleSettingsLock(lock) {
 			continue
 		}
 		if time.Now().After(deadline) {
@@ -92,6 +92,15 @@ func withSettingsLockWait(path string, wait time.Duration, fn func() error) erro
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func removeStaleSettingsLock(lock string) bool {
+	info, err := os.Stat(lock)
+	if err != nil || time.Since(info.ModTime()) <= staleLockAge {
+		return false
+	}
+	err = os.Remove(lock)
+	return err == nil || errors.Is(err, fs.ErrNotExist)
 }
 
 // Settings is the local-only persistent telemetry state.
