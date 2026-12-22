@@ -104,6 +104,12 @@ func TestBuildDigest_ReliabilityStatistics(t *testing.T) {
 	assert.InDelta(t, 0.5, d.Statistics.PassHatK[1], 1e-9)
 	assert.InDelta(t, 0.5, d.Statistics.PassHatK[2], 1e-9)
 
+	// pass@k averages 1 - C(n-c,k)/C(n,k): c=1,n=3 gives pass@2 = 2/3 where pass^2 = 0.
+	require.Len(t, d.Statistics.PassAtK, 3)
+	assert.InDelta(t, d.Statistics.PassHatK[0], d.Statistics.PassAtK[0], 1e-12)
+	assert.InDelta(t, (1+2.0/3.0)/2, d.Statistics.PassAtK[1], 1e-9)
+	assert.InDelta(t, 1.0, d.Statistics.PassAtK[2], 1e-9)
+
 	// Success rate interval treats each task as one sample: 1 of 2 tasks passed.
 	require.NotNil(t, d.Statistics.SuccessRateCI)
 	assert.InDelta(t, 0.5, d.Statistics.SuccessRateCI.Mean, 1e-9)
@@ -123,6 +129,7 @@ func TestBuildDigest_PassHatKStopsAtFewestTrials(t *testing.T) {
 	d := BuildDigest(outcomes, 1000, 3)
 	require.NotNil(t, d.Statistics)
 	assert.Equal(t, []float64{1, 1}, d.Statistics.PassHatK)
+	assert.Equal(t, []float64{1, 1}, d.Statistics.PassAtK)
 }
 
 func TestRegradeOutcome_ComputesStatsAndDigest(t *testing.T) {
@@ -172,12 +179,14 @@ func TestRegradeOutcome_VersionsNewReliabilityWithoutChangingOriginal(t *testing
 			require.NotNil(t, result.Digest.Statistics)
 			require.NotNil(t, result.Digest.Statistics.SuccessRateCI)
 			require.Len(t, result.Digest.Statistics.PassHatK, 3)
+			require.Len(t, result.Digest.Statistics.PassAtK, 3)
 			data, err := json.Marshal(result)
 			require.NoError(t, err)
 			require.Contains(t, string(data), `"schemaVersion":"`+models.CurrentResultSchemaVersion+`"`)
 			require.Contains(t, string(data), `"pass_rate_ci":`)
 			require.Contains(t, string(data), `"success_rate_ci":`)
 			require.Contains(t, string(data), `"pass_hat_k":`)
+			require.Contains(t, string(data), `"pass_at_k":`)
 		})
 	}
 }
