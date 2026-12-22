@@ -311,7 +311,7 @@ func (s *Service) Submit(ctx context.Context, data []byte, backend artifactmanif
 	result.Terminal, result.EngineCalls = &envelope, report.Calls
 	// Lifecycle is already joined. Bounded publication may retain a canceled
 	// terminal without treating cancellation as successful execution.
-	publicationContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	publicationContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), publicationShutdownBound)
 	defer cancel()
 	terminalData, err := runnerterminal.Encode(envelope, terminalBinding)
 	if err != nil {

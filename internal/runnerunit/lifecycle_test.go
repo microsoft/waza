@@ -213,6 +213,16 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}
 }
 
+func TestSubmissionShutdownBoundCoversFinalization(t *testing.T) {
+	minimum := defaultRuntimeShutdownBound +
+		lifecycleShutdownWrites*executionlifecycle.DefaultWriteBound +
+		publicationShutdownBound + terminalDeliveryBound
+	if SubmissionShutdownBound < minimum {
+		t.Fatalf("submission shutdown bound %s is shorter than finalization budget %s",
+			SubmissionShutdownBound, minimum)
+	}
+}
+
 func assertStalledHeartbeat(t *testing.T, result Submission, lifecycle executionlifecycle.Lifecycle) {
 	t.Helper()
 	if result.Terminal == nil || result.Terminal.Outcome != runnerterminal.Timeout ||

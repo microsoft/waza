@@ -446,6 +446,37 @@ func TestSubmittedBudgetStopsAreJournaled(t *testing.T) {
 	}
 }
 
+func TestSubmittedBudgetJournalUsesLocalStore(t *testing.T) {
+	backend := submissionBackend(t)
+	request := fixture(t)
+	request.Budgets = &executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(30)}}
+	service := NewService(nil)
+	service.heartbeat = time.Minute
+	service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
+		report.Mode = "timeout"
+		engine := &toolCallingEngine{
+			instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: "timeout"},
+		}
+		return execute(ctx, report, input, engine)
+	}
+
+	result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
+	require.NoError(t, err)
+	require.Equal(t, "completed", result.Status)
+	require.NotNil(t, result.Terminal)
+	require.Equal(t, runnerterminal.Timeout, result.Terminal.Outcome)
+	lifecycle := lineageAttempt(t, backend, result).Lifecycle
+	require.Equal(t, "timed_out", lifecycle.State)
+	require.Equal(t, "acknowledged", lifecycle.Cancellation)
+
+	if journalErr := result.LifecycleError(); journalErr != nil {
+		require.ErrorIs(t, journalErr, executionlifecycle.ErrWriteStalled)
+		return
+	}
+	require.Equal(t, 4, lifecycle.Events, "started, cancellation request, acknowledgement and finish must commit")
+	require.Equal(t, "recorded", lifecycle.Observation)
+}
+
 func TestSubmittedPreemptedWallBudgetIsNotJournaled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		backend, _ := newLifecycleSubmissionBackend(t, false)

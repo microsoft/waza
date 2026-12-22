@@ -50,6 +50,12 @@ it cannot report a forced stop from journal evidence that was never recorded.
 A still-running attempt whose journal failed can later appear `orphaned`;
 confirm the owner is gone before retrying.
 
+`waza serve` allows up to 35s for active runner handlers to finish graceful
+shutdown. This covers the 5s runtime shutdown bound, up to five pending journal
+writes, the 10s terminal-publication bound, bounded terminal delivery and
+scheduling overhead. A server shutdown that outlasts this bound may still
+close an active handler before its completion is published.
+
 ## Derived state
 
 `waza runner lineage` and `GET /api/v1/lineage` add a required `lifecycle`

@@ -10,9 +10,22 @@ import (
 	"github.com/microsoft/waza/internal/runnerterminal"
 )
 
+const (
+	defaultRuntimeShutdownBound = 5 * time.Second
+	lifecycleShutdownWrites     = 5 // One active append, one queued heartbeat and three final events.
+	publicationShutdownBound    = 10 * time.Second
+	terminalDeliveryBound       = 5 * time.Second
+
+	// SubmissionShutdownBound covers runtime cleanup, the maximum pending
+	// lifecycle writes, publication and terminal delivery, with 5s overhead.
+	SubmissionShutdownBound = defaultRuntimeShutdownBound +
+		lifecycleShutdownWrites*executionlifecycle.DefaultWriteBound +
+		publicationShutdownBound + terminalDeliveryBound + 5*time.Second
+)
+
 // runtimeShutdownBound limits runtime Shutdown after execution; exceeding it
 // is recorded as a forced stop.
-var runtimeShutdownBound = 5 * time.Second
+var runtimeShutdownBound = defaultRuntimeShutdownBound
 
 // lifecycleRecorder appends journal events in order off the execution path,
 // so storage latency never consumes the attempt's deadline. A pending event
