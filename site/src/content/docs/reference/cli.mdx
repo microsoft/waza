@@ -788,8 +788,9 @@ Without a config file, it searches up to 10 directory levels for
 The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
 must decode to a YAML string of 1-500 untrimmed Unicode code points. Omitting it
 is valid. An empty string, `null`, or a mapping, sequence, number, or boolean is
-reported as an advisory spec warning; the check command keeps its successful
-exit policy, but the skill is not readiness-compliant.
+reported as an advisory spec warning; by default the check command keeps its
+successful exit policy, but the skill is not readiness-compliant. Use `--strict`
+to make spec violations fail the command.
 
 ### Flags
 
@@ -797,6 +798,23 @@ exit policy, but the skill is not readiness-compliant.
 |------|-------------|
 | `--verbose` | Detailed compliance report |
 | `--format` | Output format: `text` (default), `json` |
+| `--strict` | Exit 1 when any checked skill fails an Agent Skills spec check (`spec-*`) |
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Check completed; with `--strict`, every checked skill passed the spec checks |
+| `1` | `--strict` only: at least one skill failed a spec check |
+| `2` | Usage, configuration, or runtime error (unknown flag, invalid `--format`, missing or unparsable `SKILL.md`) |
+
+`--strict` gates only on `spec-*` checks that fail, including an invalid optional
+`compatibility` value. Heuristic readiness (compliance level, token budget, eval
+presence, links) and best-practice notes such as a missing `license` or
+`metadata.version` never change the exit. In a multi-skill workspace every skill
+is checked and reported before the exit is decided. Output is identical with and
+without `--strict`; the failing skills are named on stderr, so `--format json`
+stdout stays parseable.
 
 ### Output
 
@@ -839,6 +857,7 @@ The check takes the **maximum** of these three indicators. If the count is below
 waza check code-explainer
 waza check ./skills/code-explainer
 waza check --verbose
+waza check ./skills/code-explainer --strict   # fail CI on spec violations
 ```
 
 ## waza compare

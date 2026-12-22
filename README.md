@@ -1520,8 +1520,26 @@ Performs five types of checks:
 The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
 must be a YAML string containing 1-500 decoded, untrimmed Unicode code points.
 Omitting the field passes; an empty string, `null`, or a mapping, sequence, number,
-or boolean produces an advisory spec warning. The check command still exits
-successfully for that warning, but the affected skill is not readiness-compliant.
+or boolean produces an advisory spec warning. By default the check command still exits
+successfully for that warning, but the affected skill is not readiness-compliant;
+`--strict` turns it into a failing exit.
+
+**Gating CI on spec compliance:** add `--strict` to exit 1 when any checked skill
+fails an Agent Skills spec check (`spec-*`, including an invalid optional
+`compatibility`). Heuristic readiness (compliance level, token budget, eval presence,
+links) and best-practice notes such as a missing `license` never affect the exit.
+Without `--strict`, output and exit codes are unchanged.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Check completed; with `--strict`, every checked skill is spec-valid |
+| `1` | `--strict` only: at least one skill failed a spec check (all skills are still reported) |
+| `2` | Usage, configuration, or runtime error, such as an unknown flag or a missing `SKILL.md` |
+
+```bash
+waza check skills/my-skill --strict             # single skill
+waza check --strict --format json > check.json  # every workspace skill, JSON report kept
+```
 
 Provides a plain-language summary and actionable next steps to improve the skill.
 

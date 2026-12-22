@@ -43,13 +43,56 @@ With no arguments, uses workspace detection to find skills automatically:
 You can also specify a skill name or path:
   waza check code-explainer   # by skill name
   waza check skills/my-skill  # by path
-  waza check .                # current directory`,
+  waza check .                # current directory
+
+Exit codes:
+  0  Checks completed (default), or every checked skill passed the spec checks (--strict)
+  1  --strict only: at least one skill failed an Agent Skills spec check (spec-*)
+  2  Usage, configuration, or runtime error (for example a missing or unparsable SKILL.md)`,
 		Args:          cobra.MaximumNArgs(1),
 		RunE:          runCheck,
 		SilenceErrors: true,
 	}
 	cmd.Flags().String("format", "text", "Output format: text | json")
+	cmd.Flags().Bool("strict", false, "Exit 1 when any skill fails an Agent Skills spec check (spec-*); heuristic readiness does not affect the exit")
 	return cmd
+}
+
+// CheckExitSpecViolation is the --strict exit code when any checked skill
+// fails a spec-* check. It matches the Agent Skills reference validator.
+const CheckExitSpecViolation = 1
+
+// strictSpecVerdict returns an ExitCodeError naming every skill that failed a
+// spec check, or nil when all reports are spec-valid.
+func strictSpecVerdict(reports []*readinessReport) error {
+	var failed []string
+	for _, r := range reports {
+		for _, c := range r.scoreSpecChecks {
+			if !c.Passed {
+				name := r.skillName
+				if name == "" {
+					name = filepath.Dir(r.skillPath)
+				}
+				failed = append(failed, name)
+				break
+			}
+		}
+	}
+	if len(failed) == 0 {
+		return nil
+	}
+	return &ExitCodeError{
+		Code: CheckExitSpecViolation,
+		Err:  fmt.Errorf("spec compliance failed for %d skill(s): %s", len(failed), strings.Join(failed, ", ")),
+	}
+}
+
+// finishCheck applies the --strict verdict after output has been written.
+func finishCheck(strict bool, reports []*readinessReport, outputErr error) error {
+	if outputErr != nil || !strict {
+		return outputErr
+	}
+	return strictSpecVerdict(reports)
 }
 
 // --- JSON output structs ---
@@ -153,13 +196,25 @@ type readinessReport struct {
 	scoreAdvisoryChecks []*checks.CheckResult // advisory checks from score-command
 }
 
-func runCheck(cmd *cobra.Command, args []string) error {
+func checkFlags(cmd *cobra.Command) (string, bool, error) {
 	format, err := cmd.Flags().GetString("format")
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid format %q: expected text or json", format)
+		return "", false, fmt.Errorf("invalid format %q: expected text or json", format)
+	}
+	strict, err := cmd.Flags().GetBool("strict")
+	if err != nil {
+		return "", false, err
+	}
+	return format, strict, nil
+}
+
+func runCheck(cmd *cobra.Command, args []string) error {
+	format, strict, err := checkFlags(cmd)
+	if err != nil {
+		return err
 	}
 
 	// If arg looks like a file path, use it directly
@@ -182,13 +237,15 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		return outputCheckReport(cmd, format, []*readinessReport{report})
+		reports := []*readinessReport{report}
+		return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
 	}
 
 	// Try workspace detection
 	wsCtx, err := resolveWorkspace(args)
 	if err == nil && len(wsCtx.Skills) > 0 {
-		return runCheckForSkills(cmd, wsCtx, format)
+		reports, err := runCheckForSkills(cmd, wsCtx, format)
+		return finishCheck(strict, reports, err)
 	}
 
 	// Fallback: current directory
@@ -206,10 +263,11 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return outputCheckReport(cmd, format, []*readinessReport{report})
+	reports := []*readinessReport{report}
+	return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
 }
 
-func runCheckForSkills(cmd *cobra.Command, wsCtx *workspace.WorkspaceContext, format string) error {
+func runCheckForSkills(cmd *cobra.Command, wsCtx *workspace.WorkspaceContext, format string) ([]*readinessReport, error) {
 	w := cmd.OutOrStdout()
 	var reports []*readinessReport
 
@@ -223,7 +281,7 @@ func runCheckForSkills(cmd *cobra.Command, wsCtx *workspace.WorkspaceContext, fo
 
 		report, err := checkReadiness(si.Dir, wsCtx)
 		if err != nil {
-			return fmt.Errorf("checking skill %s: %w", si.Name, err)
+			return nil, fmt.Errorf("checking skill %s: %w", si.Name, err)
 		}
 		reports = append(reports, report)
 		if format == "text" {
@@ -236,9 +294,9 @@ func runCheckForSkills(cmd *cobra.Command, wsCtx *workspace.WorkspaceContext, fo
 	}
 
 	if format == "json" {
-		return outputCheckJSON(cmd, reports)
+		return reports, outputCheckJSON(cmd, reports)
 	}
-	return nil
+	return reports, nil
 }
 
 func printCheckSummaryTable(w interface{ Write([]byte) (int, error) }, reports []*readinessReport) {

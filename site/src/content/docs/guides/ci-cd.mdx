@@ -833,6 +833,17 @@ Use `waza tokens compare` to track token usage across PRs and fail if budgets ar
 
 This compares token counts between your main branch and current branch. Exit code is non-zero if any limit is exceeded with `--strict`.
 
+### Skill Spec Compliance Checks
+
+Use `waza check --strict` to fail the job when any skill violates the [Agent Skills specification](https://agentskills.io/specification) (any failed `spec-*` check, such as an invalid `name`, a directory that does not match the name, or an invalid `compatibility` value). With no path, every skill in the workspace is checked and reported before the exit is decided.
+
+```yaml
+- name: Check skill spec compliance
+  run: waza check --strict
+```
+
+The command exits `1` for spec violations and `2` for usage or configuration errors, such as a missing `SKILL.md`. Heuristic readiness (compliance level, token budget, eval presence) does not fail the job. Without `--strict`, `waza check` keeps its advisory exit `0`.
+
 ### Spec Coverage Checks
 
 Use `waza spec verify` to ensure eval tasks cover the `SKILL.md` description, `USE FOR` triggers, `DO NOT USE FOR` triggers, and parameter blocks. `--format github-actions` emits annotations on uncovered requirements, and `--fail` exits non-zero when uncovered requirements meet the threshold.

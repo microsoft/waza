@@ -527,11 +527,6 @@
       "complexity": 19
     },
     {
-      "file": "cmd/waza/cmd_check.go",
-      "function": "runCheck",
-      "complexity": 17
-    },
-    {
       "file": "cmd/waza/cmd_compare.go",
       "function": "computeToolMetrics",
       "complexity": 18

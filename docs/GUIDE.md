@@ -1091,8 +1091,20 @@ The optional [`compatibility` field](https://agentskills.io/specification#compat
 is an environment-requirements string. When present, its decoded YAML value must
 contain 1-500 Unicode code points; Waza counts the value without trimming it.
 Omitting the field passes. An empty string, `null`, or a mapping, sequence,
-number, or boolean is an advisory spec failure: `waza check` retains its successful
-command exit policy, while the skill's readiness result is not compliant.
+number, or boolean is an advisory spec failure: by default `waza check` retains its
+successful command exit policy, while the skill's readiness result is not compliant.
+
+**Gating CI on spec compliance:** `--strict` exits 1 when any checked skill fails
+an Agent Skills spec check (`spec-*`), in every target mode and in `text` and
+`json` formats. A spec-valid skill still exits 0 even when its compliance level,
+token budget, links, or eval presence fall short. Multi-skill workspaces report
+every skill before the exit is decided. Usage and configuration errors (unknown
+flag, invalid `--format`, missing or unparsable `SKILL.md`) keep exit 2. Without
+`--strict`, output and exit codes are unchanged.
+
+```bash
+waza check skills/my-skill --strict
+```
 
 A complete minimal `SKILL.md` can declare the specification's compatibility
 example as follows:
