@@ -1,6 +1,7 @@
 package graders
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -233,4 +235,113 @@ func TestProgramGrader_GradingContextOverridesInheritedValue(t *testing.T) {
 	t.Setenv(ProgramGradingContextEnv, stale)
 	_, report := runProgramContextHelper(t, "pass", &Context{Output: "out", WorkspaceDir: t.TempDir()})
 	require.NotEqual(t, stale, report.Path)
+}
+
+func TestProgramAndCodeGrader_MCPToolCallArguments(t *testing.T) {
+	transcript := []models.TranscriptEvent{
+		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{
+			ToolCallID: "call-mcp-1",
+			ToolName:   "tracker-file_ticket",
+			Arguments:  map[string]any{"title": "Disk full", "priority": "high"},
+		}}},
+		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{
+			ToolCallID: "call-mcp-1",
+			Success:    true,
+			Result:     &copilot.ToolExecutionCompleteResult{Content: `{"id":7}`},
+		}}},
+		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionStartData{
+			ToolCallID: "call-patch-2",
+			ToolName:   "apply_patch",
+			Arguments:  "*** Begin Patch\n*** End Patch",
+		}}},
+		{SessionEvent: copilot.SessionEvent{Data: &copilot.ToolExecutionCompleteData{
+			ToolCallID: "call-patch-2",
+			Success:    true,
+		}}},
+	}
+	toolEvents := []models.ToolEvent{
+		{
+			Sequence:   1,
+			ToolCallID: "call-mcp-1",
+			ToolName:   "tracker-file_ticket",
+			Args:       map[string]any{"title": "Disk full", "priority": "high"},
+			Success:    true,
+		},
+		{
+			Sequence:   2,
+			ToolCallID: "call-patch-2",
+			ToolName:   "apply_patch",
+			Args:       "*** Begin Patch\n*** End Patch",
+			Success:    true,
+		},
+	}
+
+	for _, tc := range []struct {
+		name       string
+		toolEvents []models.ToolEvent
+	}{
+		{name: "with canonical tool_events", toolEvents: toolEvents},
+		{name: "transcript only without tool_events", toolEvents: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gradingCtx := &Context{
+				Output:       "Filed ticket 7",
+				Transcript:   transcript,
+				ToolEvents:   tc.toolEvents,
+				WorkspaceDir: t.TempDir(),
+			}
+
+			results, report := runProgramContextHelper(t, "pass", gradingCtx)
+			require.True(t, results.Passed)
+
+			var payload struct {
+				ToolCalls []struct {
+					Name      string         `json:"name"`
+					Arguments map[string]any `json:"arguments"`
+				} `json:"tool_calls"`
+			}
+			require.NoError(t, json.Unmarshal(report.Context, &payload))
+			require.Len(t, payload.ToolCalls, 2)
+			require.Equal(t, "tracker-file_ticket", payload.ToolCalls[0].Name)
+			require.Equal(t, map[string]any{"title": "Disk full", "priority": "high"}, payload.ToolCalls[0].Arguments)
+			require.NotContains(t, payload.ToolCalls[0].Arguments, "command")
+			require.NotContains(t, payload.ToolCalls[0].Arguments, "path")
+			require.Equal(t, "apply_patch", payload.ToolCalls[1].Name)
+			require.Empty(t, payload.ToolCalls[1].Arguments)
+
+			t.Run("python code grader", func(t *testing.T) {
+				skipIfNoPython(t)
+				g, err := NewInlineScriptGrader("mcp-py", models.InlineScriptGraderParameters{
+					Language: models.LanguagePython,
+					Assertions: []string{
+						"tool_calls[0]['arguments'].get('title') == 'Disk full'",
+						"tool_calls[0]['arguments'].get('priority') == 'high'",
+						"'command' not in tool_calls[0]['arguments']",
+						"tool_calls[1]['arguments'] == {}",
+					},
+				})
+				require.NoError(t, err)
+				res, err := g.Grade(context.Background(), gradingCtx)
+				require.NoError(t, err)
+				require.True(t, res.Passed, res.Feedback)
+			})
+
+			t.Run("javascript code grader", func(t *testing.T) {
+				skipIfNoJavascript(t)
+				g, err := NewInlineScriptGrader("mcp-js", models.InlineScriptGraderParameters{
+					Language: models.LanguageJavascript,
+					Assertions: []string{
+						"tool_calls[0].arguments.title === 'Disk full'",
+						"tool_calls[0].arguments.priority === 'high'",
+						"!('command' in tool_calls[0].arguments)",
+						"Object.keys(tool_calls[1].arguments).length === 0",
+					},
+				})
+				require.NoError(t, err)
+				res, err := g.Grade(context.Background(), gradingCtx)
+				require.NoError(t, err)
+				require.True(t, res.Passed, res.Feedback)
+			})
+		})
+	}
 }
