@@ -1011,9 +1011,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
-    const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(heldFor(old?.body, refreshed, version))}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
-      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body,
-      number => members.some(member => member.number === number) || held.some(h => h.number === number && h.version === version))}\n\n${scopeMarker}`;
+    const releaseHeld = heldFor(old?.body, refreshed, version);
+    const tracked = new Set([...members.map(i => i.number), ...releaseHeld.map(line => Number(HELD_LINE.exec(line)[1]))]);
+    const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
     const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,

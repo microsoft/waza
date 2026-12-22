@@ -719,6 +719,24 @@ test('focused planner clears an unapplied entry from the old release tracker aft
   assert.doesNotMatch(tracker.body, /Ready proposal #42:/);
 });
 
+test('focused planner carries readiness reasons for held candidates outside the destination milestone', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const candidate = issue(42, [...readyTags, 'agent:blocked', 'release:backlog']);
+  const member = issue(43, [...readyTags, 'release:v0.42.7'], { milestone });
+  const f = fake({ issues: [candidate, member], milestones: [milestone], repoLabels: plannerLabels() });
+  const run = number => context('workflow_dispatch', { inputs: { issue_number: String(number) } });
+  const ready = { ...keep(42), release: milestone.title, readiness: 'ready', dependencies: [], evidence: 'Verified.',
+    acceptance: 'Works.', size: { lines: 120 } };
+  await planRelease(f.github, run(42), fullPlan([ready], { releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  const reason = /^- Ready proposal #42: blocked by agent:blocked, release:backlog; no open release milestone\.$/m;
+  assert.match(tracker.body, reason);
+  assert(!candidate.milestone);
+  await planRelease(f.github, run(43), fullPlan([keep(43)]), true);
+  assert.match(tracker.body, /^- #42 for v0\.42\.7: patch candidate, blocked on an unnamed blocker \(scope backlog\)$/m);
+  assert.match(tracker.body, reason);
+});
+
 test('started issues that fail readiness keep their label but do not make the release ready', async () => {
   const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
   const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [issue(42, [...readyTags, 'release:v0.42.7', 'agent:ready'],
