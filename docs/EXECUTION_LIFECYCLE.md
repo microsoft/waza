@@ -38,11 +38,12 @@ Public IDs alone never authorize a write. Events are recorded in order off the
 execution path, so storage latency never delays execution or consumes its
 deadline; a queued event already proves liveness, so heartbeats coalesce behind
 it. Each write is bounded to 2s, even when provider I/O ignores cancellation,
-and writes are independent of cancellation. Journal failures never change the execution outcome: the first
-failed, unknown or stalled write stops recording and is logged. After
-execution the owner waits up to 2s for queued events, then drops any remainder
-and waits a further bound for an abandoned write before reporting the journal
-incomplete. A heartbeat that exceeds its write bound can leave later
+and writes are independent of cancellation. After execution the owner drains
+the finite queue before publishing the terminal. Each outstanding event keeps
+its own write bound instead of sharing one 2s deadline. The first failed,
+unknown or stalled write stops recording and is logged without changing the
+execution outcome. The owner waits up to another 2s for an abandoned write
+to exit. A heartbeat that exceeds its write bound can leave later
 cancellation and finish events unrecorded even when the owner publishes its
 terminal outcome. Lineage uses the journal events it can verify and the ledger;
 it cannot report a forced stop from journal evidence that was never recorded.

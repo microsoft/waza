@@ -3,7 +3,6 @@ package runnerunit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -28,7 +27,7 @@ type lifecycleRecorder struct {
 	mu      sync.Mutex
 	queue   []executionlifecycle.Event
 	running bool
-	stopped bool
+	closed  bool
 	idle    chan struct{} // closed when no drain is running
 }
 
@@ -44,7 +43,7 @@ func (r *lifecycleRecorder) record(event executionlifecycle.Event) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || (event.Event == executionlifecycle.Heartbeat && len(r.queue) > 0) {
+	if r.closed || (event.Event == executionlifecycle.Heartbeat && len(r.queue) > 0) {
 		return
 	}
 	r.queue = append(r.queue, event)
@@ -58,7 +57,7 @@ func (r *lifecycleRecorder) record(event executionlifecycle.Event) {
 func (r *lifecycleRecorder) drain() {
 	for {
 		r.mu.Lock()
-		if len(r.queue) == 0 || r.stopped {
+		if len(r.queue) == 0 {
 			r.queue, r.running = nil, false
 			close(r.idle)
 			r.mu.Unlock()
@@ -84,30 +83,14 @@ func (r *lifecycleRecorder) append(event executionlifecycle.Event) {
 	}
 }
 
-// close waits up to timeout for queued events. On timeout it drops the rest
-// and waits for the in-flight append, which is itself bounded.
-func (r *lifecycleRecorder) close(timeout time.Duration) error {
+// close seals the finite queue and joins its drain. Each outstanding append
+// has its own bound; sharing one deadline would drop healthy writes.
+func (r *lifecycleRecorder) close() {
 	r.mu.Lock()
+	r.closed = true
 	idle := r.idle
 	r.mu.Unlock()
-	wait := time.NewTimer(timeout)
-	defer wait.Stop()
-	select {
-	case <-idle:
-		return nil
-	case <-wait.C:
-	}
-	r.mu.Lock()
-	r.stopped = true
-	idle = r.idle
-	r.mu.Unlock()
-	grace := time.NewTimer(executionlifecycle.DefaultWriteBound)
-	defer grace.Stop()
-	select {
-	case <-idle:
-	case <-grace.C:
-	}
-	return fmt.Errorf("%w: lifecycle events were dropped after %s", executionlifecycle.ErrWriteStalled, timeout)
+	<-idle
 }
 
 // trackLifecycle records owner liveness and cancellation around one dispatched

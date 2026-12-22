@@ -297,9 +297,7 @@ func (s *Service) Submit(ctx context.Context, data []byte, backend artifactmanif
 	recordUsage(ctx, report, time.Since(started))
 	envelope, terminalBinding := terminal(report)
 	finishLifecycle(recorder, envelope.Outcome)
-	if err := recorder.close(executionlifecycle.DefaultWriteBound); err != nil && result.lifecycleErr == nil {
-		result.lifecycleErr = err
-	}
+	recorder.close()
 	if err := journal.Err(); err != nil {
 		result.lifecycleErr = err
 	}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/executionbudget"
+	"github.com/microsoft/waza/internal/executionlifecycle"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/runnerterminal"
 	"github.com/stretchr/testify/require"
@@ -400,60 +402,69 @@ func TestSubmittedBudgetStopsAreJournaled(t *testing.T) {
 		{"tool calls", executionbudget.Limits{ToolCalls: limit(1)}, "canceled", 2, "cancelled", "caller", false}, //nolint:misspell // wire value
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := submissionBackend(t)
-			request := fixture(t)
-			request.Budgets = &executionbudget.Request{Limits: tc.limits}
-			service := NewService(nil)
-			service.heartbeat = 2 * time.Millisecond
-			var attemptDeadline time.Time
-			service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-				deadline, ok := ctx.Deadline()
-				require.True(t, ok, "dispatch must receive the effective attempt deadline")
-				attemptDeadline = deadline.UTC()
-				report.Mode = "mock"
-				engine := &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}, tools: tc.tools}
-				return execute(ctx, report, input, engine)
-			}
-			result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
-			require.NoError(t, err)
-			require.Equal(t, "completed", result.Status, "%+v", result)
-			require.NoError(t, result.LifecycleError())
-			lifecycle := lineageAttempt(t, backend, result).Lifecycle
-			require.Equal(t, tc.state, lifecycle.State, "%+v", lifecycle)
-			require.Equal(t, "acknowledged", lifecycle.Cancellation)
-			require.Equal(t, tc.reason, lifecycle.CancellationReason, "%+v", lifecycle)
-			require.Equal(t, tc.deadline, lifecycle.DeadlineExceeded)
-			require.NotNil(t, lifecycle.DeadlineAt)
-			require.Equal(t, attemptDeadline, lifecycle.DeadlineAt.UTC(), "the journal records the deadline used by dispatch")
-			if tc.limits.WallTimeMS != nil {
-				require.NotNil(t, result.Terminal)
-				require.NotNil(t, result.Terminal.Budget)
-				require.Equal(t, executionbudget.StateTerminated, result.Terminal.Budget.State)
-				require.NotNil(t, result.Terminal.Budget.Termination)
-				require.Equal(t, executionbudget.WallTime, result.Terminal.Budget.Termination.Resource)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				backend, store := newLifecycleSubmissionBackend(t, false)
+				// Each write fits its own bound. The four required events
+				// together outlast a single write bound, even without a heartbeat.
+				store.delay = executionlifecycle.DefaultWriteBound / 3
+				request := fixture(t)
+				request.Budgets = &executionbudget.Request{Limits: tc.limits}
+				service := NewService(nil)
+				service.heartbeat = time.Minute
+				var attemptDeadline time.Time
+				service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
+					deadline, ok := ctx.Deadline()
+					require.True(t, ok, "dispatch must receive the effective attempt deadline")
+					attemptDeadline = deadline.UTC()
+					report.Mode = "mock"
+					engine := &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: tc.mode}, tools: tc.tools}
+					return execute(ctx, report, input, engine)
+				}
+				start := time.Now()
+				result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
+				require.NoError(t, err)
+				require.Equal(t, "completed", result.Status, "%+v", result)
+				require.NoError(t, result.LifecycleError())
+				require.Greater(t, time.Since(start), executionlifecycle.DefaultWriteBound)
+				lifecycle := lineageAttempt(t, backend, result).Lifecycle
+				require.Equal(t, tc.state, lifecycle.State, "%+v", lifecycle)
+				require.Equal(t, "acknowledged", lifecycle.Cancellation)
+				require.Equal(t, tc.reason, lifecycle.CancellationReason, "%+v", lifecycle)
+				require.Equal(t, tc.deadline, lifecycle.DeadlineExceeded)
+				require.NotNil(t, lifecycle.DeadlineAt)
+				require.Equal(t, attemptDeadline, lifecycle.DeadlineAt.UTC(), "the journal records the deadline used by dispatch")
+				require.Equal(t, 4, lifecycle.Events, "started, cancellation request, acknowledgement and finish must all commit")
+				if tc.limits.WallTimeMS != nil {
+					require.NotNil(t, result.Terminal)
+					require.NotNil(t, result.Terminal.Budget)
+					require.Equal(t, executionbudget.StateTerminated, result.Terminal.Budget.State)
+					require.NotNil(t, result.Terminal.Budget.Termination)
+					require.Equal(t, executionbudget.WallTime, result.Terminal.Budget.Termination.Resource)
+				}
+			})
 		})
 	}
 }
 
 func TestSubmittedPreemptedWallBudgetIsNotJournaled(t *testing.T) {
-	backend := submissionBackend(t)
-	request := fixture(t)
-	request.Budgets = &executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(20)}}
-	service := NewService(nil)
-	service.heartbeat = 2 * time.Millisecond
-	service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
-		report.Mode = "mock"
-		engine := &lateActivityEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: "execution"}, delay: 80 * time.Millisecond}
-		return execute(ctx, report, input, engine)
-	}
-	result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
-	require.NoError(t, err)
-	require.NoError(t, result.LifecycleError())
-	lifecycle := lineageAttempt(t, backend, result).Lifecycle
-	require.False(t, lifecycle.DeadlineExceeded, "shutdown past a preempted wall budget is not a deadline: %+v", lifecycle)
-	require.Empty(t, lifecycle.CancellationReason, "%+v", lifecycle)
-	require.NotEqual(t, "acknowledged", lifecycle.Cancellation)
+	synctest.Test(t, func(t *testing.T) {
+		backend, _ := newLifecycleSubmissionBackend(t, false)
+		request := fixture(t)
+		request.Budgets = &executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(20)}}
+		service := NewService(nil)
+		service.dispatch = func(ctx context.Context, report Report, input *admitted) Report {
+			report.Mode = "mock"
+			engine := &lateActivityEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: "execution"}, delay: 80 * time.Millisecond}
+			return execute(ctx, report, input, engine)
+		}
+		result, err := service.Submit(t.Context(), submissionWire(t, request, nil), backend, SubmissionHooks{})
+		require.NoError(t, err)
+		require.NoError(t, result.LifecycleError())
+		lifecycle := lineageAttempt(t, backend, result).Lifecycle
+		require.False(t, lifecycle.DeadlineExceeded, "shutdown past a preempted wall budget is not a deadline: %+v", lifecycle)
+		require.Empty(t, lifecycle.CancellationReason, "%+v", lifecycle)
+		require.NotEqual(t, "acknowledged", lifecycle.Cancellation)
+	})
 }
 
 func TestUnrepresentableEvidenceKeepsBudgetTerminationConsistent(t *testing.T) {
