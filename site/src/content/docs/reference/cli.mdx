@@ -1067,7 +1067,7 @@ waza replay <snapshot.json> [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--mode` | string | `model-replay` | Offline consistency check. `live` is unsupported and returns exit code `2`. |
-| `--bisect` | string | | Path to a second snapshot to compare against the primary. Reports the first divergent turn. |
+| `--bisect` | string | | Compare ordered tool names and arguments against a second snapshot. Reports the first divergent turn. |
 | `--json` | bool | false | Emit machine-readable JSON to stdout instead of a human summary. |
 | `--strict` | bool | true | In `model-replay` mode, also re-check final status against explicitly recorded grader and checkpoint outcomes. |
 
@@ -1080,9 +1080,13 @@ waza replay <snapshot.json> [flags]
 
 | Code | Meaning |
 |------|---------|
-| `0` | Snapshots match / replay succeeded |
-| `1` | Divergence detected (kind/value rendered to stderr or `--json` output) |
+| `0` | Ordered tool names and arguments match / replay succeeded |
+| `1` | Divergence detected (details in the summary or `--json` output) |
 | `2` | Snapshot load, parse, schema-version or I/O error; JSON output error; unsupported live mode or unknown mode |
+
+In bisect JSON, `match` refers only to the ordered tool names and arguments,
+including call count, as identified by `"comparison_scope": "tool_names_and_arguments"`.
+It does not indicate whole-snapshot equality.
 
 ### Examples
 
