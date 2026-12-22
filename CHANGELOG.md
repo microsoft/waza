@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before starting Windows Go tests (#1541).
 
 ### Fixed
+- Windows telemetry settings updates wait when another process is releasing
+  the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - `waza replay --bisect` reports whether ordered tool names and arguments
   match, not whether entire snapshots match. JSON retains `match` and adds
   `comparison_scope` ([#1550](https://github.com/microsoft/waza/issues/1550)).
