@@ -2,6 +2,8 @@ package orchestration
 
 import (
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/microsoft/waza/internal/models"
 )
@@ -13,11 +15,13 @@ func summarizeSkillImpactTrials(outcomes []models.TestOutcome) *models.SkillImpa
 	var taskMeans []float64
 	var quality models.PairedQualitySummary
 	lowSample, pairwiseOnly := false, true
+	var tasks []*models.SkillImpactTrials
 	for i := range outcomes {
 		impact := outcomes[i].SkillImpact
 		if impact == nil || impact.Trials == nil {
 			continue
 		}
+		tasks = append(tasks, impact.Trials)
 		task := impact.Trials.Summary
 		summary.Tasks++
 		summary.PlannedPairs += task.PlannedPairs
@@ -40,6 +44,7 @@ func summarizeSkillImpactTrials(outcomes []models.TestOutcome) *models.SkillImpa
 	if summary.Tasks == 0 {
 		return nil
 	}
+	summary.Efficiency = summarizeTaskEfficiency(tasks)
 	if len(taskMeans) == 0 {
 		// Without per-task quality, any complete pairs came from pairwise tasks.
 		summary.QualityUnavailable = qualityNoCompletePairs
@@ -57,10 +62,15 @@ func summarizeSkillImpactTrials(outcomes []models.TestOutcome) *models.SkillImpa
 	return summary
 }
 
-// printTrialSummary prints pair counts and descriptive paired quality.
-func printTrialSummary(label string, trials *models.SkillImpactTrials) {
-	if trials != nil {
-		fmt.Println(formatTrialSummary(label, trials.Summary))
+// printTrialSummary prints pair counts, descriptive paired quality and efficiency.
+func printTrialSummary(w io.Writer, label string, trials *models.SkillImpactTrials) {
+	if trials == nil {
+		return
+	}
+	_, _ = fmt.Fprintln(w, formatTrialSummary(label, trials.Summary))
+	if eff := trials.Summary.Efficiency; eff != nil {
+		indent := label[:len(label)-len(strings.TrimLeft(label, " "))]
+		_, _ = fmt.Fprintln(w, formatEfficiency(indent+"efficiency", eff))
 	}
 }
 
