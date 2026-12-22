@@ -306,8 +306,15 @@ Omitted checkpoint records are not treated as failures; skipped/error result
 statuses are not reinterpreted. Replay does not rerun graders.
 Exit codes: `0` consistent, `1` divergent, `2` snapshot load/parse/I/O,
 JSON output, unsupported live mode, or unknown mode error.
-Bisect compares ordered tool-name/argument fingerprints, ignoring durations and
-raw output text. It identifies divergence, not its cause.
+Bisect compares only the ordered tool names and arguments, including the number
+of calls. Two empty sequences match. Exit `0` means those sequences match,
+not that the snapshots have the same identity, tool results, final status or
+output, or grader outcomes. Exit `1` reports the first divergent turn (or event
+position when turn boundaries aren't recorded). Bisect identifies divergence,
+not its cause.
+
+Bisect JSON keeps the existing `match` boolean and adds
+`"comparison_scope": "tool_names_and_arguments"` for matches and divergences.
 
 ## Regrade selected captured files
 

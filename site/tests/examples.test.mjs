@@ -295,6 +295,8 @@ test('copy/paste scaffold, preflight, mock capture and predicate controls', () =
     const comparison = JSON.parse(run([...bisect[1].split(/\s+/), '--json'], project));
     assert.equal(comparison.baseline, 'before.json', 'positional snapshot is the baseline');
     assert.equal(comparison.replayed, 'after.json', '--bisect snapshot is the comparison');
+    assert.equal(comparison.match, true, 'the copied tool-call sequences match');
+    assert.equal(comparison.comparison_scope, 'tool_names_and_arguments');
     const regrade = JSON.parse(run(['grade', 'evals/inventory/eval.yaml', '--results', 'results.json', '--workspace', 'evals/inventory/fixtures', '--output', 'regraded.json'], project));
     assert.equal(regrade.passed, false, 'grade exit zero is not a passing assessment');
     const regraded = JSON.parse(readFileSync(join(project, 'regraded.json'), 'utf8'));
