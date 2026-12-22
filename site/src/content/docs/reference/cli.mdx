@@ -2470,7 +2470,8 @@ surrogates only; there is no raw mode). `--out-dir` writes
 `traces.otlp.json`, `metrics.otlp.json`, `logs.otlp.json` and
 `telemetry-report.json` to a new-file directory; `--otlp-endpoint` posts OTLP/HTTP
 JSON to `/v1/traces`, `/v1/metrics` and `/v1/logs` with repeatable
-`--otlp-header key=value` values that are never recorded. It exits 6 for invalid
+`--otlp-header key=value` values that are never recorded. A `Host` value is
+sent as the HTTP request host. It exits 6 for invalid
 or uncorrelated input and 2 when any export fails (the report is still printed).
 See [execution telemetry correlation](../../guides/execution-telemetry/).
 

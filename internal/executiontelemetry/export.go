@@ -190,6 +190,11 @@ func postOTLP(ctx context.Context, endpoint *url.URL, path string, data []byte, 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for key, value := range opts.Headers {
+		// net/http ignores a Host entry in Request.Header; the wire host is Request.Host.
+		if strings.EqualFold(key, "Host") {
+			req.Host = value
+			continue
+		}
 		req.Header.Set(key, value)
 	}
 	client := &http.Client{}

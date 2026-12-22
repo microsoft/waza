@@ -107,3 +107,21 @@ func TestParseOTLPHeadersLastValueWinsCaseInsensitively(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"Authorization": "new"}, headers)
 }
+
+func TestRunnerTelemetryHostHeader(t *testing.T) {
+	terminal, _ := telemetryCLIInputs(t)
+	var hosts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		hosts = append(hosts, req.Host)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(server.Close)
+	stdout, err := runTelemetryCLI(t, "--terminal", terminal, "--otlp-endpoint", server.URL,
+		"--otlp-header", "host=collector.internal", "--otlp-header", "Authorization=Bearer TOKEN-SECRET")
+	require.NoError(t, err)
+	require.NotContains(t, stdout, "TOKEN-SECRET")
+	require.NotEmpty(t, hosts)
+	for _, host := range hosts {
+		require.Equal(t, "collector.internal", host)
+	}
+}

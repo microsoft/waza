@@ -84,7 +84,8 @@ derived [lifecycle state](docs/EXECUTION_LIFECYCLE.md) (cancellation, deadline,
 orphan detection and advisory retry eligibility).
 The v0.42.0 command `runner telemetry` derives correlated, payload-free
 OpenTelemetry traces, metrics and logs from those documents and exports them as
-OTLP/JSON files or to any OTLP/HTTP collector; see
+OTLP/JSON files or to any OTLP/HTTP collector. A `--otlp-header Host` value is
+sent as the HTTP request host. See
 [execution telemetry](docs/EXECUTION_TELEMETRY.md).
 The [checkpoint embedding API](docs/EXECUTION_CHECKPOINTS.md) adds compatible
 whole-unit recovery. The v0.41.0 CLI adds `runner checkpoint create`

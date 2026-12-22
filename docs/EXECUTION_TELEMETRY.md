@@ -266,7 +266,8 @@ waza runner telemetry --terminal terminal.json \
 - The OTLP endpoint must be an absolute `http` or `https` URL without
   credentials, query, fragment or `@` in its path, and its signal URLs must
   fit 512 bytes; send credentials with `--otlp-header`. Header values are
-  never written to the report.
+  never written to the report. A `Host` header is sent as the HTTP request
+  host; other headers are copied unchanged.
 - Redirects are not followed: a `3xx` response is a failed export. A `2xx`
   response is accepted only with an empty body or one JSON object of at most
   64 KiB; any other acknowledgement is `invalid_response`.

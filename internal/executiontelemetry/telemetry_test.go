@@ -511,6 +511,35 @@ func TestDeliverFilesAndOTLP(t *testing.T) {
 	require.Equal(t, ErrorOutputExists, again.Report.Exports[0].ErrorCode)
 }
 
+func TestDeliverOTLPHostHeader(t *testing.T) {
+	f := publishFixture(t)
+	for _, key := range []string{"Host", "host"} {
+		t.Run(key, func(t *testing.T) {
+			bundle := build(t, f.Inputs, Options{})
+			var hosts []string
+			var auth string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				hosts = append(hosts, req.Host)
+				if auth == "" {
+					auth = req.Header.Get("Authorization")
+				}
+				_, _ = io.WriteString(w, `{}`)
+			}))
+			defer server.Close()
+			err := Deliver(context.Background(), bundle, ExportOptions{
+				OTLPEndpoint: server.URL,
+				Headers:      map[string]string{key: "collector.internal", "Authorization": "Bearer TOKEN-SECRET"},
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, hosts)
+			for _, host := range hosts {
+				require.Equal(t, "collector.internal", host, "a %s header must be the request host Go sends", key)
+			}
+			require.Equal(t, "Bearer TOKEN-SECRET", auth)
+		})
+	}
+}
+
 func TestDeliverFailureNeverEchoesReceiverContent(t *testing.T) {
 	f := publishFixture(t)
 	bundle := build(t, f.Inputs, Options{})
