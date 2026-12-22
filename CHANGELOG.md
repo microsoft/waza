@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
-  and run detail exposes `statistics.passAtK`. Gates, statuses and exit codes
+  and run detail exposes `statistics.passAtK`. The dashboard's Recorded
+  reliability card and lab inspector show pass@k next to pass^k, with **Not
+  assessed** for results that lack it. Gates, statuses and exit codes
   are unchanged, and historical results are not backfilled (#1518).
 
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
