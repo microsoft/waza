@@ -763,7 +763,7 @@ echo "🖥️  Start without auto-opening browser:"
 **Run Detail**
 - **Export CSV** keeps task and grader scores as numbers and includes the full run ID in the filename
 - The **Trial Pass Rate** column shows recorded pass-rate estimates, Wilson intervals, and passed/total trial counts when available; the bootstrap interval remains under **W. Score**
-- **Recorded reliability** shows the suite success-rate interval and pass^k estimates (all k trials pass, averaged over tasks); missing fields show **Not assessed**, not zero or inferred success
+- **Recorded reliability** shows the suite success-rate interval, pass^k estimates (all k trials pass) and pass@k estimates (at least one of k trials passes), each averaged over tasks; missing fields show **Not assessed**, not zero or inferred success
 - These intervals describe the recorded run, not statistical significance between runs
 - AI Credits includes task, trigger, and prompt-grader sessions; missing contributing metrics show unavailable, never an estimated or partial total
 - Usage by model shows credits and input, cached-input, cache-write, and output tokens

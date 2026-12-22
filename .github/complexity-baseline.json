@@ -689,7 +689,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "printSummary",
-      "complexity": 26
+      "complexity": 23
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -3969,7 +3969,7 @@
     {
       "file": "internal/webapi/store.go",
       "function": "outcomeToDetail",
-      "complexity": 35
+      "complexity": 32
     },
     {
       "file": "internal/webapi/store.go",

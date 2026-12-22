@@ -35,11 +35,11 @@ func TestReliabilityReadersAndAPI(t *testing.T) {
 	}{
 		{
 			name: "current", version: "1.5",
-			summaryFields: `,"statistics":{"bootstrap_ci":` + bootstrap + `,"success_rate_ci":` + successCI + `,"pass_hat_k":[0.8333,0.6667,0.5]}`,
+			summaryFields: `,"statistics":{"bootstrap_ci":` + bootstrap + `,"success_rate_ci":` + successCI + `,"pass_hat_k":[0.8333,0.6667,0.5],"pass_at_k":[0.8333,1,1]}`,
 			taskFields:    `,"stats":{"total_runs":3,"passed_runs":2,"bootstrap_ci":` + bootstrap + `,"pass_rate_ci":` + passCI + `}`,
 			otherFields:   `,"stats":{"total_runs":3,"passed_runs":3}`,
 			otherTrials:   &TrialCountsResponse{Passed: 3, Total: 3},
-			statistics:    &ReliabilitySummaryResponse{SuccessRateCI: successResponse, PassHatK: []float64{0.8333, 0.6667, 0.5}},
+			statistics:    &ReliabilitySummaryResponse{SuccessRateCI: successResponse, PassHatK: []float64{0.8333, 0.6667, 0.5}, PassAtK: []float64{0.8333, 1, 1}},
 			passRateCI:    passResponse, bootstrapCI: bootstrapResponse,
 			trials: &TrialCountsResponse{Passed: 2, Total: 3},
 		},
@@ -58,11 +58,12 @@ func TestReliabilityReadersAndAPI(t *testing.T) {
 		},
 		{
 			name: "reported-zero", version: "1.5",
-			summaryFields: `,"statistics":{"success_rate_ci":{"lower":0,"upper":0.6576,"mean":0,"confidence_level":0.95},"pass_hat_k":[0,0]}`,
+			summaryFields: `,"statistics":{"success_rate_ci":{"lower":0,"upper":0.6576,"mean":0,"confidence_level":0.95},"pass_hat_k":[0,0],"pass_at_k":[0,0]}`,
 			taskFields:    `,"stats":{"total_runs":3,"passed_runs":0,"pass_rate_ci":{"lower":0,"upper":0.5615,"mean":0,"confidence_level":0.95}}`,
 			statistics: &ReliabilitySummaryResponse{
 				SuccessRateCI: &ConfidenceIntervalResponse{Lower: 0, Upper: 0.6576, Mean: 0, ConfidenceLevel: 0.95},
 				PassHatK:      []float64{0, 0},
+				PassAtK:       []float64{0, 0},
 			},
 			passRateCI: &ConfidenceIntervalResponse{Lower: 0, Upper: 0.5615, Mean: 0, ConfidenceLevel: 0.95},
 			trials:     &TrialCountsResponse{Passed: 0, Total: 3},
@@ -76,6 +77,11 @@ func TestReliabilityReadersAndAPI(t *testing.T) {
 			name: "curve-only", version: "1.5",
 			summaryFields: `,"statistics":{"pass_hat_k":[0.5]}`,
 			statistics:    &ReliabilitySummaryResponse{PassHatK: []float64{0.5}},
+		},
+		{
+			name: "any-pass-curve-only", version: "1.9",
+			summaryFields: `,"statistics":{"pass_at_k":[0.5,0.8333]}`,
+			statistics:    &ReliabilitySummaryResponse{PassAtK: []float64{0.5, 0.8333}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,6 +145,7 @@ func TestReliabilityReadersAndAPI(t *testing.T) {
 						require.NoError(t, json.Unmarshal(body["statistics"], &stats))
 						require.Equal(t, tc.statistics.SuccessRateCI != nil, stats["successRateCI"] != nil)
 						require.Equal(t, len(tc.statistics.PassHatK) > 0, stats["passHatK"] != nil)
+						require.Equal(t, len(tc.statistics.PassAtK) > 0, stats["passAtK"] != nil)
 					}
 				})
 			}

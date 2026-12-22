@@ -30,14 +30,14 @@ function intervalLabel(value: unknown) {
   return `${percent(interval.mean * 100)} · ${(interval.confidenceLevel * 100).toFixed(0)}% CI ${percent(interval.lower * 100)}–${percent(interval.upper * 100)}`;
 }
 
-function passCurveLabel(value: unknown) {
+function passCurveLabel(value: unknown, symbol: "^" | "@") {
   if (value === undefined || (Array.isArray(value) && value.length === 0)) {
     return "Not assessed";
   }
   if (!Array.isArray(value) || !value.every(isProbability)) {
-    return "Withheld: invalid recorded pass^k estimates";
+    return `Withheld: invalid recorded pass${symbol}k estimates`;
   }
-  return value.map((probability, index) => `pass^${index + 1} ${percent(probability * 100)}`).join(" · ");
+  return value.map((probability, index) => `pass${symbol}${index + 1} ${percent(probability * 100)}`).join(" · ");
 }
 
 function trialCountsLabel(value: unknown) {
@@ -108,6 +108,7 @@ function RecordedEvidence({ run, task }: { run: LabRun; task?: LabRun["tasks"][n
   const judgingRuns = Array.isArray(rawJudgingRuns) ? rawJudgingRuns : [];
   const successRateCI = run.api?.statistics?.successRateCI;
   const passHatK = run.api?.statistics?.passHatK;
+  const passAtK = run.api?.statistics?.passAtK;
 
   return (
     <div className="lab-recorded-evidence">
@@ -127,10 +128,14 @@ function RecordedEvidence({ run, task }: { run: LabRun; task?: LabRun["tasks"][n
         <p>Suite success-rate Wilson interval: {intervalLabel(successRateCI)}</p>
         <p>
           pass^k (all k trials pass):{" "}
-          {passCurveLabel(passHatK)}
+          {passCurveLabel(passHatK, "^")}
+        </p>
+        <p>
+          pass@k (at least one of k trials passes):{" "}
+          {passCurveLabel(passAtK, "@")}
         </p>
         <small>
-          Stored estimates are not reconstructed from task scores, are not pass@k
+          Stored estimates are not reconstructed from task scores, are not
           guarantees, and are not significance tests between runs.
         </small>
       </article>
