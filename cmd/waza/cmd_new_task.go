@@ -145,6 +145,7 @@ func newTaskFromPromptCmd(options *newTaskFromPromptCmdOptions) *cobra.Command {
 				},
 			})
 			var events []copilot.SessionEvent
+			var workspaceDir string
 
 			taskList.AddTask(ux.TaskOptions{
 				Title: "Execute prompt",
@@ -162,6 +163,7 @@ func newTaskFromPromptCmd(options *newTaskFromPromptCmdOptions) *cobra.Command {
 						return ux.Error, err
 					}
 
+					workspaceDir = resp.WorkspaceDir
 					events, err = fromPromptSessionEvents(resp)
 					if err != nil {
 						return ux.Error, err
@@ -174,9 +176,10 @@ func newTaskFromPromptCmd(options *newTaskFromPromptCmdOptions) *cobra.Command {
 				Title: "Creating eval task",
 				Action: func(spf ux.SetProgressFunc) (state ux.TaskState, finalErr error) {
 					testCase, err := newtask.CreateTestCaseFromCopilotEvents(events, &newtask.CreateTestCaseFromCopilotLogOptions{
-						DisplayName: testName,
-						TestID:      testName,
-						Tags:        tags,
+						DisplayName:  testName,
+						TestID:       testName,
+						Tags:         tags,
+						WorkspaceDir: workspaceDir,
 					})
 
 					if err != nil {

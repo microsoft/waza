@@ -289,7 +289,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--context-dir` | | string | `./fixtures` | Fixtures directory path |
 | `--workspace-root` | | string | OS temp directory | Parent for private task workspaces; `WAZA_WORKSPACE_ROOT` applies when the flag is omitted. Explicit `""` restores the OS temp directory. |
 | `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
-| `--output` | `-o` | string | | Save results JSON to file |
+| `--output` | `-o` | string | | Save results JSON to file (missing parent directories are created) |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
 | `--output-dir` | | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | bool | false | Detailed progress output |
@@ -303,7 +303,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--cache` | | bool | false | Enable result caching |
 | `--cache-dir` | | string | `.waza-cache` | Cache directory path |
 | `--format` | | string | `default` | Output format: `default`, `github-comment` |
-| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable) |
+| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable; missing parent directories are created) |
 | `--baseline` | | bool | false | A/B testing mode — runs each task twice (baseline with all skills explicitly disabled, including task-level `skill_directories` and ambient discovery; then with skills = normal) and computes improvement scores. Isolates skill loading only; model outputs can still vary between passes. With `--trials N`, run N of each arm is paired; see [Repeated baseline trials](#repeated-baseline-trials) |
 | `--update-snapshots` | | bool | false | Update or create `diff` grader snapshot files to match current workspace output |
 | `--discover` | | bool | false | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
@@ -722,6 +722,10 @@ Task generation consumes the events returned by the completed execution; it
 does not require a separate home-directory session `events.jsonl`. The prompt,
 tool/skill observations and response expectations come from that execution.
 Recording still requires Copilot authentication and can incur model charges.
+Generated `tool_constraint` validators normalize recorded paths inside the
+temporary recording workspace to relative `path_pattern` regexes that match whole
+path components with portable `[/\\]` separators, and omit `path_pattern`
+when a tool targets the workspace root.
 
 ```bash
 waza new task from-prompt <prompt> <task-path>
@@ -2778,7 +2782,7 @@ All config fields are optional. Omitted fields skip that constraint.
 
 `waza run --baseline --trials N` (or `config.trials_per_task: N`) runs each task N times per arm in fresh workspaces and pairs run N of the skills-enabled arm with run N of the skills-disabled arm. Each task's `skill_impact.trials.pairs[]` records `run_number`, `state`, an optional `reason`, and both arm statuses; outputs and grader evidence stay in each arm's `runs[]`. The first matching state wins: `incomplete` (a run is missing, skipped, or ungraded), `error` (either run errored), `mismatched` (the prompt, dependency modes, or grader names differ, ignoring relative pairwise judges the baseline cannot run), or `complete`, which adds `quality` with the pass/fail `outcome` (`win`, `tie`, `loss`), weighted scores, and `score_delta`.
 
-`skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports wins, ties, losses, both pass rates, `mean_score_delta`, and the sample `score_delta_std_dev` (omitted below two pairs); `low_sample` is `true` below five complete pairs. Top-level `skill_impact_summary` records the number of paired `tasks`, sums the counts across them, but weights each task equally for pass rates, mean, and SD (spread of task means); it is `low_sample` when fewer than five tasks contribute or any task is low-sample. With no complete pairs, `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks use `pairwise_judged` and keep their verdicts in `pairwise_summary`. These figures are descriptive: waza reports no significance test, and the `--baseline` exit code is unchanged. The console SKILL IMPACT report prints one `trials:` line per task and an overall `Paired trials` line.
+`skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports wins, ties, losses, both pass rates, `mean_score_delta`, and the sample `score_delta_std_dev` (omitted below two pairs); `low_sample` is `true` below five complete pairs. Top-level `skill_impact_summary` records the number of paired `tasks`, sums the counts across them, but weights each task equally for pass rates, mean, and SD (spread of task means); it is `low_sample` when fewer than five tasks contribute or any task is low-sample. With no complete pairs, `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks use `pairwise_judged` and keep their verdicts in `pairwise_summary`, as does `skill_impact_summary` when its only complete pairs are pairwise-judged. These figures are descriptive: waza reports no significance test, and the `--baseline` exit code is unchanged. The console SKILL IMPACT report prints one `trials:` line per task and an overall `Paired trials` line.
 
 Each complete pair (including pairwise-judged tasks) also records `efficiency`: `measures` holds `candidate`, `baseline`, `delta`, and `relative_delta` (`delta / baseline`, omitted when the baseline is 0), and `unavailable` maps every other measure to its reason. Missing values are never written as 0. Measures compare the actor session only; grader, judge and responder usage is excluded, and cost is never estimated.
 
