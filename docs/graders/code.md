@@ -24,7 +24,7 @@ Evaluates expressions against the execution context using an inline script runne
 | `output` | str | Final skill output |
 | `outcome` | dict | Outcome state |
 | `transcript` | list | Full execution transcript |
-| `tool_calls` | list | Tool calls from transcript (`arguments` holds the call's recorded object arguments exactly, including MCP tool keys and explicit empty values; `{}` when a call has no arguments or uses freeform non-object arguments) |
+| `tool_calls` | list | Tool calls from transcript (`arguments` holds the call's recorded object arguments, including MCP tool keys and explicit empty values; `{}` when a call has no arguments or uses freeform non-object arguments) |
 | `tool_events` | list | Normalized per-call tool records (`args` preserves the raw engine payload verbatim, including freeform string arguments) |
 | `errors` | list | Transcript events containing errors |
 | `duration_ms` | int | Execution duration |

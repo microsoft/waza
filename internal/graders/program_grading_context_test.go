@@ -151,7 +151,7 @@ func TestProgramGrader_GradingContextMatchesInlineScriptPayload(t *testing.T) {
 
 	var programFields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(report.Context, &programFields))
-	require.JSONEq(t, "1", string(programFields["version"]))
+	require.JSONEq(t, "2", string(programFields["version"]))
 
 	inline, err := getStdinTextForScript(gradingContext, []string{"True"})
 	require.NoError(t, err)
