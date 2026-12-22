@@ -172,18 +172,23 @@ function PassCurve({ testId, title, symbol, curve }: {
   testId: string;
   title: string;
   symbol: "^" | "@";
-  curve?: number[];
+  curve?: unknown;
 }) {
+  const absent = curve === undefined || (Array.isArray(curve) && curve.length === 0);
+  const valid = Array.isArray(curve) &&
+    curve.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1);
   return (
     <div data-testid={testId}>
       <h3 className="text-sm text-zinc-300">{title}</h3>
-      {curve?.length ? (
+      {absent ? <p className="text-xs text-zinc-500">Not assessed</p>
+        : !valid ? <p className="text-xs text-zinc-500">Withheld: invalid recorded pass{symbol}k estimates</p>
+        : (
         <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
-          {curve.map((value, index) => (
+          {(curve as number[]).map((value, index) => (
             <li key={index}>pass{symbol}{index + 1}: {(value * 100).toFixed(1)}%</li>
           ))}
         </ul>
-      ) : <p className="text-xs text-zinc-500">Not assessed</p>}
+      )}
     </div>
   );
 }
