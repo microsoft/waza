@@ -67,6 +67,13 @@ func findToolEventForCall(call models.ToolCall, index int, events []models.ToolE
 		return nil
 	}
 	if call.ID != "" {
+		// Engines may reuse an ID; the event at this call's own sequence wins
+		// so a later call never inherits an earlier call's arguments.
+		for i := range events {
+			if events[i].Sequence == index+1 && events[i].ToolCallID == call.ID && events[i].ToolName == call.Name {
+				return &events[i]
+			}
+		}
 		for i := range events {
 			if events[i].ToolCallID == call.ID {
 				return &events[i]
