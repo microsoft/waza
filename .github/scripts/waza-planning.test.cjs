@@ -610,6 +610,133 @@ test('planner rechecks linked decisions and decisions proposed in the same batch
   assert.deepEqual(changed.writes, []);
 });
 
+test('planner reports PR and unavailable dependencies without withholding readiness from a valid sibling', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const ready = (number, dependencies) => ({ ...keep(number), readiness: 'ready', dependencies,
+    evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } });
+  const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [
+    ...[42, 43, 44].map(number => issue(number, [...readyTags, 'release:v0.42.7'], { milestone })),
+    issue(50, [], { pull_request: {}, state: 'closed', state_reason: 'completed' }),
+    issue(51, [], { state: 'closed', state_reason: 'completed' }),
+  ] });
+  const get = f.github.rest.issues.get;
+  f.github.rest.issues.get = async data => {
+    if (data.issue_number === 52) throw Object.assign(new Error('Not found'), { status: 404 });
+    return get(data);
+  };
+  const plan = fullPlan([ready(42, [50, 51]), ready(43, [52]), ready(44, [51])],
+    { releases: [{ version: milestone.title, summary: 'Patch.' }] });
+  const summary = await planRelease(f.github, context('schedule', {}), plan, true);
+  for (const text of [summary, ...['Release v0.42.7', 'Release plan (maintained by release planner)']
+    .map(title => f.issues.find(item => item.title === title).body)]) {
+    assert.match(text, /^- Ready proposal #42: dependency #50 is a pull request; use an issue number\.$/m);
+    assert.match(text, /^- Ready proposal #43: dependency #52 is unavailable \(HTTP 404\)\.$/m);
+    assert.doesNotMatch(text, /^- Ready proposal #44:/m);
+  }
+  assert.deepEqual(f.issues.slice(0, 3).map(item => item.labels.some(l => l.name === 'agent:ready')), [false, false, true]);
+  assert(!f.issues.find(item => item.title === 'Release v0.42.7').labels.some(l => l.name === 'release:ready'));
+});
+
+test('planner routes unflagged and newly ineligible briefs to maintainers without writing decision comments or labels', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [
+    issue(42, readyTags, { milestone }), issue(43, [...readyTags, 'agent:blocked'], { milestone }),
+    issue(44, ['agent:needs-decision'], { milestone }),
+  ] });
+  const get = f.github.rest.issues.get;
+  let reads = 0;
+  f.github.rest.issues.get = async data => {
+    const result = await get(data);
+    if (data.issue_number === 43 && ++reads === 2) result.data.labels = names(readyTags);
+    return result;
+  };
+  const brief = number => ({ number, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] });
+  const plan = fullPlan([reprioritize(42), keep(43), keep(44)], {
+    releases: [{ version: milestone.title, summary: 'Patch.' }], briefs: [brief(42), brief(43), brief(44)],
+  });
+  const summary = await planRelease(f.github, context('schedule', {}), plan, true);
+  for (const text of [summary, ...f.issues.slice(3).map(item => item.body)]) {
+    for (const number of [42, 43]) {
+      assert.match(text, new RegExp(`^- Decision brief #${number}: .*agent:needs-decision.*agent:blocked`, 'm'));
+    }
+    assert.doesNotMatch(text, /^- Decision brief #44:/m);
+  }
+  assert.match(summary, /Which path\?/);
+  assert.deepEqual(f.writes.filter(([verb]) => verb === 'comment').map(([, data]) => data.issue_number), [44]);
+  assert(f.issues[0].labels.some(l => l.name === 'priority:p0'));
+  assert(!f.issues[0].labels.some(l => l.name.startsWith('agent:')));
+});
+
+test('focused planner reports skipped readiness and clears its old tracker entry after a successful retry', async () => {
+  const f = fake({ issues: [issue(42), issue(43)], repoLabels: plannerLabels() });
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const ready = number => ({ ...keep(number), readiness: 'ready', dependencies: [],
+    evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } });
+  const summary = await planRelease(f.github, run, fullPlan([ready(42), ready(43)]), true);
+  const tracker = f.issues.find(item => item.title === 'Release plan (maintained by release planner)');
+  for (const text of [summary, tracker.body]) {
+    assert.match(text, /^- Ready proposal #42: no open release milestone; missing priority label; missing type label; missing area or epic label\.$/m);
+    assert.match(text, /^- Ready proposal #43: outside focused issue #42\.$/m);
+  }
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const assignment = { ...ready(42), release: milestone.title };
+  f.issues[0].labels = names(readyTags);
+  tracker.body = tracker.body.replaceAll('\n', '\r\n');
+  await planRelease(f.github, run, fullPlan([assignment], { releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  assert(f.issues[0].labels.some(l => l.name === 'agent:ready'));
+  assert.doesNotMatch(tracker.body, /^- Ready proposal #42:/m);
+  assert.match(tracker.body, /^- Ready proposal #43: outside focused issue #42\.$/m);
+});
+
+test('planner reports proposals dropped by evidence deferral without applying their labels or comments', async () => {
+  const f = fake({ issues: [issue(42, ['agent:needs-decision'])], repoLabels: plannerLabels() });
+  const brief = { number: 42, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] };
+  const ready = { ...keep(42), readiness: 'ready', dependencies: [], evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } };
+  const plan = fullPlan([ready], { briefs: [brief] });
+  const receipt = { ...sweepSelection(f.issues, plan.snapshot), deferred: [42] };
+  const summary = await planRelease(f.github, context('schedule', {}), plan, true, receipt);
+  for (const text of [summary, f.issues[1].body]) {
+    assert.match(text, /^- Ready proposal #42: digest evidence was deferred\.$/m);
+    assert.match(text, /^- Decision brief #42: digest evidence was deferred\.$/m);
+  }
+  assert.deepEqual(f.writes.map(([verb]) => verb), ['tracker']);
+});
+
+test('focused planner clears an unapplied entry from the old release tracker after an external move', async () => {
+  const from = { number: 1, title: 'v0.42.6', state: 'open' };
+  const to = { number: 2, title: 'v0.42.7', state: 'open' };
+  const target = issue(42, ['release:v0.42.6', 'type:bug', 'area:cli'], { milestone: from });
+  const f = fake({ issues: [target], milestones: [from, to], repoLabels: plannerLabels() });
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const ready = { ...keep(42), readiness: 'ready', dependencies: [], evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } };
+  await planRelease(f.github, run, fullPlan([ready], { releases: [{ version: from.title, summary: 'Patch.' }] }), true);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+  assert.match(tracker.body, /^- Ready proposal #42: missing priority label\.$/m);
+
+  Object.assign(target, { milestone: to, labels: names([...readyTags, 'release:v0.42.7']) });
+  await planRelease(f.github, run, fullPlan([ready], { releases: [{ version: to.title, summary: 'Next patch.' }] }), true);
+  assert(target.labels.some(l => l.name === 'agent:ready'));
+  assert.doesNotMatch(tracker.body, /Ready proposal #42:/);
+});
+
+test('focused planner carries readiness reasons for held candidates outside the destination milestone', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const candidate = issue(42, [...readyTags, 'agent:blocked', 'release:backlog']);
+  const member = issue(43, [...readyTags, 'release:v0.42.7'], { milestone });
+  const f = fake({ issues: [candidate, member], milestones: [milestone], repoLabels: plannerLabels() });
+  const run = number => context('workflow_dispatch', { inputs: { issue_number: String(number) } });
+  const ready = { ...keep(42), release: milestone.title, readiness: 'ready', dependencies: [], evidence: 'Verified.',
+    acceptance: 'Works.', size: { lines: 120 } };
+  await planRelease(f.github, run(42), fullPlan([ready], { releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  const reason = /^- Ready proposal #42: blocked by agent:blocked, release:backlog; no open release milestone\.$/m;
+  assert.match(tracker.body, reason);
+  assert(!candidate.milestone);
+  await planRelease(f.github, run(43), fullPlan([keep(43)]), true);
+  assert.match(tracker.body, /^- #42 for v0\.42\.7: patch candidate, blocked on an unnamed blocker \(scope backlog\)$/m);
+  assert.match(tracker.body, reason);
+});
+
 test('started issues that fail readiness keep their label but do not make the release ready', async () => {
   const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
   const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [issue(42, [...readyTags, 'release:v0.42.7', 'agent:ready'],
