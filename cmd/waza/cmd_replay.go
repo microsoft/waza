@@ -34,12 +34,14 @@ Modes:
                 No live replay behavior or delivery date is promised.
 
 Bisect:
-  --bisect <other.json> compares two snapshots and reports the first
-  divergent turn (or event sequence when turn boundaries are not tracked).
+  --bisect <other.json> compares only ordered tool names and arguments,
+  including the number of calls. It reports the first divergent turn (or
+  event position when turn boundaries are not tracked). With --json, match
+  refers only to that comparison (comparison_scope: tool_names_and_arguments).
 
 Exit codes:
-  0  snapshots match / replay succeeded
-  1  divergence detected (kind/value rendered to stderr or --json output)
+  0  ordered tool names and arguments match / replay succeeded
+  1  divergence detected (details in the summary or --json output)
   2  load / parse / snapshot IO / JSON output / unsupported or unknown mode error`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
@@ -58,7 +60,7 @@ Exit codes:
 				turn, result := snapshot.Bisect(snap, other)
 				result.BaselinePath = snapPath
 				result.ReplayedPath = bisectArg
-				return renderReplayResult(cmd, result, jsonOut, turn)
+				return renderBisectResult(cmd, result, jsonOut, turn)
 			}
 
 			switch snapshot.Mode(strings.ToLower(mode)) {
@@ -72,7 +74,7 @@ Exit codes:
 		},
 	}
 	cmd.Flags().StringVar(&mode, "mode", string(snapshot.ModeModelReplay), "Replay mode: model-replay (default) or live (unsupported; exits 2)")
-	cmd.Flags().StringVar(&bisectArg, "bisect", "", "Path to a second snapshot to bisect against the primary")
+	cmd.Flags().StringVar(&bisectArg, "bisect", "", "Path to a second snapshot whose ordered tool calls will be compared")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit machine-readable JSON to stdout instead of a human summary")
 	cmd.Flags().BoolVar(&strict, "strict", true, "In model-replay mode, also re-check final status and grader outcomes")
 	return cmd
@@ -100,14 +102,15 @@ func runModelReplay(cmd *cobra.Command, snap *snapshot.Snapshot, source string, 
 	return nil
 }
 
-// renderReplayResult prints a CompareResult (used by bisect / live).
-func renderReplayResult(cmd *cobra.Command, result snapshot.CompareResult, jsonOut bool, firstDivergentTurn int) error {
+func renderBisectResult(cmd *cobra.Command, result snapshot.CompareResult, jsonOut bool, firstDivergentTurn int) error {
 	if jsonOut {
 		payload := struct {
 			snapshot.CompareResult
-			FirstDivergentTurn int `json:"first_divergent_turn,omitempty"`
+			ComparisonScope    string `json:"comparison_scope"`
+			FirstDivergentTurn int    `json:"first_divergent_turn,omitempty"`
 		}{
 			CompareResult:      result,
+			ComparisonScope:    "tool_names_and_arguments",
 			FirstDivergentTurn: firstDivergentTurn,
 		}
 		enc := json.NewEncoder(cmd.OutOrStdout())
@@ -118,9 +121,9 @@ func renderReplayResult(cmd *cobra.Command, result snapshot.CompareResult, jsonO
 	} else {
 		var sb strings.Builder
 		if result.Match {
-			fmt.Fprintln(&sb, "OK snapshots match")
+			fmt.Fprintln(&sb, "OK ordered tool names and arguments match")
 		} else {
-			fmt.Fprintln(&sb, "DIVERGENCE detected")
+			fmt.Fprintln(&sb, "DIVERGENCE in ordered tool names and arguments")
 			if firstDivergentTurn > 0 {
 				fmt.Fprintf(&sb, "first divergent turn: %d\n", firstDivergentTurn)
 			}
@@ -129,7 +132,7 @@ func renderReplayResult(cmd *cobra.Command, result snapshot.CompareResult, jsonO
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), sb.String())
 	}
 	if !result.Match {
-		return exitErr(1, fmt.Errorf("snapshots diverge"))
+		return exitErr(1, fmt.Errorf("ordered tool names and arguments diverge"))
 	}
 	return nil
 }
