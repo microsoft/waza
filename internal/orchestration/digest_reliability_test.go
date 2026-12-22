@@ -76,8 +76,10 @@ func TestBuildDigest_SuccessRateCIIndependentOfTrialStatistics(t *testing.T) {
 			require.Equal(t, 0.95, ci.ConfidenceLevel)
 			require.Equal(t, tc.bootstrap, digest.Statistics.BootstrapCI != nil)
 			require.Len(t, digest.Statistics.PassHatK, tc.curveCount)
+			require.Len(t, digest.Statistics.PassAtK, tc.curveCount)
 			if tc.curveCount == 0 {
 				require.Nil(t, digest.Statistics.PassHatK)
+				require.Nil(t, digest.Statistics.PassAtK)
 			}
 			data, err := json.Marshal(digest.Statistics)
 			require.NoError(t, err)
@@ -86,6 +88,7 @@ func TestBuildDigest_SuccessRateCIIndependentOfTrialStatistics(t *testing.T) {
 			require.Contains(t, fields, "success_rate_ci")
 			require.Equal(t, tc.bootstrap, fields["bootstrap_ci"] != nil)
 			require.Equal(t, tc.curveCount > 0, fields["pass_hat_k"] != nil)
+			require.Equal(t, tc.curveCount > 0, fields["pass_at_k"] != nil)
 		})
 	}
 }

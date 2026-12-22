@@ -152,7 +152,8 @@ func BuildDigest(testOutcomes []models.TestOutcome, durationMs int64, runsPerTes
 		successCI := statistics.WilsonCI(succeeded, totalTests, 0.95)
 		digest.Statistics = &models.StatisticalSummary{
 			SuccessRateCI: &successCI,
-			PassHatK:      computePassHatK(testOutcomes),
+			PassHatK:      computePassCurve(testOutcomes, statistics.PassHatK),
+			PassAtK:       computePassCurve(testOutcomes, statistics.PassAtK),
 		}
 		perTestScores := make([]float64, 0, len(testOutcomes))
 		for _, to := range testOutcomes {
@@ -169,9 +170,10 @@ func BuildDigest(testOutcomes []models.TestOutcome, durationMs int64, runsPerTes
 	return digest
 }
 
-// computePassHatK returns pass^k for k = 1..(fewest trials of any task),
-// averaging each task's unbiased estimate. Element k-1 holds pass^k.
-func computePassHatK(testOutcomes []models.TestOutcome) []float64 {
+// computePassCurve returns estimate(c, n, k) for k = 1..(fewest trials of any
+// task), averaged over tasks. Element k-1 holds the k estimate. Any task
+// without recorded trial counts omits the curve.
+func computePassCurve(testOutcomes []models.TestOutcome, estimate func(successes, trials, k int) float64) []float64 {
 	maxK := 0
 	var counted []*models.TestStats
 	for _, to := range testOutcomes {
@@ -189,7 +191,7 @@ func computePassHatK(testOutcomes []models.TestOutcome) []float64 {
 	curve := make([]float64, maxK)
 	for k := 1; k <= maxK; k++ {
 		for _, s := range counted {
-			curve[k-1] += statistics.PassHatK(s.PassedRuns, s.TotalRuns, k)
+			curve[k-1] += estimate(s.PassedRuns, s.TotalRuns, k)
 		}
 		curve[k-1] /= float64(len(counted))
 	}

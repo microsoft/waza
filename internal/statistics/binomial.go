@@ -40,3 +40,28 @@ func PassHatK(successes, trials, k int) float64 {
 	}
 	return p
 }
+
+// PassAtK is the unbiased pass@k estimate from Chen et al. (2021, section 2.1):
+// the probability that at least one of k fresh trials of a task passes. For a
+// task that passed `successes` of its `trials` runs, it is
+// 1 - C(trials-successes, k) / C(trials, k).
+// Returns +0 when k is outside [1, trials] or no trial passed.
+func PassAtK(successes, trials, k int) float64 {
+	if k < 1 || k > trials || successes < 1 {
+		return 0
+	}
+	if trials-successes < k {
+		return 1
+	}
+	if k == 1 {
+		// Same arithmetic as PassHatK, so pass@1 and pass^1 are bit-identical.
+		return float64(successes) / float64(trials)
+	}
+	// The ratio is the product of (1 - c/(n-i)); summing log1p and using expm1
+	// keeps precision when pass@k is close to zero.
+	logAllFail := 0.0
+	for i := range k {
+		logAllFail += math.Log1p(-float64(successes) / float64(trials-i))
+	}
+	return -math.Expm1(logAllFail)
+}
