@@ -153,6 +153,50 @@ func TestLabCachedArtifactRefreshTransaction(t *testing.T) {
 	}
 }
 
+func TestClassicReadersRefreshArtifacts(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		for _, path := range []string{"/api/runs", "/api/summary"} {
+			t.Run(strconv.FormatBool(configured)+path, func(t *testing.T) {
+				dir := t.TempDir()
+				mux := labRefreshMux(t, dir, configured)
+				total := func() int {
+					rec := labRefreshRequest(t, mux, path, http.StatusOK)
+					if path == "/api/runs" {
+						var runs []RunSummary
+						require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &runs))
+						return len(runs)
+					}
+					var summary SummaryResponse
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &summary))
+					return summary.TotalRuns
+				}
+				require.Zero(t, total())
+				file := filepath.Join(dir, "first.json")
+				writeOutcomeFile(t, file, labRefreshOutcome("first", 0.75))
+				require.Equal(t, 1, total())
+				writeOutcomeFile(t, filepath.Join(dir, "second.json"), labRefreshOutcome("second", 0.5))
+				require.Equal(t, 2, total())
+				require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
+				require.Equal(t, 2, total(), "a failed rescan keeps the last good snapshot")
+				require.NoError(t, os.Remove(file))
+				require.Equal(t, 1, total())
+			})
+		}
+	}
+}
+
+func TestClassicReadersReportInitialLoadError(t *testing.T) {
+	for _, configured := range []bool{false, true} {
+		t.Run(strconv.FormatBool(configured), func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "not-a-directory")
+			require.NoError(t, os.WriteFile(file, nil, 0o600))
+			mux := labRefreshMux(t, file, configured)
+			labRefreshRequest(t, mux, "/api/runs", http.StatusInternalServerError)
+			labRefreshRequest(t, mux, "/api/summary", http.StatusInternalServerError)
+		})
+	}
+}
+
 type labRemoteSnapshotStore struct {
 	storage.ResultStore
 	lists, downloads int
@@ -202,7 +246,7 @@ func TestLabConfiguredLocalAdapterRefreshesArtifacts(t *testing.T) {
 				outcome.TestOutcomes[0].Stats.AvgWeightedScore = 0.25
 				outcome.TestOutcomes[0].Runs[0].Prompt = utils.Ptr("Regraded recorded prompt")
 				writeOutcomeFile(t, file, outcome)
-				// Classic readers remain cached until the lab requests refresh.
+				// Run detail stays cached until a run list or summary request rescans.
 				require.JSONEq(t, before, labRefreshRequest(t, mux, "/api/runs/cached", http.StatusOK).Body.String())
 				list := labRefreshRuns(t, mux, "/api/v1/lab/runs")
 				require.Len(t, list, 1)
