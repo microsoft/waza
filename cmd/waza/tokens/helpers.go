@@ -1,6 +1,7 @@
 package tokens
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,6 +77,29 @@ func findMarkdownFiles(paths []string, rootDir string) ([]string, error) {
 	}
 
 	return result, nil
+}
+
+// resolveSkillArg resolves a first argument that does not look like a path.
+// A skill with that name takes precedence and its directory is returned.
+// When no such skill exists but the argument names an existing file or
+// directory relative to rootDir, isPath is true and the caller should treat
+// the arguments as paths. Otherwise the skill lookup error is returned.
+func resolveSkillArg(rootDir, arg string, opts ...workspace.DetectOption) (skillDir string, isPath bool, err error) {
+	ctx, err := workspace.DetectContext(rootDir, opts...)
+	if err != nil {
+		return "", false, fmt.Errorf("detecting workspace: %w", err)
+	}
+	si, findErr := workspace.FindSkill(ctx, arg)
+	if findErr == nil {
+		return si.Dir, false, nil
+	}
+	if _, statErr := os.Stat(filepath.Join(rootDir, arg)); statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return "", false, findErr
+		}
+		return "", false, fmt.Errorf("inspecting %q: %w", arg, statErr)
+	}
+	return "", true, nil
 }
 
 // ConfigDetectOptions loads .waza.yaml project config and returns workspace

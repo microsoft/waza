@@ -337,13 +337,14 @@ func importTrial(ctx context.Context, t *trial, tg *taskGraders, runNumber int, 
 	run := models.RunResult{
 		RunNumber:   runNumber,
 		Attempts:    1,
-		Prompt:      ev.prompt,
 		DurationMs:  ev.durationMs,
 		Validations: map[string]models.GraderResults{},
 		Usage:       ev.usage,
 	}
+	run.DurationUnavailable = !ev.hasDur
 	run.SessionDigest = *sessionDigest(traj, ev.usage)
 	if traj != nil {
+		run.Prompt = traj.RecordedPrompt
 		run.Transcript = traj.Transcript
 		run.FinalOutput = traj.FinalOutput
 		run.SkillInvocations = traj.SkillInvocations

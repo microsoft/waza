@@ -45,6 +45,7 @@ type AgentMCPServer struct {
 // markdown body. It reuses the existing parseFrontmatter helper to split the
 // --- delimited blocks, then unmarshals agent-specific fields.
 func ParseAgentFrontmatter(content string) (*AgentFrontmatter, string, error) {
+	content = strings.TrimPrefix(content, "\uFEFF")
 	fm, _, _, body, err := parseFrontmatter(content)
 	if err != nil {
 		return nil, "", err

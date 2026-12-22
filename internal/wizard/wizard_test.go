@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,7 +89,7 @@ func TestRunSkillWizard_ValidInput(t *testing.T) {
 	in := pipeInput(t, "my-skill", "A great skill", "trigger1, trigger2", "anti1, anti2")
 	out := &bytes.Buffer{}
 
-	spec, err := RunSkillWizard(in, out, "")
+	spec, err := RunSkillWizard(in, out, "", scaffold.ValidateName)
 	require.NoError(t, err)
 
 	assert.Equal(t, "my-skill", spec.Name)
@@ -101,7 +102,7 @@ func TestRunSkillWizard_EmptyInput(t *testing.T) {
 	in := strings.NewReader("")
 	out := &bytes.Buffer{}
 
-	spec, err := RunSkillWizard(in, out, "")
+	spec, err := RunSkillWizard(in, out, "", scaffold.ValidateName)
 	require.Error(t, err)
 	assert.Nil(t, spec)
 	assert.ErrorContains(t, err, "invalid skill name")
@@ -111,7 +112,7 @@ func TestRunSkillWizard_IncompleteInput(t *testing.T) {
 	in := pipeInput(t, "my-skill")
 	out := &bytes.Buffer{}
 
-	spec, err := RunSkillWizard(in, out, "")
+	spec, err := RunSkillWizard(in, out, "", scaffold.ValidateName)
 	require.Error(t, err)
 	assert.Nil(t, spec)
 	assert.ErrorContains(t, err, "description is required")
@@ -123,7 +124,7 @@ func TestRunSkillWizard_InitialName(t *testing.T) {
 	in := pipeInput(t, "azure-deploy", "My pre-named skill", "use for testing", "")
 	out := &bytes.Buffer{}
 
-	spec, err := RunSkillWizard(in, out, "azure-deploy")
+	spec, err := RunSkillWizard(in, out, "azure-deploy", scaffold.ValidateName)
 	require.NoError(t, err)
 	assert.Equal(t, "azure-deploy", spec.Name)
 	assert.Equal(t, "My pre-named skill", spec.Description)

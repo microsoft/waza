@@ -66,8 +66,8 @@ func Inspect(evalPath string, opts Options) *Report {
 			"Trigger tests could not be read or parsed.", "Supply a readable trigger_tests.yaml with a skill and valid prompts.")
 		r.Complete = false
 	}
-	for range validation.ValidateEvalBytes(data) {
-		r.add("eval.schema", Invalid, evalPath, "", "", "Eval configuration does not match the embedded schema.", "Check required fields, types, and configuration against schemas/eval.schema.json.")
+	for _, violation := range validation.ValidateEvalBytesRedacted(data) {
+		r.add("eval.schema", Invalid, evalPath, "", "", "Eval configuration does not match the embedded schema at "+violation+".", "Check required fields, types, and configuration against schemas/eval.schema.json.")
 	}
 	spec, err := models.ParseEvalSpecOffline(data, evalPath, graders.ValidateConfig)
 	if err != nil {
@@ -217,8 +217,8 @@ func discoverTasks(r *Report, spec *models.EvalSpec, base string) ([]*models.Tes
 				r.Complete = false
 				continue
 			}
-			for range validation.ValidateTaskBytes(data) {
-				r.add("task.schema", Invalid, path, "", "", "Task does not match the embedded schema.", "Check id, name, inputs, grader configuration, and requirement metadata against schemas/task.schema.json.")
+			for _, violation := range validation.ValidateTaskBytesRedacted(data) {
+				r.add("task.schema", Invalid, path, "", "", "Task does not match the embedded schema at "+violation+".", "Check id, name, inputs, grader configuration, and requirement metadata against schemas/task.schema.json.")
 			}
 			var declared struct {
 				Inputs struct {
@@ -689,13 +689,14 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	inspectGraders(r, graders, source, task.TestID, fixtures)
 	for _, expectation := range []struct {
 		name   string
-		values []string
+		active bool
 	}{
-		{"_output_contains", task.Expectation.MustInclude},
-		{"_output_not_contains", task.Expectation.MustExclude},
-		{"_output_contains_any", task.Expectation.MayInclude},
+		{"_output_contains", len(task.Expectation.MustInclude) > 0},
+		{"_output_not_contains", len(task.Expectation.MustExclude) > 0},
+		{"_output_contains_any", len(task.Expectation.MayInclude) > 0},
+		{"_behavior", task.Expectation.BehaviorRules.HasRules()},
 	} {
-		if len(expectation.values) > 0 && finalNames[expectation.name] {
+		if expectation.active && finalNames[expectation.name] {
 			r.add("grader.result_collision", Unresolved, source, task.TestID, "", "A final grader name collides with a synthesized expectation result and may be overwritten.", "Use distinct names before joining runtime evidence to scoped declarations.")
 		}
 	}

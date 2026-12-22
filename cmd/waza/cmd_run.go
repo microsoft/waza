@@ -13,12 +13,14 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -577,7 +579,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 					continue
 				}
 				perSkillPath := buildOutputPath(base, ext, skillResult.skillName, mr.modelID, true, multiModel)
-				if err := saveOutcome(mr.outcome, perSkillPath); err != nil {
+				if err := saveRunOutcome(mr.outcome, perSkillPath); err != nil {
 					return fmt.Errorf("failed to save output for skill %s, model %s: %w", skillResult.skillName, mr.modelID, err)
 				}
 				fmt.Printf("Results saved to: %s\n", perSkillPath)
@@ -980,7 +982,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		for _, mr := range allResults {
 			// Use buildOutputPath for consistency (multiSkill=false for single-skill context)
 			perModelPath := buildOutputPath(base, ext, "", mr.modelID, false, true)
-			if err := saveOutcome(mr.outcome, perModelPath); err != nil {
+			if err := saveRunOutcome(mr.outcome, perModelPath); err != nil {
 				abort := newRunAbortError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err),
 					selectionEvalName, mr.modelID, nil)
 				abort.currentFinalized = true
@@ -1084,12 +1086,12 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 		return nil, err
 	}
 
+	if spec.Config.EngineType == "harbor" {
+		return runHarborModel(cmd, spec, specPath, defaultSkills)
+	}
 	if len(spec.Config.SkillPaths) == 0 && (spec.Scenario == "" || strings.TrimSpace(spec.SkillName) != "") {
 		// ie, the user hasn't configured skill paths explicitly
 		spec.Config.SkillPaths = append(spec.Config.SkillPaths, defaultSkills...)
-	}
-	if spec.Config.EngineType == "harbor" {
-		return runHarborModel(cmd, spec, specPath)
 	}
 
 	// Create config with both directories
@@ -1213,7 +1215,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
-			return savePartialOutcome(outcome, partialPath)
+			return saveRunOutcome(outcome, partialPath)
 		}))
 	}
 	if resultCache != nil {
@@ -1295,6 +1297,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 			ev = session.NewEvent(session.EventRunComplete, map[string]any{
 				"task_name":      event.TestName,
 				"run_number":     event.RunNum,
+				"status":         string(event.Status),
 				"session_digest": event.Details["session_digest"],
 			})
 		case orchestration.EventTestComplete:
@@ -1537,7 +1540,7 @@ func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutc
 		ext := filepath.Ext(outputPath)
 		resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", modelID, false, true)
 	}
-	if saveErr := saveOutcome(outcome, resultPath); saveErr != nil {
+	if saveErr := saveRunOutcome(outcome, resultPath); saveErr != nil {
 		saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
 		if baselineCompleted {
 			return &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
@@ -1584,7 +1587,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 
 	// Save output for single-model runs (multi-model saves are handled by the caller)
 	if outputPath != "" && len(modelOverrides) <= 1 {
-		if err := saveOutcome(outcome, outputPath); err != nil {
+		if err := saveRunOutcome(outcome, outputPath); err != nil {
 			return outcome, &finalizedOutcomeError{err: fmt.Errorf("failed to save output: %w", err)}
 		}
 		fmt.Printf("\nResults saved to: %s\n", outputPath)
@@ -1703,7 +1706,7 @@ func printModelComparison(results []modelResult) {
 				printer := message.NewPrinter(language.English)
 				totalTokens = printer.Sprint(mr.outcome.Digest.Usage.InputTokens + mr.outcome.Digest.Usage.OutputTokens)
 				if mr.outcome.Digest.Usage.PremiumRequests > 0 {
-					premReqs = fmt.Sprintf("%.0f", mr.outcome.Digest.Usage.PremiumRequests)
+					premReqs = formatRequestCount(mr.outcome.Digest.Usage.PremiumRequests)
 				}
 				if mr.outcome.Digest.Usage.Turns > 0 {
 					turns = printer.Sprint(mr.outcome.Digest.Usage.Turns)
@@ -2381,6 +2384,17 @@ func warnAutoIssue(cmd *cobra.Command, format string, args ...any) {
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: auto-file-issue: %s\n", fmt.Sprintf(format, args...))
 }
 
+// formatRequestCount renders a request count with up to two decimals, since
+// premium request multipliers can be fractional (for example 0.33).
+// Nonzero values that would round to 0 at two decimals keep additional precision.
+func formatRequestCount(n float64) string {
+	rounded := math.Round(n*100) / 100
+	if rounded == 0 && n != 0 {
+		return strconv.FormatFloat(n, 'g', 2, 64)
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
 func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 	if usage == nil || usage.IsZero() {
 		return
@@ -2411,7 +2425,7 @@ func printUsageSummary(w *bytes.Buffer, usage *models.UsageStats) {
 		case models.UsageProviderMixed:
 			label = "Requests"
 		}
-		fmt.Fprintf(w, "  %-25s %.0f\n", label+":", usage.PremiumRequests)
+		fmt.Fprintf(w, "  %-25s %s\n", label+":", formatRequestCount(usage.PremiumRequests))
 	}
 	if usage.AICredits != nil {
 		fmt.Fprintf(w, "  %-25s %.9f\n", "AI Credits:", *usage.AICredits)
@@ -2544,7 +2558,9 @@ func createExclusiveOutcomeFile(dir, base string, mode os.FileMode) (*os.File, e
 	return nil, fmt.Errorf("allocate temporary outcome file for %s", filepath.Join(dir, base))
 }
 
-func savePartialOutcome(outcome *models.EvaluationOutcome, path string) error {
+// saveRunOutcome saves a waza run result, creating missing parent directories
+// so a finished benchmark is not lost to a not-yet-existing output folder.
+func saveRunOutcome(outcome *models.EvaluationOutcome, path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
@@ -2869,6 +2885,9 @@ func saveSummary(summary *models.MultiSkillSummary, path string) error {
 		return err
 	}
 
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
 	return os.WriteFile(path, data, 0644)
 }
 

@@ -801,6 +801,24 @@ The aggregate pass rate can stay the same while individual tasks change, for exa
   condition: always()
 ```
 
+#### Offline strict gate
+
+From a Waza checkout, use the bundled mock eval to exercise the CI gate without
+calling a model. This checks execution evidence, not agent quality.
+See [Operational completeness](../../reference/cli/#operational-completeness).
+
+```yaml
+- name: Exercise strict gate offline
+  shell: bash
+  env:
+    WAZA_TELEMETRY_OPTOUT: "1"
+  run: |
+    results="$(mktemp -d)"
+    waza --no-update-check run examples/controlled-comparison/eval.yaml --no-cache --output "$results/baseline.json"
+    waza --no-update-check run examples/controlled-comparison/eval.yaml --no-cache --output "$results/current.json"
+    waza --no-update-check gate --baseline "$results/baseline.json" --current "$results/current.json" --require-complete --format github-actions
+```
+
 ### Token Budget Checks
 
 Use `waza tokens compare` to track token usage across PRs and fail if budgets are exceeded:

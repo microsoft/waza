@@ -468,6 +468,39 @@ func TestExpectationsNeedUsableOutput(t *testing.T) {
 	}
 }
 
+func TestBehaviorExpectationsUseTheirOwnEvidence(t *testing.T) {
+	tg := &taskGraders{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxResponseTimeMs: 2}}}
+	ev := trialEvidence{traj: &trajectoryEvidence{}, hasDur: true}
+	out, err := gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.unsupported)
+	require.True(t, out.results["_behavior"].Passed)
+
+	tg.Expectation.MustInclude = []string{"ready"}
+	ev = trialEvidence{traj: &trajectoryEvidence{OutputPresent: true, FinalOutput: "ready"}}
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Len(t, out.unsupported, 1)
+	require.Equal(t, "_behavior", out.unsupported[0].Name)
+	require.Contains(t, out.unsupported[0].Reason, "max_response_time_ms")
+	require.NotContains(t, out.results, "_behavior")
+	require.True(t, out.results["_output_contains"].Passed)
+
+	tg = &taskGraders{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MaxRounds: 1}}}
+	ev = trialEvidence{traj: &trajectoryEvidence{}, usage: &models.UsageStats{InputTokens: 3}}
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Len(t, out.unsupported, 1, "token usage without llm_call_count is not turn evidence")
+	require.Contains(t, out.unsupported[0].Reason, "max_iterations")
+	require.NotContains(t, out.results, "_behavior")
+
+	ev.usage.Turns = 1
+	out, err = gradeTrial(t.Context(), tg, "task", nil, ev, gradeOptions{})
+	require.NoError(t, err)
+	require.Empty(t, out.unsupported)
+	require.True(t, out.results["_behavior"].Passed)
+}
+
 func TestTrajectoryWithoutTextOutputGatesOutputGraders(t *testing.T) {
 	doc := `{"schema_version":"ATIF-v1.8","steps":[
 		{"step_id":1,"source":"user","message":"go"},
@@ -1018,4 +1051,28 @@ func TestReadRegularFileRejectsNonRegular(t *testing.T) {
 	t.Cleanup(func() { _ = root.Close() })
 	_, err = readRegularFile(root, "result.json")
 	require.Error(t, err, "a directory where a file is expected must be rejected")
+}
+
+func TestImportRecordsPromptOnlyFromUserSteps(t *testing.T) {
+	for name, tc := range map[string]struct {
+		steps string
+		want  *string
+	}{
+		"no user step":      {steps: `{"step_id":1,"source":"agent","message":"done"}`},
+		"empty user prompt": {steps: `{"step_id":1,"source":"user","message":""},{"step_id":2,"source":"agent","message":"done"}`, want: new(string)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			job := filepath.Join(t.TempDir(), "job")
+			copyDir(t, fixtureJob, job)
+			paths, err := filepath.Glob(filepath.Join(job, "*", filepath.FromSlash(trajectoryRelPath)))
+			require.NoError(t, err)
+			require.NotEmpty(t, paths)
+			for _, path := range paths {
+				require.NoError(t, os.WriteFile(path, []byte(`{"schema_version":"ATIF-v1.8","steps":[`+tc.steps+`]}`), 0o600))
+			}
+			res := importFixture(t, Options{JobDir: job})
+			// Only the first trial of the fixture ships a trajectory.
+			require.Equal(t, tc.want, findTask(t, res.Outcome, "explain").Runs[0].Prompt)
+		})
+	}
 }

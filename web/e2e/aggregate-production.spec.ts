@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { rejectingCopilotCLIPath } from "./rejecting-copilot-cli";
+import { tripwireChildEnv } from "./rejecting-copilot-cli";
 
 test.describe("Configured production aggregate CLI, server and embedded Lab", () => {
   test.describe.configure({ mode: "serial" });
@@ -16,8 +16,8 @@ test.describe("Configured production aggregate CLI, server and embedded Lab", ()
   let canonical: Buffer;
   let inputs: { manifest_sha256: string; evidence_sha256: string }[];
   let output = "";
-  const env = {
-    ...process.env, COPILOT_CLI_PATH: rejectingCopilotCLIPath, WAZA_NO_UPDATE_CHECK: "1",
+  const extraEnv = {
+    WAZA_NO_UPDATE_CHECK: "1",
     ENABLE_COPILOT_TESTS: "false", ENABLE_COPILOT_SDK_TESTS: "false", ENABLE_LIVE_COPILOT_TESTS: "false",
   };
 
@@ -25,19 +25,21 @@ test.describe("Configured production aggregate CLI, server and embedded Lab", ()
     test.setTimeout(180_000);
     directory = await mkdtemp(join(tmpdir(), "waza-aggregate-production-"));
     fixture = join(directory, "fixture");
-    binary = join(directory, "waza");
+    binary = join(directory, process.platform === "win32" ? "waza.exe" : "waza");
     execFileSync("go", ["test", "-count=1", "-run", "^TestAggregateProductionConfiguredSourceAndBrowserFixture$",
       "./internal/webserver", "-args", `-aggregate-production-fixture-output=${fixture}`], {
-      cwd: resolve(".."), env, timeout: 120_000,
+      cwd: resolve(".."), env: tripwireChildEnv(extraEnv), timeout: 120_000,
     });
-    execFileSync("go", ["build", "-o", binary, "./cmd/waza"], { cwd: resolve(".."), env, timeout: 120_000 });
+    execFileSync("go", ["build", "-o", binary, "./cmd/waza"], {
+      cwd: resolve(".."), env: tripwireChildEnv(extraEnv), timeout: 120_000,
+    });
     inputs = JSON.parse(await readFile(join(fixture, "inputs.json"), "utf8"));
     canonical = await readFile(join(fixture, "canonical.json"));
     expect(inputs).toHaveLength(1);
     const saved = join(directory, "saved-cli.json");
     const cli = spawnSync(binary, ["aggregate", "--store", join(fixture, "results", ".waza-artifacts"),
       "--inputs", join(fixture, "inputs.json"), "-o", saved], {
-      cwd: directory, env: { ...env, WAZA_NO_UPDATE_CHECK: "" }, timeout: 15_000,
+      cwd: directory, env: tripwireChildEnv({ ...extraEnv, WAZA_NO_UPDATE_CHECK: "" }), timeout: 15_000,
     });
     expect(cli.error).toBeUndefined();
     expect(cli.status, cli.stderr.toString()).toBe(0);
@@ -50,7 +52,9 @@ test.describe("Configured production aggregate CLI, server and embedded Lab", ()
     await new Promise<void>((done, reject) => listener.close((error) => error ? reject(error) : done()));
     base = `http://127.0.0.1:${address.port}`;
     server = spawn(binary, ["serve", "--no-browser", "--lab", "--port", String(address.port),
-      "--results-dir", join(fixture, "results")], { cwd: directory, env, stdio: ["ignore", "pipe", "pipe"] });
+      "--results-dir", join(fixture, "results")], {
+      cwd: directory, env: tripwireChildEnv(extraEnv), stdio: ["ignore", "pipe", "pipe"],
+    });
     server.stdout?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     server.stderr?.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     await expect.poll(async () => {

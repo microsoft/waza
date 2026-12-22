@@ -115,6 +115,19 @@ func TestRequirementObservationsRespectScopeAndOperationalUncertainty(t *testing
 	}
 }
 
+func TestRequirementDoesNotAttributeImplicitBehaviorToDeclaredGrader(t *testing.T) {
+	task := &models.TestCase{
+		TestID:       "task",
+		Requirements: []models.Requirement{{ID: "req", Checks: []models.RequirementCheck{{Scope: "task", Grader: "_behavior"}}}},
+		Validators:   []models.ValidatorInline{{Identifier: "_behavior", Kind: models.GraderKindBehavior}},
+	}
+	run := &models.RunResult{Status: models.StatusPassed, Validations: map[string]models.GraderResults{"_behavior": {Passed: true}}}
+	spec := &models.EvalSpec{}
+	require.Equal(t, "grader_recorded_pass", ExplainRequirements(spec, task, run)[0].Checks[0].Observation)
+	task.Expectation.BehaviorRules.MaxRounds = 1
+	require.Equal(t, "unresolved", ExplainRequirements(spec, task, run)[0].Checks[0].Observation)
+}
+
 func TestCheckpointAndUncoveredRequirementObservations(t *testing.T) {
 	task := &models.TestCase{TestID: "task",
 		Requirements: []models.Requirement{

@@ -2,12 +2,19 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { artifactId, repo, verifyRun } = require('./run-source.cjs');
-const { planCheck, publish } = require('./publish-pull.cjs');
+const { planCheck: plan, publish } = require('./publish-pull.cjs');
+const { reviewSha256 } = require('./verdict-v1.cjs');
 const hex = letter => letter.repeat(40);
 const [base, head, target, executed, trusted, root, updated] = [...'abcdef0'].map(hex);
 const dispatcher = '.github/workflows/independent-review-dispatch.yml';
 const producer = '.github/workflows/independent-review-evidence.yml';
-const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 42, base, head, target, run: '56', attempt: '2' };
+const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 42, base, head, target, run: '56', attempt: '2',
+  reviewSha256: reviewSha256('reviewed\n') };
+const { reviewSha256: _digest, ...commits } = source;
+const planCheck = (get, identity, readVerdict, text = 'reviewed\n') => plan(get, identity, readVerdict, reviewed => {
+  assert.deepEqual(reviewed, commits);
+  return text;
+});
 const author = { pr: 42, head, model: 'human', attestation: 9 };
 const user = { login: 'operator', id: 8, type: 'User' };
 const verdict = { version: 1, source, authors: [author],
@@ -74,9 +81,11 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
 });
 test('untrusted source, malformed verdict and a newer PR head cannot pass', async () => {
   const f = fixture(), identity = await f.verify();
-  for (const data of [() => Buffer.from('{'), bytes({ ...verdict, source: { ...source, head: base } })]) {
+  for (const data of [() => Buffer.from('{'), bytes({ ...verdict, source: { ...source, head: base } }), bytes({ ...verdict, source: commits })]) {
     assert.equal((await planCheck(f.get, identity, data)).conclusion, 'failure');
   }
+  assert.equal((await planCheck(f.get, identity, bytes(verdict))).conclusion, 'success');
+  assert.equal((await planCheck(f.get, identity, bytes(verdict), 'reviewed\n{"path":"docs/images/swapped.png"}\n')).conclusion, 'failure');
   for (const [obj, key, bad] of [[f.blobs[2], 'sha', head],
     [f.run.referenced_workflows[0], 'ref', 'refs/heads/feature'], [f.blobs[0], 'sha', head]]) {
     const pinned = obj[key];

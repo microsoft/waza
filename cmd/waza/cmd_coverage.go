@@ -180,12 +180,7 @@ func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, 
 		if _, ok := gradersBySkill[skillName]; !ok {
 			gradersBySkill[skillName] = make(map[string]struct{})
 		}
-		for _, g := range spec.Graders {
-			kind := strings.TrimSpace(string(g.Kind))
-			if kind != "" {
-				gradersBySkill[skillName][kind] = struct{}{}
-			}
-		}
+		addGraderKinds(gradersBySkill[skillName], spec.Graders, tasks)
 	}
 	if len(inspectionFailures) > 0 {
 		sort.Strings(inspectionFailures)
@@ -234,6 +229,22 @@ func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, 
 		report.CoveragePct = float64(report.Covered) * 100 / float64(report.TotalSkills)
 	}
 	return report, nil
+}
+
+func addGraderKinds(kinds map[string]struct{}, evalGraders []models.GraderConfig, tasks []*models.TestCase) {
+	add := func(kind models.GraderKind) {
+		if name := strings.TrimSpace(string(kind)); name != "" {
+			kinds[name] = struct{}{}
+		}
+	}
+	for _, g := range evalGraders {
+		add(g.Kind)
+	}
+	for _, task := range tasks {
+		for _, g := range task.Validators {
+			add(g.Kind)
+		}
+	}
 }
 
 func discoverSkillFiles(root string, discoverPaths []string) (map[string]string, error) {

@@ -317,8 +317,38 @@ visible. Git reads attributes from the empty tree rather than the checkout,
 so no repository content beyond the bound commits and the snapshot script
 whose blob the publisher pins can change the patch bytes; runner state such
 as the Git version is outside that pin. A whole-function patch over 96 KiB
-falls back, with a notice, to the 3-line-context patch; the reviewer rejects
-a patch still over 96 KiB or LFS pointer changes. An incomplete review and a
+falls back, with a notice, to the 3-line-context patch. If that is still over
+96 KiB and the PR changes `package-lock.json`, `npm-shrinkwrap.json` or
+`go.sum`, those files' hunks are replaced by a `waza-lockfile-summary-v1`
+section built from the base and test-merge blobs. Each record is JSON: every
+changed lockfile value, with conventional registry tarball URLs shown as
+their host and integrity truncated. `!` records flag a non-conventional or
+re-hosted resolved URL, missing integrity, an integrity change without a
+version or URL change, a new install script, a file mode change, and a
+changed `go.sum` hash for one module version. A patch still over 96 KiB, or a
+lockfile that cannot be summarized (npm lockfile v1, an unrecognized or
+duplicated `go.sum` line), fails the job with an `Independent review
+oversize` error. That route is to split the PR into a
+[stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
+lane stays limited to CODEOWNERS paths. The published check for that attempt
+still reads "No eligible verdict"; the run link shows the oversize error. The
+reviewer rejects LFS pointer changes. A binary file may change only at a
+regular non-executable path under `docs/images/`, `site/public/images/` or
+`web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
+whose structure parses with nonempty image data and nothing after its end
+marker; any other binary,
+including SVG, symlinks and appended payloads, fails the job. The check does
+not decode pixels: the guarantee is a well-formed raster with nothing
+appended, and valid images can carry arbitrary bytes in ancillary chunks
+anyway, so decoding would add parser surface without strengthening it.
+Allowed images
+are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
+section, one JSON record per file with its path, old and new blob IDs and
+sizes (`null` for an absent side). A PR whose only changes are binary still
+fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
+the complete reviewed text. The publisher rebuilds that text from the bound
+commits and rejects a verdict whose digest differs, so a verdict covers only
+the manifest it reviewed. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
@@ -349,8 +379,14 @@ only parent to be that base. For each member, the PR must still be open,
 non-draft and on `main` at the queued head. Every App check on that head must
 carry a v1 binding for that PR and head, and the newest by attempt start time
 must pass. Its recorded base must be an ancestor of live `main`. Before writing, the publisher repeats the
-evaluation. It writes `success` only if nothing changed, and otherwise
-`failure`. It never overwrites a newer attempt. All reads use `GITHUB_TOKEN`;
+evaluation. It writes `success` if nothing changed, or if the group only shrank
+because earlier members merged: every missing member must be merged at its
+queued head with its merge commit on live `main`, the first evaluation's base
+must still be on `main`, and the remaining members, heads and receipts must be
+unchanged and passing. Any other change writes `failure`. If `main` moves while
+a plan fails, for example because a member merged mid-evaluation, the publisher
+plans again, up to three attempts. It checks for a newer
+attempt again just before writing and never overwrites one. All reads use `GITHUB_TOKEN`;
 the App token only writes the check. The `queue` job in
 `independent-review-publish.yml` runs this publisher.
 
@@ -721,6 +757,14 @@ Site change detection is a short prerequisite job. Site browser validation and
 offline documentation examples then run independently. Dashboard Chromium tests
 use two CI workers at file granularity; serial process-backed suites retain their
 ordering, and all tests still run with zero retries in dashboard CI.
+
+After locked dashboard dependencies are installed, CI parses the Playwright
+sources with TypeScript without executing them. Keep subprocess options
+statically resolvable and use `tripwireChildEnv()` for the child environment.
+Only the dedicated runner startup test may select `startupRejectingChildEnv()`.
+Run `node --test .github/scripts/ci-evidence-runtime-guard.test.cjs` from the
+repository root to check the sources and regression cases. This guard checks
+supported source forms; the hosted `no_launch` tripwire remains the runtime check.
 
 The Docker dashboard build also consumes `examples/runner/unit.json`, the
 captured request imported by Lab selection validation. Keep its explicit

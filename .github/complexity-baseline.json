@@ -549,7 +549,7 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 25
+      "complexity": 23
     },
     {
       "file": "cmd/waza/cmd_coverage.go",
@@ -1839,7 +1839,7 @@
     {
       "file": "internal/evidence/explain.go",
       "function": "resolveResult",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "internal/evidence/manifest.go",
@@ -2439,17 +2439,17 @@
     {
       "file": "internal/harborimport/atif.go",
       "function": "convertTrajectory",
-      "complexity": 34
+      "complexity": 33
     },
     {
       "file": "internal/harborimport/grade.go",
       "function": "gradeTrialResults",
-      "complexity": 24
+      "complexity": 18
     },
     {
       "file": "internal/harborimport/grade.go",
       "function": "hostSupport",
-      "complexity": 20
+      "complexity": 16
     },
     {
       "file": "internal/harborimport/grade.go",
@@ -2470,16 +2470,6 @@
       "file": "internal/harborimport/job.go",
       "function": "loadJob",
       "complexity": 20
-    },
-    {
-      "file": "internal/hooks/hooks.go",
-      "function": "(*Runner).runHook",
-      "complexity": 16
-    },
-    {
-      "file": "internal/hooks/hooks.go",
-      "function": "splitTemplateCommand",
-      "complexity": 34
     },
     {
       "file": "internal/interop/agentv.go",
@@ -3124,7 +3114,7 @@
     {
       "file": "internal/orchestration/tool_events.go",
       "function": "buildToolEvents",
-      "complexity": 20
+      "complexity": 19
     },
     {
       "file": "internal/orchestration/workspace_capture_test.go",

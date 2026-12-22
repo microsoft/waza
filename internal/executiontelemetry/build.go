@@ -153,6 +153,13 @@ func (b *builder) payload(hashKey, lengthKey, value string) []KeyValue {
 	return payloadDigest(b.opts.Policy, hashKey, lengthKey, value)
 }
 
+func promptValue(prompt *string) string {
+	if prompt == nil {
+		return ""
+	}
+	return *prompt
+}
+
 func (b *builder) build() *Bundle {
 	src := b.src
 	identity := *src.Terminal.Identity
@@ -277,7 +284,7 @@ func (b *builder) build() *Bundle {
 		taskAttrs = append(taskAttrs, str(KeyExecutionMode, mode))
 	}
 	if src.Run != nil {
-		taskAttrs = append(taskAttrs, b.payload(KeyPromptSHA256, KeyPromptLength, src.Run.Prompt)...)
+		taskAttrs = append(taskAttrs, b.payload(KeyPromptSHA256, KeyPromptLength, promptValue(src.Run.Prompt))...)
 		taskAttrs = append(taskAttrs, b.payload(KeyCompletionSHA256, KeyCompletionLength, src.Run.FinalOutput)...)
 	}
 	b.addSpan(SpanTask, taskID, taskParent, taskTimes[0], taskTimes[1], taskAttrs, statusFor(src.Terminal.Outcome), nil)

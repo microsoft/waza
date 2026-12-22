@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/scaffold"
+	"github.com/microsoft/waza/internal/wizard"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -498,9 +503,8 @@ func TestNewCommand_EvalYAMLContent(t *testing.T) {
 	assert.Contains(t, content, "name: code-analyzer-eval")
 	assert.Contains(t, content, "skill: code-analyzer")
 
-	// Verify 2 grader types (no behavior — requires real sessions)
 	assert.Contains(t, content, "type: code")
-	assert.Contains(t, content, "type: text")
+	assert.NotContains(t, content, "relevant_content")
 	assert.NotContains(t, content, "type: behavior")
 
 	// Verify default engine is copilot-sdk (not mock)
@@ -536,6 +540,46 @@ func TestNewCommand_WazaYAMLDefaults(t *testing.T) {
 	// Verify .waza.yaml defaults were applied
 	assert.Contains(t, content, "executor: mock")
 	assert.Contains(t, content, "model: claude-sonnet")
+}
+
+func TestNewCommand_FreshScaffoldPassesUnderMock(t *testing.T) {
+	t.Cleanup(resetRunGlobals)
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("defaults:\n  engine: mock\n  model: test\n"), 0o644))
+
+	origDir, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	newCmd := newNewSkillCommand()
+	newCmd.SetOut(&bytes.Buffer{})
+	newCmd.SetArgs([]string{"demo-skill"})
+	require.NoError(t, newCmd.Execute())
+
+	results := filepath.Join(dir, "results.json")
+	runCmd := newRunCommand()
+	runCmd.SetArgs([]string{filepath.Join(dir, "evals", "demo-skill", "eval.yaml"), "--output", results})
+	runCmd.SetOut(io.Discard)
+	runCmd.SetErr(io.Discard)
+	runErr := runCmd.Execute()
+
+	data, err := os.ReadFile(results)
+	require.NoError(t, err)
+	var outcome models.EvaluationOutcome
+	require.NoError(t, json.Unmarshal(data, &outcome))
+	require.Len(t, outcome.TestOutcomes, 3)
+	for _, task := range outcome.TestOutcomes {
+		assert.Equal(t, models.StatusPassed, task.Status, task.DisplayName)
+	}
+	require.NoError(t, runErr)
+
+	report, err := buildCoverageReport(dir, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, []string{"code", "text"}, report.Skills[0].Graders)
+	assert.Equal(t, "✅ Full", report.Skills[0].Coverage)
 }
 
 func TestNewCommand_SkillMDContent(t *testing.T) {
@@ -887,6 +931,92 @@ func TestExtensionExamplesUseSupportedCommands(t *testing.T) {
 			require.True(t, cmd.Runnable(), "extension example must name a runnable command")
 			require.NoError(t, cmd.ParseFlags(args), "extension example must use supported flags")
 			require.NoError(t, cmd.ValidateArgs(cmd.Flags().Args()), "extension example must use supported arguments")
+		})
+	}
+}
+
+func TestNewCommand_RejectsNonSpecNames(t *testing.T) {
+	for _, name := range []string{"Bad Name!", "My-Skill", "my_skill", "-skill", "a--b", strings.Repeat("a", 65)} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			cmd := newNewSkillCommand()
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetArgs([]string{"--", name})
+			require.ErrorContains(t, cmd.Execute(), "Name violates spec rules")
+			assert.NoDirExists(t, name)
+		})
+	}
+}
+
+func TestNewCommand_ExistingSkillWithNonSpecName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n\n# My Skill\n"), 0o644))
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill"})
+	require.NoError(t, cmd.Execute())
+	assert.FileExists(t, filepath.Join(dir, "evals", "My_Skill", "eval.yaml"))
+}
+
+func TestNewCommand_RejectsNonSpecNameBeforeCreatingOutputDir(t *testing.T) {
+	outDir := filepath.Join(t.TempDir(), "new-out")
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill", "--output-dir", outDir})
+	require.ErrorContains(t, cmd.Execute(), "Name violates spec rules")
+	assert.NoDirExists(t, outDir)
+}
+
+func TestNewCommand_ExistingSkillWithNonSpecNameInOutputDir(t *testing.T) {
+	outDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(outDir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outDir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n\n# My Skill\n"), 0o644))
+
+	cmd := newNewSkillCommand()
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetArgs([]string{"My_Skill", "--output-dir", outDir})
+	require.NoError(t, cmd.Execute())
+	assert.FileExists(t, filepath.Join(outDir, "evals", "My_Skill", "eval.yaml"))
+}
+func TestNewSkillWizard_ValidatesEnteredName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", "My_Skill"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", "My_Skill", "SKILL.md"),
+		[]byte("---\nname: My_Skill\ndescription: An existing skill.\n---\n"), 0o644))
+
+	for _, tc := range []struct {
+		names []string
+		want  string
+	}{
+		{[]string{"My_Skill"}, "My_Skill"},
+		{[]string{"Bad_Name", "my-skill"}, "my-skill"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			// The accessible form reads one line per prompt, so feed them one at a time.
+			in, w := io.Pipe()
+			go func() {
+				defer w.Close() //nolint:errcheck // io.PipeWriter.Close always returns nil
+				for _, line := range append(tc.names, "A description.", "", "") {
+					w.Write([]byte(line + "\n")) //nolint:errcheck // the wizard may stop reading early
+					time.Sleep(50 * time.Millisecond)
+				}
+			}()
+			spec, err := wizard.RunSkillWizard(in, out, "", newSkillNameValidator(dir, true))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, spec.Name)
 		})
 	}
 }

@@ -140,6 +140,9 @@ func RenderTimeline(w io.Writer, events []Event) {
 			}
 			fmt.Fprintf(w, "[%s]    %s Grader %s  score=%.2f\n", ts, icon, grader, score)
 
+		case EventRunComplete:
+			fmt.Fprintf(w, "[%s]    %s\n", ts, formatRunComplete(ev.Data))
+
 		case EventTaskComplete:
 			name, _ := ev.Data["task_name"].(string)
 			status, _ := ev.Data["status"].(string)
@@ -199,6 +202,38 @@ func jsonFloat(v any) float64 {
 	case json.Number:
 		f, _ := n.Float64()
 		return f
+	}
+	return 0
+}
+
+func formatRunComplete(data map[string]any) string {
+	runNum := jsonNumber(data["run_number"])
+	prefix := ""
+	if status, _ := data["status"].(string); status != "" {
+		if status == "passed" {
+			prefix = "✓ "
+		} else {
+			prefix = "✗ "
+		}
+	}
+	base := fmt.Sprintf("%sRun %d complete", prefix, runNum)
+	digest, ok := data["session_digest"].(map[string]any)
+	if !ok {
+		return base
+	}
+	tools := jsonNumber(digest["tool_call_count"])
+	if errCount := jsonSliceLen(digest["errors"]); errCount > 0 {
+		return fmt.Sprintf("%s  tools=%d  errors=%d", base, tools, errCount)
+	}
+	return fmt.Sprintf("%s  tools=%d", base, tools)
+}
+
+func jsonSliceLen(v any) int {
+	switch s := v.(type) {
+	case []any:
+		return len(s)
+	case []string:
+		return len(s)
 	}
 	return 0
 }

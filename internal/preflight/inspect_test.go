@@ -220,15 +220,16 @@ func TestInspectHarborRejectsAgentDirectories(t *testing.T) {
 
 func TestInspectExpectationResultNameCollisions(t *testing.T) {
 	for _, tc := range []struct {
-		field, name     string
-		schemaSupported bool
+		field, name, inactive, active string
+		schemaSupported               bool
 	}{
-		{"output_contains", "_output_contains", true},
-		{"output_not_contains", "_output_not_contains", true},
-		{"output_contains_any", "_output_contains_any", false},
+		{"output_contains", "_output_contains", "[]", "['ready']", true},
+		{"output_not_contains", "_output_not_contains", "[]", "['ready']", true},
+		{"output_contains_any", "_output_contains_any", "[]", "['ready']", false},
+		{"behavior", "_behavior", "{}", "{max_iterations: 2}", true},
 	} {
 		for _, scope := range []string{"eval", "task"} {
-			for _, values := range []string{"[]", "['ready']"} {
+			for _, values := range []string{tc.inactive, tc.active} {
 				t.Run(tc.field+"/"+scope+"/"+values, func(t *testing.T) {
 					eval, task := validEval, validTask
 					if scope == "eval" {
@@ -242,12 +243,37 @@ func TestInspectExpectationResultNameCollisions(t *testing.T) {
 					require.True(t, report.Complete)
 					require.Equal(t, !tc.schemaSupported, report.Failed(false), "%+v", report.Diagnostics)
 					require.Equal(t, !tc.schemaSupported, hasDiagnostic(report, "task.schema", Invalid))
-					require.Equal(t, values != "[]", hasDiagnostic(report, "grader.result_collision", Unresolved))
-					require.Equal(t, values != "[]" || !tc.schemaSupported, report.Failed(true), "%+v", report.Diagnostics)
+					require.Equal(t, values == tc.active, hasDiagnostic(report, "grader.result_collision", Unresolved))
+					require.Equal(t, values == tc.active || !tc.schemaSupported, report.Failed(true), "%+v", report.Diagnostics)
 				})
 			}
 		}
 	}
+}
+
+func TestInspectSchemaDiagnosticsNameRedactedLocation(t *testing.T) {
+	eval := strings.Replace(validEval, "metrics:\n  - name: accuracy\n    weight: 1\n    threshold: 0.8\n", "", 1) +
+		"mcp_mocks: [{name: m, tools: {responses: {responses: [{return: 1, match_regex: {SECRET_FIELD: 5}}]}}}]\n"
+	task := strings.Replace(validTask, "inputs:\n", "inputs:\n  environment: {PRIVATE_SETTING: 7, name: 8, \"0\": 9}\n", 1)
+	require.NotEqual(t, validEval, eval)
+	require.NotEqual(t, validTask, task)
+	path, _ := writeSuite(t, eval, task)
+	r := Inspect(path, Options{})
+	var messages []string
+	for _, d := range r.Diagnostics {
+		if d.Code == "eval.schema" || d.Code == "task.schema" {
+			messages = append(messages, d.Message)
+		}
+	}
+	require.ElementsMatch(t, []string{
+		"Eval configuration does not match the embedded schema at /: missing property 'metrics'.",
+		"Eval configuration does not match the embedded schema at /mcp_mocks/0/tools/*/responses/0/match_regex/*: got number, want string.",
+		"Task does not match the embedded schema at /inputs/environment/*: got number, want string.",
+	}, messages)
+	data, err := json.Marshal(r)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "PRIVATE_SETTING")
+	require.NotContains(t, string(data), "SECRET_FIELD")
 }
 
 func TestInspectUnsupportedTaskEnvironment(t *testing.T) {

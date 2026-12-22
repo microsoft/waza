@@ -21,7 +21,7 @@ func (e *RunError) Unwrap() error { return e.err }
 // combined results. Judge settings provide defaults for prompt graders. When a
 // grader cannot be created or run, RunAll stops and returns the results of the
 // graders that already completed (nil when none did) with a *RunError. No result
-// is synthesized for the failing grader, later graders, or expectations.
+// is synthesized for the failing grader or later graders.
 func RunAll(ctx context.Context, specGraders []models.GraderConfig, tc *models.TestCase, gCtx *Context, judgeModel, judgeReasoningEffort string, updateSnapshots bool) (map[string]models.GraderResults, error) {
 	return runAll(ctx, specGraders, tc, gCtx, judgeModel, judgeReasoningEffort, updateSnapshots, Create)
 }
@@ -100,6 +100,11 @@ func ValidatePairwiseGraderNames(specGraders []models.GraderConfig, tc *models.T
 				return err
 			}
 		}
+		if tc.Expectation.BehaviorRules.HasRules() {
+			if err := add("_behavior", false, "expectation-level"); err != nil {
+				return err
+			}
+		}
 		expectations := []struct {
 			name  string
 			count int
@@ -166,6 +171,14 @@ func runAll(ctx context.Context, specGraders []models.GraderConfig, tc *models.T
 	// Evaluate expectation-level text checks (MustInclude, MustExclude, MayInclude)
 	for k, v := range evaluateExpectations(tc, gCtx) {
 		results[k] = v
+	}
+	if rules := tc.Expectation.BehaviorRules; rules.HasRules() {
+		result, err := evaluateBehaviorExpectation(ctx, rules, gCtx)
+		if err != nil {
+			return completedResults(results), &RunError{Kind: models.GraderKindBehavior, err: fmt.Errorf("failed to run grader _behavior: %w", err)}
+		}
+		result.Weight = 1
+		results[result.Name] = *result
 	}
 
 	return results, nil
@@ -263,6 +276,20 @@ func evaluateExpectations(tc *models.TestCase, gCtx *Context) map[string]models.
 	}
 
 	return results
+}
+
+func evaluateBehaviorExpectation(ctx context.Context, rules models.BehaviorRules, gCtx *Context) (*models.GraderResults, error) {
+	bg := &behaviorGrader{
+		name:            "_behavior",
+		maxToolCalls:    rules.MaxToolInvocations,
+		maxIterations:   rules.MaxRounds,
+		maxTokens:       rules.MaxTokens,
+		requiredTools:   rules.MustUseTool,
+		forbiddenTools:  rules.ForbidTool,
+		maxDurationMS:   rules.MaxResponseTimeMs,
+		requireEvidence: true,
+	}
+	return bg.Grade(ctx, gCtx)
 }
 
 func boolToFloat(b bool) float64 {

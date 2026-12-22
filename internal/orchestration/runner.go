@@ -937,11 +937,13 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 			return nil, fmt.Errorf("baseline mismatch: task %q present in skills-enabled but not baseline", testID)
 		}
 
+		_, pairwise := r.pairwiseTaskIDs[testID]
 		withTo.SkillImpact = computeSkillImpact(withTo, withoutTo)
-		if _, pairwise := r.pairwiseTaskIDs[testID]; pairwise {
+		withTo.SkillImpact.Trials = pairSkillImpactTrials(withTo, withoutTo, r.cfg.Spec().Config.TrialsPerTask, pairwise)
+		if pairwise {
 			summary := summarizePairwiseJudgments(withTo)
 			if summary == nil {
-				if hasOperationalError(withTo) {
+				if withTo.HasOperationalError() {
 					continue
 				}
 				return nil, fmt.Errorf("expected pairwise grader result missing for task %q", testID)
@@ -964,18 +966,6 @@ func (r *EvalRunner) mergeBaselineOutcomes(
 	withSkills.IsBaseline = true
 	withSkills.BaselineOutcome = withoutSkills
 	return withSkills, nil
-}
-
-func hasOperationalError(outcome *models.TestOutcome) bool {
-	if outcome.Status == models.StatusError {
-		return true
-	}
-	for _, run := range outcome.Runs {
-		if run.Status == models.StatusError {
-			return true
-		}
-	}
-	return false
 }
 
 // computeSkillImpact calculates per-task impact metric
@@ -1474,7 +1464,7 @@ func (r *EvalRunner) runTest(ctx context.Context, tc *models.TestCase, testNum, 
 		r.recordOperationalCause(err)
 		outcome := r.buildTestOutcome(tc, []models.RunResult{{
 			RunNumber: 1,
-			Prompt:    tc.Stimulus.Message,
+			Prompt:    utils.Ptr(tc.Stimulus.Message),
 			Status:    models.StatusError,
 			ErrorMsg:  err.Error(),
 		}})
@@ -1845,7 +1835,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if err != nil {
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     tc.Stimulus.Message,
+			Prompt:     utils.Ptr(tc.Stimulus.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -1872,7 +1862,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if err != nil {
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     req.Message,
+			Prompt:     utils.Ptr(req.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -1909,7 +1899,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}
 		return returnWithArtifacts(models.RunResult{
 			RunNumber:  runNum,
-			Prompt:     req.Message,
+			Prompt:     utils.Ptr(req.Message),
 			Status:     models.StatusError,
 			DurationMs: time.Since(startTime).Milliseconds(),
 			ErrorMsg:   err.Error(),
@@ -2019,7 +2009,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 	if resp.WorkspaceCaptureError == "" && models.UsesJudgeEvidence(r.cfg.Spec().Graders, tc) {
 		selection, selectionErr := judgeevidence.Selection(r.cfg.Spec().Graders, tc)
 		if selectionErr != nil {
-			return returnWithArtifacts(models.RunResult{RunNumber: runNum, Prompt: req.Message,
+			return returnWithArtifacts(models.RunResult{RunNumber: runNum, Prompt: utils.Ptr(req.Message),
 				Status: models.StatusError, ErrorMsg: selectionErr.Error()}, selectionErr)
 		}
 		origin, originErr := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: r.evalRunID, Task: tc,
@@ -2067,7 +2057,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 			message, cause := gradingFailureWithExecution(resp, err)
 			return returnWithArtifacts(models.RunResult{
 				RunNumber:  runNum,
-				Prompt:     req.Message,
+				Prompt:     utils.Ptr(req.Message),
 				Status:     models.StatusError,
 				DurationMs: time.Since(startTime).Milliseconds(),
 				ErrorMsg:   message,
@@ -2133,7 +2123,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 
 	run := models.RunResult{
 		RunNumber:          runNum,
-		Prompt:             req.Message,
+		Prompt:             utils.Ptr(req.Message),
 		Status:             status,
 		DurationMs:         resp.DurationMs,
 		Validations:        gradersResults,
@@ -3454,6 +3444,7 @@ func (r *EvalRunner) buildGraderContext(tc *models.TestCase, resp *execution.Exe
 		OutputPresent:      candidateOutputPresent(resp, nil),
 		Outcome:            make(map[string]any),
 		DurationMS:         resp.DurationMs,
+		DurationPresent:    true,
 		Metadata:           make(map[string]any),
 		WorkspaceDir:       resp.WorkspaceDir,
 		WorkspaceFiles:     resp.WorkspaceFiles,

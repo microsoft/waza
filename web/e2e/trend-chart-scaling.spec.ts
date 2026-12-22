@@ -133,3 +133,92 @@ for (const count of [1, 5000]) {
     expect(pixel).toEqual([59, 130, 246, 255]);
   });
 }
+
+test("y-axis clamps pass rate to 0%–100% and avoids duplicate or negative ticks on constant tokens", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, (index) => index * 50).map((run) => ({
+    ...run,
+    tokens: 22_200,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const passRateChart = page.getByTestId("trend-points").nth(0).locator("xpath=..");
+  await expect(passRateChart).toBeVisible();
+  const passRateTicks = await passRateChart.locator("g > text").allTextContents();
+  expect(passRateTicks).toHaveLength(5);
+  expect(passRateTicks[0]).toBe("0%");
+  expect(passRateTicks[passRateTicks.length - 1]).toBe("100%");
+  for (const tick of passRateTicks) {
+    expect(tick).not.toContain("-");
+  }
+
+  const tokensChart = page.getByTestId("trend-points").nth(1).locator("xpath=..");
+  await expect(tokensChart).toBeVisible();
+  const tokenTicks = await tokensChart.locator("g > text").allTextContents();
+  expect(tokenTicks).toHaveLength(5);
+  expect(new Set(tokenTicks).size).toBe(5);
+  for (const tick of tokenTicks) {
+    expect(tick).not.toContain("-");
+  }
+});
+
+test("constant 1,000 tokens, all-zero duration, and constant credits have unique non-negative ticks", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, () => 50).map((run) => ({
+    ...run,
+    tokens: 1_000,
+    aiCredits: 2.5,
+    duration: 0,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const charts = page.getByTestId("trend-points");
+  await expect(charts).toHaveCount(4);
+
+  for (const index of [1, 2, 3]) {
+    const chart = charts.nth(index).locator("xpath=..");
+    await expect(chart).toBeVisible();
+    const ticks = await chart.locator("g > text").allTextContents();
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(ticks).size).toBe(ticks.length);
+    for (const tick of ticks) {
+      expect(tick).not.toContain("-");
+    }
+  }
+});
+
+test("constant sub-second duration has distinct ticks and stays centered", async ({
+  page,
+}) => {
+  const runs = makeRuns(3, () => 50).map((run) => ({
+    ...run,
+    duration: 0.5,
+  }));
+  await mockRuns(page, runs);
+  await page.goto("/#/trends");
+
+  const durationChart = page.getByTestId("trend-points").nth(3).locator("xpath=..");
+  await expect(durationChart).toBeVisible();
+  const durationTicks = await durationChart.locator("g > text").allTextContents();
+  expect(durationTicks.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(durationTicks).size).toBe(durationTicks.length);
+  for (const tick of durationTicks) {
+    expect(tick).not.toContain("-");
+  }
+
+  // The plot spans y=20 (top) to y=168 (baseline); a constant series must stay
+  // in the middle half rather than being pushed toward the baseline.
+  const path = await page.getByTestId("trend-points").nth(3).getAttribute("d");
+  const ys = [...(path ?? "").matchAll(/[ML] [\d.]+ ([\d.]+)/g)].map((m) =>
+    Number(m[1]),
+  );
+  expect(ys).toHaveLength(3);
+  for (const y of ys) {
+    expect(y).toBeGreaterThan(20 + 148 * 0.25);
+    expect(y).toBeLessThan(20 + 148 * 0.75);
+  }
+});

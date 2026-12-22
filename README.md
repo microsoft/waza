@@ -863,7 +863,7 @@ waza init my-project --no-skill
 
 ### `waza new skill <skill-name>`
 
-Create a new skill with scaffolded structure and evaluation suite. Detects workspace context and adapts output. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases.
+Create a new skill with scaffolded structure and evaluation suite. Detects workspace context and adapts output. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases. New skill names must be at most 64 characters of lowercase letters, digits, and single hyphens, with no leading or trailing hyphen; existing skills with a `SKILL.md` keep their names.
 
 | Flag | Short | Description |
 |------|-------|-------------|
@@ -988,7 +988,7 @@ waza new eval code-explainer --output evals/custom-code-explainer/eval.yaml
 
 ### `waza new task from-prompt <prompt> <task-path>`
 
-Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills).
+Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
 | Flag | Description |
 |------|-------------|
@@ -1020,10 +1020,10 @@ Run an evaluation benchmark from a spec file.
 | `--context-dir <dir>` | | Fixture directory (default: `./fixtures` relative to spec) |
 | `--workspace-root <dir>` | | Parent directory for private task workspaces. Relative paths resolve from the caller's current directory. `WAZA_WORKSPACE_ROOT` supplies the default when the flag is omitted; an explicit empty flag uses the OS temp directory. |
 | `--engine <name>` | | Override executor: `copilot-sdk`, `mock`, or `harbor` |
-| `--output <file>` | `-o` | Save results to JSON |
+| `--output <file>` | `-o` | Save results to JSON (missing parent directories are created) |
 | `--output-dir <dir>` | | Directory for structured output; each run creates a UTC-timestamped subdirectory of `<dir>`. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | Detailed progress output |
-| `--transcript-dir <dir>` | | Save per-task transcript JSON files |
+| `--transcript-dir <dir>` | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--task <glob>` | | Filter tasks by name/ID pattern (repeatable) |
 | `--parallel` | | Run tasks concurrently |
 | `--workers <n>` | | Concurrent workers (default: auto, requires `--parallel`) |
@@ -1033,7 +1033,7 @@ Run an evaluation benchmark from a spec file.
 | `--cache` | | Enable result caching to speed up repeated runs |
 | `--no-cache` | | Explicitly disable result caching |
 | `--cache-dir <dir>` | | Cache directory (default: `.waza-cache`) |
-| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable) |
+| `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable; missing parent directories are created) |
 | `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores |
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
@@ -1189,6 +1189,8 @@ release policy, `gate` also lists tasks that regressed from passed in every
 output format (`--on-task-regression allow|warn|fail`, default `allow`) and
 reports when the baseline and current results differ in eval name, skill,
 model or trials per task (`--on-incomparable allow|warn|fail`, default `warn`).
+Use `--require-complete` to reject operational errors, incomplete execution,
+or unavailable trial coverage in the candidate even when its pass rate holds.
 Policy metadata in
 an ordinary results file is **not** enforcement; older executables reject the
 new flags. Use `waza compare-plan` to bind an explicit design to inspected
@@ -1357,7 +1359,7 @@ waza migrate results.json
 
 Generate a skill-to-eval coverage grid showing which skills are fully covered, partially covered, or missing evals.
 
-**Note**: Full coverage requires at least one active task discovered through `tasks:` or selected through `tasks_from:`, plus 2+ grader types. Unmatched task patterns and empty CSV selections count as zero tasks. The coverage percentage reflects only fully covered skills.
+**Note**: Full coverage requires at least one active task discovered through `tasks:` or selected through `tasks_from:`, plus 2+ grader types across the eval and its selected tasks. Unmatched task patterns and empty CSV selections count as zero tasks. The coverage percentage reflects only fully covered skills.
 
 | Flag | Short | Description |
 |------|-------|-------------|
@@ -1438,7 +1440,7 @@ waza models --json
 
 ### `waza cache clear`
 
-Clear all cached evaluation results to force re-execution on the next run.
+Clear cached evaluation results to force re-execution. `waza cache clear` validates and removes regular cache `.json` files up to 16 MiB each, then removes the directory only if empty. A refused entry is left in place, but earlier validated entries may already have been removed. Do not clear the cache while another process is updating it.
 
 | Flag | Description |
 |------|-------------|
@@ -1836,6 +1838,8 @@ Dashboard evaluation-level token and request totals, along with legacy cost API 
 
 A run total is unavailable if any contributing session lacks final credits, and each model total is unavailable if its contributing credits or model attribution are incomplete. Reporting uses the pinned Go SDK's typed API; legacy artifacts and runtimes without metrics show `—` instead of an estimate. The KPI averages only complete reporting runs; trends visibly count unavailable runs. Display preserves up to nine fractional digits, and CSV preserves the numeric API value (empty when unavailable). Estimated USD is not shown on primary dashboard billing surfaces; legacy cost fields remain in the API for compatibility.
 
+Dashboard CSV exports also keep unrounded durations in seconds and numeric pass rates and scores instead of rounded percentages. Run-detail filenames include the full run ID.
+
 Storage-backed dashboard listings preserve outcome usage rather than relying on metadata-only summaries. Azure Blob listings use known blob paths and bounded concurrent downloads, avoiding a repeated container scan for each run; storage errors surface explicitly instead of yielding partial billing summaries.
 
 For detailed documentation on the dashboard and result visualization, see [docs/GUIDE.md](docs/GUIDE.md).
@@ -2047,6 +2051,8 @@ Render a session timeline from an NDJSON event log.
 ```bash
 waza session view session-2025-06-15.ndjson
 ```
+
+`run_complete` events are rendered as `✓ Run <n> complete  tools=<count>` (or `✗` for non-passing statuses, with `errors=<count>` appended when errors are present). Older logs that omit `status` omit the status icon (`Run <n> complete`).
 
 ## Cloud Storage
 
@@ -2828,11 +2834,13 @@ hooks:
 
 Hook commands support `{{.Vars.key}}` for user-defined values from the eval's
 top-level `inputs` section. Waza splits the configured command into process
-arguments, then renders each argument before starting the hook. A standalone
-placeholder remains one argument when its value contains whitespace or is
-empty. An invalid template or missing key fails that hook instead of passing
-the placeholder literally. Waza does not invoke a shell implicitly; use an
-explicit shell command when shell syntax is required.
+arguments—honoring single and double quotes (with `\"` and `\\` escapes inside
+double quotes)—then renders each argument before starting the hook. An
+unterminated quote fails the hook. A standalone placeholder remains one
+argument when its value contains whitespace or is empty. An invalid template
+or missing key fails that hook instead of passing the placeholder literally.
+Waza does not invoke a shell implicitly; use an explicit shell command when
+shell syntax is required.
 
 An empty rendered executable is rejected even when `error_on_fail` is false.
 When hooks are configured, both hook configuration and eval inputs participate

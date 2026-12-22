@@ -45,7 +45,9 @@ description: >
 
 // RunSkillWizard runs an interactive huh form to collect skill metadata.
 // If initialName is non-empty, it pre-populates the name field.
-func RunSkillWizard(in io.Reader, out io.Writer, initialName string) (*SkillSpec, error) {
+// validateName checks the entered name; the caller decides which names are
+// acceptable, e.g. existing skills that predate the current naming rules.
+func RunSkillWizard(in io.Reader, out io.Writer, initialName string, validateName func(string) error) (*SkillSpec, error) {
 	var (
 		name            = initialName
 		description     string
@@ -61,7 +63,7 @@ func RunSkillWizard(in io.Reader, out io.Writer, initialName string) (*SkillSpec
 				Placeholder("my-skill").
 				Value(&name).
 				Validate(func(s string) error {
-					return scaffold.ValidateName(strings.TrimSpace(s))
+					return validateName(strings.TrimSpace(s))
 				}),
 			huh.NewInput().
 				Title("Description").

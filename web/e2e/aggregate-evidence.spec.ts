@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { tripwireChildEnv } from "./rejecting-copilot-cli";
 
 interface Fixture {
   inputs: { manifest_sha256: string; evidence_sha256?: string }[];
@@ -22,7 +23,7 @@ test.describe("Aggregate evidence states and lineage", () => {
     const output = join(directory, "evidence.json");
     execFileSync("go", ["test", "-count=1", "-run", "^TestEvidenceStatesLabFixture$",
       "./internal/manifestaggregate", "-args", "-aggregate-evidence-fixture-output", output], {
-      cwd: resolve(".."), timeout: 120_000,
+      cwd: resolve(".."), env: tripwireChildEnv(), timeout: 120_000,
     });
     fixture = JSON.parse(await readFile(output, "utf8"));
     // A private optimizer cache keeps this config from re-optimizing the

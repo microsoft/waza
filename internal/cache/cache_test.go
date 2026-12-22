@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -604,6 +606,11 @@ func TestHasNonDeterministicTaskGraders(t *testing.T) {
 			task:     &models.TestCase{Checkpoints: []models.Checkpoint{{Graders: []models.ValidatorInline{{Kind: models.GraderKindBehavior}}}}},
 			expected: true,
 		},
+		{
+			name:     "expected behavior rules",
+			task:     &models.TestCase{Expectation: models.TaskExpectation{BehaviorRules: models.BehaviorRules{MustUseTool: []string{"grep"}}}},
+			expected: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -822,8 +829,22 @@ func TestCache_Clear_SafetyChecks(t *testing.T) {
 		cacheDir := t.TempDir()
 		c := New(cacheDir)
 
-		// Add cache files
-		outcome := &models.TestOutcome{TestID: "test", Status: models.StatusPassed}
+		var args any = "dynamic tool input"
+		for range 70 {
+			args = map[string]any{"nested": args}
+		}
+		var event models.TranscriptEvent
+		require.NoError(t, json.Unmarshal([]byte(`{"type":"tool.execution_complete","tool_call_id":"call","success":true,"tool_result":{"content":"ok","contents":[{"type":"text","text":"ok"}]}}`), &event))
+		outcome := &models.TestOutcome{
+			TestID: "test",
+			Status: models.StatusPassed,
+			Runs: []models.RunResult{{
+				RunNumber:  1,
+				Status:     models.StatusPassed,
+				Transcript: []models.TranscriptEvent{event},
+				ToolEvents: []models.ToolEvent{{Args: args}},
+			}},
+		}
 		require.NoError(t, c.Put("key1", outcome))
 		require.NoError(t, c.Put("key2", outcome))
 
@@ -848,6 +869,137 @@ func TestCache_Clear_SafetyChecks(t *testing.T) {
 		_, err = os.Stat(cacheDir)
 		assert.True(t, os.IsNotExist(err))
 	})
+
+	t.Run("refuses to clear directory with arbitrary user json files", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		c := New(cacheDir)
+
+		baseline := filepath.Join(cacheDir, "baseline.json")
+		important := filepath.Join(cacheDir, "important.json")
+		require.NoError(t, os.WriteFile(baseline, []byte(`{"a":1}`), 0644))
+		require.NoError(t, os.WriteFile(important, []byte(`{"b":2}`), 0644))
+
+		err := c.Clear()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-cache")
+
+		// Directory and user files must still exist
+		_, err = os.Stat(baseline)
+		assert.NoError(t, err)
+		_, err = os.Stat(important)
+		assert.NoError(t, err)
+	})
+
+	for _, tt := range []struct{ name, data string }{
+		{"evaluation result", `{"eval_name":"my-eval","test_outcomes":[]}`},
+		{"user data", `{"note":"keep"}`},
+		{"invalid JSON", `not json`},
+		{"duplicate outcome key", `{"test_id":"keep","test_id":"test","status":"passed"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(dir)
+			require.NoError(t, c.Put("key1", &models.TestOutcome{TestID: "test", Status: models.StatusPassed}))
+			path := filepath.Join(dir, "notes.json")
+			require.NoError(t, os.WriteFile(path, []byte(tt.data), 0o600))
+			requireCacheClearKeeps(t, path, tt.data)
+			_, cached := c.Get("key1")
+			require.False(t, cached, "validated entries encountered before the refusal are removed")
+		})
+	}
+}
+
+func TestCache_ClearKeepsLateEntries(t *testing.T) {
+	for _, name := range []string{"notes.json", filepath.Join("subdir", "notes.json")} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			c := New(dir)
+			require.NoError(t, c.Put("key1", &models.TestOutcome{TestID: "test", Status: models.StatusPassed}))
+			const data = "keep this user data"
+			err := c.clear(func(root *os.Root) error {
+				if err := removeClearEntries(root); err != nil {
+					return err
+				}
+				require.NoFileExists(t, c.cachePath("key1"))
+				require.NoError(t, root.MkdirAll(filepath.Dir(name), 0o700))
+				return root.WriteFile(name, []byte(data), 0o600)
+			})
+			var pathErr *os.PathError
+			require.ErrorAs(t, err, &pathErr)
+			require.Equal(t, dir, pathErr.Path)
+			saved, err := os.ReadFile(filepath.Join(dir, name))
+			require.NoError(t, err)
+			require.Equal(t, data, string(saved))
+		})
+	}
+}
+
+func TestCache_ClearRejectsNestedUnknownFields(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		runs string
+	}{
+		{"run", `[{"note":"keep this user data"}]`},
+		{"transcript", `[{"transcript":[{"type":"user.message","note":"keep this user data"}]}]`},
+		{"sdk tool result", `[{"transcript":[{"type":"tool.execution_complete","tool_result":{"contents":[{"type":"text","text":"ok","note":"keep this user data"}]}}]}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "notes.json")
+			data := `{"test_id":"test","status":"passed","runs":` + tt.runs + `}`
+			var legacy models.TestOutcome
+			require.NoError(t, json.Unmarshal([]byte(data), &legacy))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			requireCacheClearKeeps(t, path, data)
+		})
+	}
+}
+
+func TestCache_ClearRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "notes.json")
+	const data = `{"test_id":"test","status":"passed"}`
+	require.NoError(t, os.WriteFile(target, []byte(data), 0o600))
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+
+	requireCacheClearKeeps(t, target, data)
+	linkTarget, err := os.Readlink(link)
+	require.NoError(t, err)
+	require.Equal(t, target, linkTarget)
+}
+
+func TestCache_ClearEntrySizeLimit(t *testing.T) {
+	const entry = `{"test_id":"test","status":"passed"}`
+	const limit = 16 << 20
+	for _, size := range []int{limit, limit + 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "entry.json")
+			data := entry + strings.Repeat(" ", size-len(entry))
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+
+			if size == limit {
+				require.NoError(t, New(dir).Clear())
+				require.NoDirExists(t, dir)
+				return
+			}
+			requireCacheClearKeeps(t, path, data)
+		})
+	}
+}
+
+func requireCacheClearKeeps(t *testing.T, path, data string) {
+	t.Helper()
+	require.ErrorContains(t, New(filepath.Dir(path)).Clear(), "non-cache JSON file")
+	saved, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, string(saved) == data, "contents changed: %s", path)
 }
 
 func TestCache_ConcurrentOperations(t *testing.T) {

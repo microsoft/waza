@@ -71,7 +71,7 @@ func TestEvalYAML(t *testing.T) {
 	assert.Contains(t, content, "executor: copilot-sdk")
 	assert.Contains(t, content, "model: claude-sonnet-4.6")
 	assert.Contains(t, content, "type: code")
-	assert.Contains(t, content, "type: text")
+	assert.NotContains(t, content, "relevant_content")
 	assert.Contains(t, content, `"tasks/*.yaml"`)
 }
 
@@ -99,6 +99,9 @@ func TestTaskFiles(t *testing.T) {
 	assert.Contains(t, tasks["basic-usage.yaml"], "id: basic-usage-001")
 	assert.Contains(t, tasks["basic-usage.yaml"], `prompt: "Read sample.py and explain the function it contains."`)
 	assert.Contains(t, tasks["basic-usage.yaml"], "path: sample.py")
+	assert.Contains(t, tasks["basic-usage.yaml"], "name: relevant_content")
+	assert.NotContains(t, tasks["edge-case.yaml"], "relevant_content")
+	assert.NotContains(t, tasks["should-not-trigger.yaml"], "relevant_content")
 	assert.Contains(t, tasks["edge-case.yaml"], "id: edge-case-001")
 	assert.Contains(t, tasks["should-not-trigger.yaml"], "id: should-not-trigger-001")
 }

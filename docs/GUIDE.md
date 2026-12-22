@@ -32,7 +32,9 @@ Waza helps you:
 - **Gate CI on regressions** with `waza gate`: it reports the aggregate pass
   rate, golden tasks, and each task that went from passed to not passed
   (`--on-task-regression`), and warns when the two results files come from a
-  different eval, skill, model or trial count (`--on-incomparable`). See
+  different eval, skill, model or trial count (`--on-incomparable`). Opt in
+  with `--require-complete` to reject candidate execution errors, incomplete
+  runs or unverifiable trial coverage. See
   [the CLI reference](https://microsoft.github.io/waza/reference/cli/#waza-gate).
 - **Select fixed-design release assessment explicitly** with `compare` or `gate`
   using `--release-policy` and `--collection-dir`; historical results do not
@@ -714,7 +716,7 @@ waza init my-skills --no-skill
 
 ### `waza new skill [skill-name]`
 
-Create a new skill with its evaluation suite. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases.
+Create a new skill with its evaluation suite. In interactive mode, the wizard collects spec-aligned metadata: name, description, trigger phrases, and anti-trigger phrases. New skill names must be at most 64 characters of lowercase letters, digits, and single hyphens, with no leading or trailing hyphen; existing skills with a `SKILL.md` keep their names.
 
 **Flags:**
 - `--template, -t` — Template pack (coming soon)
@@ -770,6 +772,8 @@ The generated task includes inferred validators based on:
 - Assistant response content
 - Tool usage sequence
 - Skill invocation events
+
+Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
 **Flags:**
 - `--model` — Model used for recording (default: `claude-sonnet-4.5`)
@@ -855,7 +859,7 @@ See the [migration guide](RUNNER_COMPATIBILITY_MIGRATION.md) and
 **Flags:**
 - `--context-dir` — Fixtures directory (default: `./fixtures`)
 - `--workspace-root <dir>` — Parent directory for private task workspaces (relative to the caller's current directory); defaults from `WAZA_WORKSPACE_ROOT`, then the OS temp directory. Keep it outside fixtures and active skill or agent discovery directories, including the current working directory when skills are enabled. An explicit `--workspace-root ""` overrides the environment.
-- `--output, -o` — Save results JSON
+- `--output, -o` — Save results JSON (missing parent directories are created)
 - `--verbose, -v` — Detailed progress output
 - `--parallel` — Run tasks concurrently
 - `--workers <n>` — Number of concurrent workers (default: auto)
@@ -909,6 +913,7 @@ waza run evals/code-explainer/eval.yaml -o results.json
 
 Use `waza run eval.yaml --output results.json --reporter junit:results.xml`
 to save JSON and JUnit XML, including when a completed evaluation fails grading.
+Missing parent directories for `--output` and `--reporter junit:<path>` are created automatically.
 The command retains its nonzero exit status; if writing the report also fails,
 the returned error includes both the grading failure and the write error.
 

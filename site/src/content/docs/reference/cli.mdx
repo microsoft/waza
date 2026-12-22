@@ -289,7 +289,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--context-dir` | | string | `./fixtures` | Fixtures directory path |
 | `--workspace-root` | | string | OS temp directory | Parent for private task workspaces; `WAZA_WORKSPACE_ROOT` applies when the flag is omitted. Explicit `""` restores the OS temp directory. |
 | `--engine` | | string | eval executor | Override with `copilot-sdk`, `mock`, or `harbor` |
-| `--output` | `-o` | string | | Save results JSON to file |
+| `--output` | `-o` | string | | Save results JSON to file (missing parent directories are created) |
 | `--runner-compat` | | bool | false | Added in v0.40.0: route one compatible inline mock/text suite through runner 1.0, retaining local results and exits; unsupported mappings/flags fail. |
 | `--output-dir` | | string | | Directory for structured output; each run creates a UTC-timestamped subdirectory of the specified directory. Mutually exclusive with `--output`. |
 | `--verbose` | `-v` | bool | false | Detailed progress output |
@@ -303,8 +303,8 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--cache` | | bool | false | Enable result caching |
 | `--cache-dir` | | string | `.waza-cache` | Cache directory path |
 | `--format` | | string | `default` | Output format: `default`, `github-comment` |
-| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable) |
-| `--baseline` | | bool | false | A/B testing mode — runs each task twice (baseline with all skills explicitly disabled, including task-level `skill_directories` and ambient discovery; then with skills = normal) and computes improvement scores. Isolates skill loading only; model outputs can still vary between passes |
+| `--reporter` | | string[] | | Output reporters: `json`, `junit:<path>` (repeatable; missing parent directories are created) |
+| `--baseline` | | bool | false | A/B testing mode — runs each task twice (baseline with all skills explicitly disabled, including task-level `skill_directories` and ambient discovery; then with skills = normal) and computes improvement scores. Isolates skill loading only; model outputs can still vary between passes. With `--trials N`, run N of each arm is paired; see [Repeated baseline trials](#repeated-baseline-trials) |
 | `--update-snapshots` | | bool | false | Update or create `diff` grader snapshot files to match current workspace output |
 | `--discover` | | bool | false | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | bool | false | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
@@ -316,7 +316,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--interpret` | | bool | false | Print optional interpretation with per-trial scoped requirement observations/evidence metadata when present; legacy no-metadata text is unchanged and malformed evidence is withheld. |
 | `--skip-graders` | | bool | false | Skip grading (execution only); grade later with `waza grade` |
 | `--no-skills` | | bool | false | Disable all skill loading; scenario required skills cannot be satisfied |
-| `--transcript-dir` | | string | | Save per-task transcript JSON files |
+| `--transcript-dir` | | string | | Save per-task transcript JSON files; with several trials, each trial's events, output, validations and session are under `trials` |
 | `--no-cache` | | bool | false | Explicitly disable result caching |
 | `--keep-workspace` | | bool | false | Preserve temp workspaces after execution for debugging |
 | `--auto-file-issue` | | bool | false | Auto-file or update a GitHub issue for failing runs (requires `gh` and `GITHUB_REPOSITORY`) |
@@ -570,6 +570,11 @@ Create a new skill. In interactive mode, the wizard collects spec-aligned metada
 waza new skill [skill-name]
 ```
 
+A new skill name must follow the [agentskills.io](https://agentskills.io/specification)
+rule that `waza check` enforces: at most 64 characters, lowercase letters, digits
+and single hyphens, with no leading or trailing hyphen. Skills that already have a
+`SKILL.md` are not rejected for this.
+
 ### Modes
 
 **Project mode** (inside a `skills/` directory):
@@ -717,6 +722,10 @@ Task generation consumes the events returned by the completed execution; it
 does not require a separate home-directory session `events.jsonl`. The prompt,
 tool/skill observations and response expectations come from that execution.
 Recording still requires Copilot authentication and can incur model charges.
+Generated `tool_constraint` validators normalize recorded paths inside the
+temporary recording workspace to relative `path_pattern` regexes that match whole
+path components with portable `[/\\]` separators, and omit `path_pattern`
+when a tool targets the workspace root.
 
 ```bash
 waza new task from-prompt <prompt> <task-path>
@@ -1089,6 +1098,7 @@ waza gate --baseline baseline.json --current results.json [flags]
 | `--on-removed-tasks` | `warn` | Policy when baseline has tasks not in current: `allow`, `warn`, `fail`. |
 | `--on-task-regression` | `allow` | Policy when a task passed in the baseline and did not pass in current: `allow`, `warn`, `fail`. Regressed tasks are listed under every policy. |
 | `--on-incomparable` | `warn` | Policy when `eval_name`, `skill`, `model_id` or `runs_per_test` differ between the two files: `allow` (skip the check), `warn`, `fail`. |
+| `--require-complete` | `false` | Reject operational errors, incomplete execution, or unavailable trial coverage in the candidate. Ordinary gates only. |
 | `--format` | `human` | Output format: `human`, `json`, `markdown`, `github-actions`. |
 | `--release-policy` | _(off)_ | Explicit independently versioned fixed-design policy assessment; selected nonpass exits `1`. |
 | `--collection-dir` | _(unset)_ | New paired collection, required with `--release-policy`; no historical adoption or resume. |
@@ -1100,7 +1110,7 @@ waza gate --baseline baseline.json --current results.json [flags]
 | `--baseline-accept-review-source`, `--candidate-accept-review-source` | _(unset)_ | Explicit per-arm acceptance of each supplied current review source, not authenticated human review. |
 
 The default exit matrix below is unchanged. Explicit policy mode cannot be
-combined with legacy baseline/current/threshold/golden/task-set flags. It emits
+combined with ordinary baseline/current/threshold/golden/task-set/completeness flags. It emits
 separate compatibility, completeness, assurance, golden, billing, statistical
 and operational states. Missing required golden evidence, unavailable final
 billing, missing assurance and an inconclusive comparison are not the same
@@ -1122,13 +1132,28 @@ paid validation is selected; old executables reject new command/unknown flags.
 | Code | Meaning |
 |------|---------|
 | `0` | Pass — within thresholds and policies. |
-| `1` | Regression — success rate dropped beyond `--max-regression-pct`, or a task-set, `--on-task-regression` or `--on-incomparable` policy set to `fail` triggered. The JSON `outcome` is `regression`, `task_regression` or `incomparable`. |
+| `1` | Regression (`regression`, `task_regression` or `incomparable`) or candidate execution rejected by `--require-complete`. |
 | `2` | Golden failure — at least one task marked `golden: true` did not pass in `--current`. Takes precedence over regression. |
 | `3` | Config error — invalid flags, missing files, or unparseable JSON. |
 
-When several conditions apply, the outcome follows this order: golden failure,
+When several conditions apply, the outcome follows this order: golden failure, operational completeness,
 incomparable (with `--on-incomparable fail`), aggregate regression, task
 regression (with `--on-task-regression fail`), then task-set `fail` policies.
+
+### Operational completeness
+
+`--require-complete` checks the current result's main evaluation, not the
+historical reference or nested baseline. A completed failing trial is still
+quality evidence. An error (including a recorded trigger error), skipped work,
+empty results, an interrupted result, or a gap in a task's declared trial slots
+cannot pass. Missing trial counts or records are unavailable, not inferred.
+The check does not prove that the expected task inventory ran or that cached trials are fresh.
+
+JSON `operational_completeness` reports `status`, reason codes when applicable,
+`observed_tasks` and `observed_trials` (recorded rows), and
+`expected_trials_per_task` when known. Status is `complete`, `operational_failure`,
+`incomplete_execution`, or `completeness_unavailable`. The latter three reject
+the candidate in that order; an enforced golden failure still exits `2`.
 
 ### Per-task regressions
 
@@ -1750,7 +1775,7 @@ waza cache clear [--cache-dir=.waza-cache]
 
 #### waza cache clear
 
-Clear all cached evaluation results.
+`waza cache clear` validates and removes regular cache `.json` files up to 16 MiB each, then removes the directory only if empty. A refused entry is left in place, but earlier validated entries may already have been removed. Do not clear the cache while another process is updating it.
 
 The cache stores test outcomes to speed up repeated evaluations with the same inputs. Cached results are keyed by spec configuration, task definition, model, fixture file contents, and the bytes of consumed inputs: every file under the configured skill directories, by relative path and content (following symlinks; skipping `.git`, the run's cache, transcript and snapshot locations, the `--output` file and its per-model, per-skill and summary variants, JUnit reporter files, the timestamped run directories and `.partial` files of `--output-dir`, and session log files), the selected skill or agent definition and its directory, instruction files, and `inputs.context.fixture` contents. Editing any of them in place causes a cache miss; if one cannot be read, the task runs uncached.
 
@@ -2206,6 +2231,8 @@ Render a session timeline from an NDJSON event log.
 ```bash
 waza session view <session-file>
 ```
+
+`run_complete` events are rendered as `✓ Run <n> complete  tools=<count>` (or `✗` for non-passing statuses, with `errors=<count>` appended when errors are present). Older logs that omit `status` omit the status icon (`Run <n> complete`).
 
 ## waza optimize
 
@@ -2750,6 +2777,12 @@ graders:
 ```
 
 All config fields are optional. Omitted fields skip that constraint.
+
+### Repeated baseline trials
+
+`waza run --baseline --trials N` (or `config.trials_per_task: N`) runs each task N times per arm in fresh workspaces and pairs run N of the skills-enabled arm with run N of the skills-disabled arm. Each task's `skill_impact.trials.pairs[]` records `run_number`, `state`, an optional `reason`, and both arm statuses; outputs and grader evidence stay in each arm's `runs[]`. The first matching state wins: `incomplete` (a run is missing, skipped, or ungraded), `error` (either run errored), `mismatched` (the prompt, dependency modes, or grader names differ, ignoring relative pairwise judges the baseline cannot run), or `complete`, which adds `quality` with the pass/fail `outcome` (`win`, `tie`, `loss`), weighted scores, and `score_delta`.
+
+`skill_impact.trials.summary` counts pairs by state and, over complete pairs, reports wins, ties, losses, both pass rates, `mean_score_delta`, and the sample `score_delta_std_dev` (omitted below two pairs); `low_sample` is `true` below five complete pairs. With no complete pairs, `quality` is omitted with `quality_unavailable: no_complete_pairs`; pairwise-judged tasks use `pairwise_judged` and keep their verdicts in `pairwise_summary`. These figures are descriptive: waza reports no significance test, and the `--baseline` exit code is unchanged.
 
 ### prompt Grader with Pairwise Mode
 

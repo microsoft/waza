@@ -457,7 +457,7 @@
         },
         {
           "name": "prompt",
-          "type": "string",
+          "type": "ptr:string",
           "omitempty": true
         },
         {
@@ -467,6 +467,11 @@
         {
           "name": "duration_ms",
           "type": "int64"
+        },
+        {
+          "name": "duration_unavailable",
+          "type": "bool",
+          "omitempty": true
         },
         {
           "name": "validations",
