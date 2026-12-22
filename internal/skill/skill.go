@@ -42,6 +42,7 @@ type Skill struct {
 func parseFrontmatter(content string) (Frontmatter, map[string]any, *yaml.Node, string, error) {
 	var fm Frontmatter
 
+	content = strings.TrimPrefix(content, "\uFEFF")
 	if !strings.HasPrefix(content, "---") {
 		// No frontmatter — return empty fields with the whole content as body.
 		return fm, nil, nil, content, nil
@@ -118,7 +119,7 @@ func (s *Skill) UnmarshalTextWithoutTokenCount(text []byte) error {
 }
 
 func (s *Skill) unmarshalText(text []byte, countTokens bool) error {
-	raw := string(text)
+	raw := strings.TrimPrefix(string(text), "\uFEFF")
 	if strings.TrimSpace(raw) == "" {
 		return errors.New("SKILL.md is empty")
 	}

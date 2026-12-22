@@ -1,0 +1,9 @@
+{
+  "kind": "waza.provenance-bundle",
+  "schema_version": "1.0",
+  "envelope": "statement.dsse.json",
+  "signer": {
+    "mode": "sigstore-keyless",
+    "key_id": "sha256:f22dab4f86986e63309705bff134f46228f34d03b318e8984d4b132e865b9f61"
+  }
+}

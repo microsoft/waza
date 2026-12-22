@@ -2,7 +2,9 @@ package orchestration
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -519,7 +521,65 @@ func TestWorkspaceAncestorInputsFailClosedForUnsupportedEntries(t *testing.T) {
 		_, err = loadWorkspaceAncestorInstructions(workspaceRoot)
 		require.ErrorContains(t, err, "directory symlink")
 	})
+
+	symlink := func(t *testing.T, target, link string) {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	junction := func(t *testing.T, target, link string) {
+		if runtime.GOOS != "windows" {
+			t.Skip("junction creation is Windows-only")
+		}
+		out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput()
+		require.NoError(t, err, "mklink /J: %s", out)
+	}
+	for _, tt := range []struct {
+		name   string
+		target string
+		link   func(t *testing.T, target, link string)
+	}{
+		{"external absolute directory symlink", "elsewhere/esc-skill", symlink},
+		{"in-tree absolute directory symlink", "anc/real", symlink},
+		{"external directory junction", "elsewhere/esc-skill", junction},
+		{"in-tree directory junction", "anc/real", junction},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			workspaceRoot := filepath.Join(base, "anc", "ws")
+			target := filepath.Join(base, filepath.FromSlash(tt.target))
+			link := filepath.Join(base, "anc", ".claude", "skills", "linked")
+			for _, dir := range []string{workspaceRoot, target, filepath.Dir(link)} {
+				require.NoError(t, os.MkdirAll(dir, 0o755))
+			}
+			tt.link(t, target, link)
+
+			_, err := loadWorkspaceAncestorInstructions(workspaceRoot)
+			require.ErrorContains(t, err, `workspace discovery entry ".claude/skills/linked" is a directory symlink or junction`)
+		})
+	}
+
+	// Windows reports junctions as ModeIrregular. Pair that mode with an
+	// escaping link so the classification is also covered on other platforms.
+	t.Run("irregular directory link entry", func(t *testing.T) {
+		root, target := t.TempDir(), t.TempDir()
+		link := filepath.Join(root, "linked")
+		symlink(t, target, link)
+		ancestorRoot, err := os.OpenRoot(root)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, ancestorRoot.Close()) }()
+
+		err = validateWorkspaceDiscoveryEntry(ancestorRoot, "linked", irregularDirEntry{name: "linked"})
+		require.ErrorContains(t, err, `workspace discovery entry "linked" is a directory symlink or junction`)
+	})
 }
+
+type irregularDirEntry struct{ name string }
+
+func (e irregularDirEntry) Name() string               { return e.name }
+func (e irregularDirEntry) IsDir() bool                { return false }
+func (e irregularDirEntry) Type() fs.FileMode          { return fs.ModeIrregular }
+func (e irregularDirEntry) Info() (fs.FileInfo, error) { return nil, fs.ErrInvalid }
 
 func TestWorkspaceAncestorInstructionsRejectImportedPolicy(t *testing.T) {
 	for _, imported := range []string{"@docs/policy.md", "@POLICY"} {
