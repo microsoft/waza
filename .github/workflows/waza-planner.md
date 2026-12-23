@@ -327,7 +327,8 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
 - `briefs`: objects with `number`, `question`, `options` (two or three
   plain-text strings in A/B/C order), `recommendation` (letter), and
   `blocks` (array of the other issues the decision blocks; never include the
-  deciding issue itself). Only propose a brief for a human decision.
+  deciding issue itself). Only propose a brief for a human decision. Use an
+  empty array when there are none.
 - `closures`: objects with `number` and `evidence` for issues a human could
   close (duplicates, obsolete or shipped work). Use an empty array when there
   are none. For a trusted workflow gating finding that is disputed or

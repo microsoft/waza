@@ -405,7 +405,8 @@ function normalizePlan(plan, focused) {
       listed.add(closure.number);
     }
   }
-  return { ...(focused ? { releases: [] } : {}), ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
+  // An omitted empty list defaults to []; a present null or malformed value still fails validation.
+  return { briefs: [], closures: [], ...(focused ? { releases: [] } : {}), ...plan, issues: [...plan.issues.map(item => item && typeof item === 'object' ? {
     ...item,
     release: Object.hasOwn(item, 'release') ? item.release : null,
     priority: Object.hasOwn(item, 'priority') ? item.priority : null,
@@ -472,8 +473,8 @@ function focusPlan(plan, proposal, focus) {
   const skipped = [
     ['Issue proposal', proposal.issues.map(item => item.number)],
     ['Keep entry', proposal.keep ?? []],
-    ['Decision brief', proposal.briefs.map(item => item.number)],
-    ['Closure candidate', proposal.closures.map(item => item.number)],
+    ['Decision brief', (proposal.briefs ?? []).map(item => item.number)],
+    ['Closure candidate', (proposal.closures ?? []).map(item => item.number)],
   ].flatMap(([kind, numbers]) => numbers.filter(number => number !== focus).map(number => `- ${kind} #${number}`));
   const droppedVersions = new Set(plan.issues.filter(item => item.number !== focus && VERSION.test(item.release))
     .map(item => item.release));

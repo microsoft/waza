@@ -425,6 +425,20 @@ test('focused planner accepts omitted releases without accepting malformed array
   assert(!f.writes.some(([verb]) => verb === 'milestone'));
 });
 
+test('planner defaults omitted briefs and closures but rejects null or malformed lists', async () => {
+  // Replays run 51340319565: a focused proposal omitted an empty briefs array.
+  const run = context('workflow_dispatch', { inputs: { issue_number: '1546' } });
+  const f = fake({ issues: [issue(1546, ['priority:p1'])], repoLabels: plannerLabels() });
+  const { releases, briefs, closures, ...proposal } = fullPlan([reprioritize(1546)]);
+  await assert.rejects(planRelease(f.github, run, { ...proposal, briefs: null, closures }, true), /Invalid or over-limit planning batch/);
+  for (const invalid of [null, {}]) {
+    await assert.rejects(planRelease(f.github, run, { ...proposal, briefs, closures: invalid }, true), /Invalid closure candidates/);
+  }
+  assert.deepEqual(f.writes, []);
+  await planRelease(f.github, run, proposal, true);
+  assert.deepEqual(f.issues[0].labels, names(['priority:p0']));
+});
+
 test('focused planner skips unrelated release summaries and still applies the focused brief', async () => {
   // Replays run 50326366821: a focused brief arrived with unassigned summaries, one for a closed milestone.
   const closed = { number: 1, title: 'v0.42.8', state: 'closed' };
