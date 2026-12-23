@@ -10,7 +10,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +27,8 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		errors.Join(errors.New("ghp_secret at line 3"), models.ErrInvalidEvalSpec))}
 	offline := &registry.OfflineCacheUnavailableError{Ref: "github.com/private/repo@v1", Path: "/home/alice/cache"}
 	untrusted := &registry.ProgramGraderTrustError{Path: "/home/alice/grader.sh"}
+	auth := &execution.CopilotFailure{Code: execution.CodeAuth, Err: errors.New("copilot is not authenticated")}
+	create := &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("model gpt-private unavailable")}
 
 	for name, tc := range map[string]struct {
 		err  error
@@ -46,6 +51,14 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"missing outside boundary": {&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist}, usagetelemetry.NoErrorCode},
 		"text only":                {errors.New(offline.Error()), usagetelemetry.NoErrorCode},
 		"nil":                      {nil, usagetelemetry.NoErrorCode},
+		"copilot auth":             {fmt.Errorf("failed to initialize agent: %w", auth), usagetelemetry.ErrorRunCopilotAuthFailed},
+		"auth with cleanup error":  {fmt.Errorf("failed to initialize agent: %w", errors.Join(auth, errors.New("stop failed"))), usagetelemetry.NoErrorCode},
+		"every task create failed": {&BenchmarkError{Message: "m", Cause: errors.Join(create, create)}, usagetelemetry.ErrorRunCopilotSessionCreateFailed},
+		"create mixed with other":  {&BenchmarkError{Message: "m", Cause: errors.Join(create, errors.New("send"))}, usagetelemetry.NoErrorCode},
+		"unadmitted copilot code":  {&execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
+		"setup hook":               {fmt.Errorf("benchmark failed: %w", &orchestration.SetupHookError{Err: errors.New("exit status 1")}), usagetelemetry.ErrorRunSetupHookFailed},
+		"no tasks":                 {fmt.Errorf("benchmark failed: %w", orchestration.ErrNoTestCases), usagetelemetry.ErrorRunNoTasksSelected},
+		"no tasks as text":         {errors.New(orchestration.ErrNoTestCases.Error()), usagetelemetry.NoErrorCode},
 	} {
 		assert.Equal(t, tc.want, classifyRunError(tc.err), name)
 	}
@@ -114,4 +127,31 @@ func TestUsageTelemetry_RunSpecErrorsUseSchema13(t *testing.T) {
 			assert.NotContains(t, string(body), "yaml")
 		})
 	}
+}
+
+type mixedCauseEngine struct{ *execution.MockEngine }
+
+func (e *mixedCauseEngine) Execute(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	resp := &execution.ExecutionResponse{ErrorMsg: "tool denied by policy", WorkspaceDir: req.WorkspaceDir}
+	if req.Message == "create" {
+		resp.ErrorMsg, resp.ExecutionCause = "failed to create session", &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("x")}
+	}
+	return resp, nil
+}
+
+// A run whose other errored task retained no cause, such as a tool-policy
+// denial, must not be classified by the one typed cause that was retained.
+func TestClassifyRunErrorWithholdsCodeWhenAnErroredRunHasNoCause(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"create", "deny"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".yaml"), []byte("id: "+id+"\ninputs:\n  prompt: "+id+"\n"), 0o600))
+	}
+	spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 30, TrialsPerTask: 1}}
+	runner := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), &mixedCauseEngine{execution.NewMockEngine("m")}, orchestration.WithSkipGraders())
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 2, outcome.Digest.Errors)
+	cause := runnerOperationalCause(runner)
+	require.ErrorContains(t, cause, "failed to create session")
+	assert.Equal(t, usagetelemetry.NoErrorCode, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
 }

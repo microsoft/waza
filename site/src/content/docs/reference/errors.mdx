@@ -65,5 +65,6 @@ and are never sent as telemetry fields.
 | `run_no_tasks_selected` | user | Check the task files and any task or tag filters, because none were selected. |
 | `run_setup_hook_failed` | user | Fix the before_run hook in the eval spec; run its command by hand to see the error. |
 
-The last six `run_*` codes are published for `waza run` failures after the spec
-loads; the CLI starts reporting them when their classification ships.
+The last six `run_*` codes classify `waza run` failures after the spec loads.
+The CLI prints their fault line today; their telemetry stays off until the
+collector accepts schema 1.4.
