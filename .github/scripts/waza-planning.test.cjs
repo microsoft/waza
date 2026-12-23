@@ -1113,6 +1113,78 @@ test('release readiness counts only currently verified closing PRs merged into t
   }
 });
 
+test('focused planner maps to a release with an open tracker and keeps that tracker summary', async () => {
+  // Replays runs 51340358217 (rejected without a summary) and 51340382185 (replaced the tracker summary).
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const assign = fullPlan([{ ...keep(42), release: 'v0.42.6', evidence: 'Verified scope.' }]);
+  const make = withTracker => fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [issue(42, readyTags),
+    ...(withTracker ? [issue(100, ['type:roadmap', 'agent:tracking', 'release:v0.42.6'], { title: 'Release v0.42.6', milestone,
+      body: 'Sweep summary.\n\n### Implementation (0/0 ready)\n' })] : [])] });
+  for (const [name, plan] of [['omitted', assign],
+    ['focused summary', { ...assign, releases: [{ version: 'v0.42.6', summary: 'Focused pass on #42 only.' }] }]]) {
+    const f = make(true);
+    await planRelease(f.github, run, plan, true);
+    assert.equal(f.issues[0].milestone?.title, 'v0.42.6', name);
+    assert(f.issues[0].labels.some(l => l.name === 'release:v0.42.6'), name);
+    assert.match(f.issues[1].body, /^Sweep summary\.\n\n### Implementation \(0\/1 ready\)\n- #42/, name);
+  }
+  const untracked = make(false);
+  await assert.rejects(planRelease(untracked.github, run, assign, true), /Release mapping is missing its release summary/);
+  assert.deepEqual(untracked.writes, []);
+});
+
+test('planner adds the open milestone release label to a verified member unchanged since the run began', async () => {
+  // Replays run 51340339285: #1502 kept its milestone and priority but never received its release label.
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const written = '2026-12-10T23:30:00Z';
+  for (const [name, verified, updated_at, concurrent, labelled, recorded] of [
+    ['labelled', true, '2026-12-10T00:00:00Z', false, true, true],
+    ['unverified', false, '2026-12-10T00:00:00Z', false, false, false],
+    ['changed after the run began', true, '2026-12-11T00:00:00Z', false, false, false],
+    ['commented during the write', true, '2026-12-10T00:00:00Z', true, true, false],
+  ]) {
+    const member = issue(42, readyTags, { milestone, updated_at });
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member] });
+    const add = f.github.rest.issues.addLabels;
+    f.github.rest.issues.addLabels = async data => {
+      await add(data);
+      Object.assign(member, { updated_at: written }, concurrent ? { comments: 1 } : {});
+    };
+    await planRelease(f.github, context('schedule', {}), fullPlan([{ ...keep(42), verified }],
+      { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] }), true);
+    assert.equal(member.labels.some(l => l.name === 'release:v0.42.6'), labelled, name);
+    const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    assert.equal(tracker.body.includes(`waza-release-verified:42@${written} -->`), recorded, name);
+  }
+});
+
+test('a verified member whose fix settled on main counts toward release readiness without a priority', async () => {
+  // Replays run 51340382185: #1498 had its release label but no priority, so its release could never be ready.
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const updated_at = '2026-12-10T00:00:00Z';
+  const main = { nameWithOwner: 'microsoft/waza' };
+  const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: main };
+  for (const [name, pulls, stamp, ready] of [
+    ['settled', [merged], updated_at, true],
+    ['follow-up PR open', [merged, { ...merged, number: 201, state: 'OPEN' }], updated_at, false],
+    ['changed after the run began', [merged], '2026-12-11T00:00:00Z', false],
+    ['not landed', [], updated_at, false],
+  ]) {
+    const landed = issue(42, ['type:bug', 'area:cli', 'release:v0.42.6'], { milestone, updated_at: stamp });
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: pulls },
+      issues: [landed, issue(43, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at })] });
+    const plan = fullPlan([{ ...keep(42), linked_pr: pulls.length > 0 }, keep(43)],
+      { releases: [{ version: milestone.title, summary: 'Patch.' }] });
+    await planRelease(f.github, context('schedule', {}), plan, true);
+    await planRelease(f.github, context('schedule', {}), plan, true);
+    const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    assert(tracker.body.includes(`Implementation (${ready ? 2 : 1}/2 ready)`), name);
+    assert.equal(tracker.labels.some(l => l.name === 'release:ready'), ready, name);
+    assert(!landed.labels.some(l => l.name.startsWith('priority:') || l.name === 'agent:ready'), name);
+  }
+});
+
 test('focused digest bounds deep work independently of backlog size and fails closed on an invalid target', async () => {
   const { buildDigest } = require('./waza-planning.cjs');
   const now = new Date('2026-12-11T00:00:00Z');

@@ -413,7 +413,7 @@ function normalizePlan(plan, focused) {
   } : item), ...kept] };
 }
 
-function validatePlan(plan) {
+function validatePlan(plan, focused) {
   if (!Array.isArray(plan?.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
@@ -439,7 +439,8 @@ function validatePlan(plan) {
     bodyText(release.summary, 3000);
     versions.add(release.version);
   }
-  if (plan.issues.some(item => VERSION.test(item.release) && !versions.has(item.release))) {
+  // A focused pass may reuse an existing tracker's summary; planRelease checks that tracker once releases are loaded.
+  if (!focused && plan.issues.some(item => VERSION.test(item.release) && !versions.has(item.release))) {
     throw new Error('Release mapping is missing its release summary.');
   }
   const briefIssues = new Set();
@@ -542,7 +543,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const plan = normalizePlan(proposal, focus !== null);
-  validatePlan(plan);
+  validatePlan(plan, focus !== null);
+  // Every proposed mapping, including one later skipped as out of focus, needs a summary or an existing tracker.
+  const mapped = plan.issues.map(item => item.release);
+  const summarized = new Set(plan.releases.map(({ version }) => version));
   if (plan.complete !== true) throw new Error('Incomplete planning batch: nothing was applied.');
   const unapplied = [];
   const report = (kind, number, reason) => unapplied.push({ number, line: `- ${kind} #${number}: ${reason}.` });
@@ -570,6 +574,9 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   if (!(Date.parse(plan.snapshot) >= Date.parse(run.run_started_at))) {
     throw new Error('Digest snapshot predates this planning run.');
   }
+  // An issue changed after this run started may have changed after its review, so its verification is not current.
+  const changedDuringRun = issue => Date.parse(issue?.updated_at) > Date.parse(run.run_started_at);
+  const fresh = issue => Date.parse(issue?.updated_at) <= Date.parse(run.run_started_at);
   const sweep = focus ? null : sweepSelection(open.filter(i => !i.pull_request), plan.snapshot);
   if (receipt && (receipt.snapshot !== sweep?.snapshot || receipt.tracker !== sweep.tracker ||
       receipt.cursor !== sweep.cursor || receipt.ceiling !== sweep.ceiling || (receipt.intake ?? 0) !== sweep.intake || JSON.stringify(receipt.cohort) !== JSON.stringify(sweep.cohort))) {
@@ -677,6 +684,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     skipped.push(...plan.releases.filter(release => !related(release)).map(({ version }) => `- Release summary ${version}`));
     plan.releases = plan.releases.filter(related);
     assertOpenReleases();
+  }
+  if ([...mapped, ...plan.issues.map(item => item.release)].some(release => VERSION.test(release ?? '') && !summarized.has(release) &&
+      (releases.get(release)?.state !== 'open' || !known.has(`release:${release}`) || !trackerFor(open, `Release ${release}`)))) {
+    throw new Error('Release mapping is missing its release summary.');
   }
   const skippedSection = skipped.length ? `\n\n### Skipped out-of-focus entries\n${skipped.join('\n')}` : '';
   const gatingLines = numbers => numbers.map(n => `- #${n} (${gating.get(n)})`);
@@ -791,6 +802,13 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   }
   // agent:ready requests implementation, so work already merged to main must never receive it.
   const landedReady = await landedIssues(github, plan.issues.filter(item => item.readiness === 'ready').map(item => item.number));
+  const prioritized = issue => enforced.has(issue.number) || labels(issue).some(l => /^priority:p[012]$/.test(l));
+  // Priority orders implementation work, so a current, verified member whose fix merged to main needs none.
+  const settledKeep = await landedIssues(github, plan.issues.filter(({ number, readiness, verified, priority }) => readiness === 'keep' &&
+    verified === true && priority === null && fresh(byIssue.get(number)) && !prioritized(byIssue.get(number)) &&
+    VERSION.test(byIssue.get(number).milestone?.title ?? '')).map(item => item.number), true);
+  // The post-write updated_at of an issue that received only an inferred release label.
+  const inferred = new Map();
   for (const item of plan.issues) {
     if (!cohort.has(item.number) && item.release === null) continue;
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
@@ -826,6 +844,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
         changedScope.add(oldRelease);
         changedScope.add(version);
       }
+    } else if (item.verified === true && fresh(issue) && VERSION.test(oldRelease ?? '') && releases.get(oldRelease)?.state === 'open' &&
+        !next.some(label => label.startsWith('release:')) && known.has(`release:${oldRelease}`)) {
+      // A reviewed member of an open release milestone gets that release's missing label; this is not a scope change.
+      next.push(`release:${oldRelease}`);
+      inferred.set(item.number, null);
     }
     if (item.priority !== null) next = next.filter(label => !label.startsWith('priority:')).concat(`priority:${item.priority}`);
     const started = (issue.assignees?.length ?? 0) > 0 || item.linked_pr !== false;
@@ -849,7 +872,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const missing = [];
     if (!VERSION.test(version) || releases.get(version)?.state !== 'open') missing.push('no open release milestone');
     else if (!next.includes(`release:${version}`)) missing.push(`missing release:${version} label`);
-    if (!next.some(l => /^priority:p[012]$/.test(l))) missing.push('missing priority label');
+    if (!next.some(l => /^priority:p[012]$/.test(l)) && !(settledKeep.has(item.number) && fresh(issue))) missing.push('missing priority label');
     if (!next.some(l => l.startsWith('type:'))) missing.push('missing type label');
     if (!next.some(l => AREAS.includes(l) || l.startsWith('epic:'))) missing.push('missing area or epic label');
     const prerequisites = !blockers.length && !missing.length;
@@ -872,6 +895,13 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
     if (item.size) await recordStackPlan(github, context, item.number, item.size);
     if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
+    if (inferred.has(item.number)) {
+      // Verification survives the label write only when nothing else about the issue changed; otherwise it stays null.
+      const { data: after } = await api.get({ ...REPO, issue_number: item.number });
+      if (['title', 'body', 'state', 'comments'].some(key => after[key] !== issue[key]) || after.milestone?.number !== issue.milestone?.number) {
+        readinessFailed.add(item.number);
+      } else inferred.set(item.number, after.updated_at);
+    }
   }
   const briefPreviews = [];
   for (const brief of plan.briefs) {
@@ -986,8 +1016,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     // An unselected member is not re-checked in the issue loop, so use its live labels.
     const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
-      labels(issue).some(l => /^priority:p[012]$/.test(l)) && labels(issue).some(l => l.startsWith('type:')) &&
-      labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
+      labels(issue).some(l => l.startsWith('type:')) && labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
     const candidates = members.filter(issue => !readinessFailed.has(issue.number) &&
       !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) && labelled(issue));
     // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
@@ -995,14 +1024,19 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     // Verification survives rotation only while the member is unchanged since its review.
     const priorVerified = new Set(/<!-- waza-release-verified:(\S*) -->/.exec(old?.body ?? '')?.[1]?.split(',') ?? []);
     const verified = members.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
-      plan.issues.some(item => item.number === issue.number && item.verified === true));
+      (plan.issues.some(item => item.number === issue.number && item.verified === true) &&
+       (!inferred.has(issue.number) || inferred.get(issue.number) === issue.updated_at)));
     const allReviewed = verified.length === members.length;
-    const verifiedNumbers = new Set(verified.map(issue => issue.number));
+    // Landed work counts only with current verification: recorded at this updated_at, or reviewed before this run began.
+    const current = new Set(verified.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
+      fresh(byIssue.get(issue.number))).map(issue => issue.number));
+    const implementable = issue => labels(issue).includes('agent:ready') && prioritized(issue);
     const landed = await landedIssues(github, candidates
-      .filter(issue => !labels(issue).includes('agent:ready') && verifiedNumbers.has(issue.number)).map(issue => issue.number));
-    const eligible = candidates.filter(issue => labels(issue).includes('agent:ready') || landed.has(issue.number));
+      .filter(issue => !implementable(issue) && current.has(issue.number)).map(issue => issue.number), true);
+    const eligible = candidates.filter(issue => implementable(issue) || landed.has(issue.number));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
-      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
+      `<!-- waza-release-verified:${verified.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
+        !changedDuringRun(byIssue.get(issue.number))).map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
@@ -1021,7 +1055,9 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
     const releaseHeld = heldFor(old?.body, refreshed, version);
     const tracked = new Set([...members.map(i => i.number), ...releaseHeld.map(line => Number(HELD_LINE.exec(line)[1]))]);
-    const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
+    // A focused pass never replaces an existing tracker's summary; its releases entry only seeds a new tracker.
+    const summary = release && !(focus && old) ? release.summary : trackerText(old.body).split('\n\n### Implementation')[0];
+    const body = `${summary}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
     const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
@@ -1128,11 +1164,12 @@ function closingPulls(node) {
       pr.baseRepository?.nameWithOwner?.toLowerCase() === repository.toLowerCase() }));
 }
 
-async function landedIssues(github, numbers) {
+// `settled` also requires no open closing PR, so unfinished follow-up work does not count as landed.
+async function landedIssues(github, numbers, settled = false) {
   const landed = new Set();
   for (let offset = 0; offset < numbers.length; offset += SWEEP_LIMIT) {
     for (const [number, pulls] of await linkedPullRequests(github, numbers.slice(offset, offset + SWEEP_LIMIT))) {
-      if (pulls.some(pr => pr.merged_to_main)) landed.add(number);
+      if (pulls.some(pr => pr.merged_to_main) && !(settled && pulls.some(pr => pr.state === 'OPEN'))) landed.add(number);
     }
   }
   return landed;
