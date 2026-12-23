@@ -650,6 +650,10 @@ Creates:
 | `--template` | Scenario template: `repository` (default), `cli`, or `mcp`; requires `--scenario`. |
 
 The generated eval filename, task glob, and task filename suffix come from `.waza.yaml` `files` settings when configured.
+The skill flow creates each file exclusively: it refuses to overwrite any
+existing file or link, including one created by another process during
+scaffolding, and on failure removes only files it created and still owns.
+Like scenario mode, it rejects symlinked parent directories in the output path.
 Scenario mode creates one `workflow<files.taskFileSuffix>` task under `tasks/`
 when selected by `files.taskGlob`, otherwise in its matching literal directory,
 and a `fixtures/` directory beside the eval file; the repository template includes
@@ -2851,7 +2855,9 @@ waza run eval.yaml --baseline -o results.json
 ## waza quality
 
 Evaluate skill content quality using an LLM-as-Judge. Scores the skill across five dimensions: clarity, completeness, trigger precision, scope coverage, and anti-patterns.
-This makes model calls and may incur charges.
+This makes model calls and may incur charges. A missing, empty or unparsable
+`SKILL.md` is reported before waza starts Copilot, so fix local input errors
+without authenticating first.
 
 ```bash
 waza quality <skill-path>

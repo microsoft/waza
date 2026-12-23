@@ -857,11 +857,6 @@
       "complexity": 24
     },
     {
-      "file": "cmd/waza/cmd_scenario.go",
-      "function": "scenarioNewCommandE",
-      "complexity": 23
-    },
-    {
       "file": "cmd/waza/cmd_spec.go",
       "function": "runSpecVerifyCommand",
       "complexity": 21

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -178,4 +179,88 @@ description: |
 	evalData, err := os.ReadFile(evalPath)
 	require.NoError(t, err)
 	assert.Contains(t, string(evalData), `"tasks/*.waza-task.yaml"`)
+}
+
+func setupEvalScaffoldSkill(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", "demo"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", "demo", "SKILL.md"),
+		[]byte("---\nname: demo\ndescription: |\n  USE FOR: \"demo work\"\n---\n"), 0o644))
+	t.Chdir(dir)
+	return filepath.Join(dir, "evals", "demo")
+}
+
+func runEvalNew(t *testing.T) error {
+	t.Helper()
+	root := newRootCommand()
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"new", "eval", "demo"})
+	return root.Execute()
+}
+
+func injectScaffoldCreator(t *testing.T, create func(*os.Root, string, string, string) (*os.File, error)) {
+	t.Helper()
+	original := createScaffoldFile
+	createScaffoldFile = create
+	t.Cleanup(func() { createScaffoldFile = original })
+}
+
+func TestEvalNewCommand_CompetingLeafIsNotOverwritten(t *testing.T) {
+	evalDir := setupEvalScaffoldSkill(t)
+	competitor := []byte("competing writer\n")
+	injectScaffoldCreator(t, func(parent *os.Root, name, path, contents string) (*os.File, error) {
+		if name == "positive-trigger-2.yaml" {
+			require.NoError(t, parent.WriteFile(name, competitor, 0o644))
+		}
+		return writeScenarioFileAt(parent, name, path, contents)
+	})
+
+	err := runEvalNew(t)
+	require.ErrorContains(t, err, "refusing to overwrite existing file")
+	got, readErr := os.ReadFile(filepath.Join(evalDir, "tasks", "positive-trigger-2.yaml"))
+	require.NoError(t, readErr)
+	require.Equal(t, competitor, got)
+	for _, owned := range []string{"eval.yaml", filepath.Join("tasks", "negative-trigger-1.yaml"), filepath.Join("tasks", "positive-trigger-1.yaml")} {
+		require.NoFileExists(t, filepath.Join(evalDir, owned), "files this call created must be rolled back")
+	}
+}
+
+func TestEvalNewCommand_RollbackRetainsReplacedFile(t *testing.T) {
+	evalDir := setupEvalScaffoldSkill(t)
+	replacement := []byte("replaced by another writer\n")
+	writeFailed := errors.New("injected write failure")
+	injectScaffoldCreator(t, func(parent *os.Root, name, path, contents string) (*os.File, error) {
+		if name == "positive-trigger-2.yaml" {
+			evalYAML := filepath.Join(evalDir, "eval.yaml")
+			require.NoError(t, os.Remove(evalYAML))
+			require.NoError(t, os.WriteFile(evalYAML, replacement, 0o644))
+			return nil, writeFailed
+		}
+		return writeScenarioFileAt(parent, name, path, contents)
+	})
+
+	err := runEvalNew(t)
+	require.ErrorIs(t, err, writeFailed)
+	require.ErrorContains(t, err, "refusing scaffold rollback of replaced file")
+	got, readErr := os.ReadFile(filepath.Join(evalDir, "eval.yaml"))
+	require.NoError(t, readErr)
+	require.Equal(t, replacement, got)
+	require.NoFileExists(t, filepath.Join(evalDir, "tasks", "positive-trigger-1.yaml"))
+}
+
+func TestEvalNewCommand_DanglingLeafLinkIsExisting(t *testing.T) {
+	evalDir := setupEvalScaffoldSkill(t)
+	tasksDir := filepath.Join(evalDir, "tasks")
+	require.NoError(t, os.MkdirAll(tasksDir, 0o755))
+	target := filepath.Join(t.TempDir(), "outside.yaml")
+	link := filepath.Join(tasksDir, "negative-trigger-1.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	require.ErrorContains(t, runEvalNew(t), "refusing to overwrite existing file")
+	require.NoFileExists(t, target)
+	require.NoFileExists(t, filepath.Join(evalDir, "eval.yaml"))
 }
