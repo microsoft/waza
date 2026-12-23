@@ -1,7 +1,7 @@
 'use strict';
 
-// A body- or title-only PR edit starts a new Go Build and Test run on the same
-// head. Branch rules evaluate required checks from that newest run, so the
+// A body- or title-only PR edit, or a label other than ci:full-suite, starts a
+// new Go Build and Test run on the same head. Branch rules evaluate required checks from that newest run, so the
 // metadata run re-reports each required check from the latest validation run
 // of the same workflow and head. It never validates anything itself: missing,
 // stale, failed, cancelled or still-running validation is reported as a
@@ -57,7 +57,7 @@ function newestFirst(runs, headSha, currentRunId) {
 }
 
 function editedSource(event) {
-  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit may carry validation forward');
+  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit or a non-full-suite label may carry validation forward');
   const source = {
     number: event.number ?? event.pull_request?.number,
     headSha: event.pull_request?.head?.sha,

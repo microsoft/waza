@@ -45,7 +45,7 @@ waza --version
 
 ### 2. Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.4 or later**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4 or later**. Both revisions require **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
+Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.5 or later**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4 or later**. Both revisions require **Git LFS**, **Make**, **Node.js 22.23.4+ (22.x) or 24+ (recommended)**, and **npm 9.6.5+**. This shared development baseline also supports the docs site; engine compatibility alone does not establish tested execution. The source build generates the dashboard assets before embedding them in the binary:
 
 ```bash
 git clone --branch v0.42.5 https://github.com/microsoft/waza.git
@@ -205,11 +205,13 @@ my-eval-suite/
 │   └── code-explainer/
 │       └── SKILL.md
 ├── evals/
+│   ├── .gitkeep
 │   └── code-explainer/
 │       ├── eval.yaml
 │       ├── tasks/
 │       │   ├── basic-usage.yaml
-│       │   └── edge-cases.yaml
+│       │   ├── edge-case.yaml
+│       │   └── should-not-trigger.yaml
 │       └── fixtures/
 │           └── sample.py
 ├── .github/workflows/
@@ -252,6 +254,7 @@ Edit `skills/code-explainer/SKILL.md`:
 ---
 name: code-explainer
 description: |
+  **ANALYSIS SKILL** - Explains what existing code does by walking through its logic, parameters and return values.
   USE FOR: Explaining code, analyzing code patterns, refactoring suggestions
   DO NOT USE FOR: Running code, generating boilerplate
 ---
@@ -371,19 +374,30 @@ Check static skill compliance (not production readiness or safety):
 waza check code-explainer
 ```
 
-Output:
+Output (middle sections elided):
 
 ```
 🔍 Skill Readiness Check
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Skill: code-explainer
 
 📋 Compliance Score: High
-   ✅ Excellent! Your skill meets all compliance requirements.
+   ✅  Excellent! Your skill meets all compliance requirements.
 
-✅ Your skill is ready for submission!
+📐 Spec Compliance: 9/9 checks passed
+   ✅  Meets agentskills.io specification.
+
+[Links, Token Budget, Evaluation Suite, Schema Validation and Advisory Checks elided]
+
+✅  Your skill is ready for submission!
 ```
+
+The Step 3 description is at least 150 characters and has `USE FOR:`,
+`DO NOT USE FOR:` and a routing marker (`**ANALYSIS SKILL**`), which scores
+High. A description under 150 characters scores Low. Readiness needs
+compliance of Medium-High or higher with no blocking token, link, schema or
+spec failures; advisory checks may still flag improvements.
 
 ### Step 9: View Results in Dashboard
 

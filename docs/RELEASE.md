@@ -163,6 +163,13 @@ only to that workflow run. This candidate path has read-only repository
 permissions plus attestation permissions; it creates no version tag, GitHub
 Release assets, or public registry image.
 
+Qualification's `extension-dry-run` job also runs `.github/scripts/extension_prepare.sh`,
+the entry point `release.yml` uses, on the exact source without publishing. It
+checks committed `version.txt` and `extension.yaml`, writes the bounded notes,
+installs and checks the pinned Extensions Kit, and builds and packs the
+extension, so a notes, metadata or Kit failure fails before any tag exists.
+For a tag, the same job fails `release.yml` before the CLI release.
+
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
 profile is `major.minor.patch` (unsigned 64-bit components, no leading zeroes)
@@ -289,13 +296,15 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, verifies already-committed
+5. **release-extension** — After qualification and runner-image publication succeed, runs
+   `.github/scripts/extension_prepare.sh`, which verifies already-committed
    `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
    section to a temporary notes file with `.github/scripts/release_notes.sh`.
    `azd x release` passes the notes to `gh` as one argument, which Linux caps at
    131072 bytes, so the job fails before building or creating the extension tag
    when that section is missing, duplicated, empty, or over 65536 bytes. It then
-   builds and packs the azd extension, records the exact source
+   installs and checks the
+   pinned Extensions Kit and builds and packs the azd extension. The job records the exact source
    SHA and package digests in `release-provenance.txt`, creates the **Extension
    GitHub Release** (`Waza azd Extension vX.Y.Z`) with those notes, publishes the package-only
    release to the azd registry, uploads public provenance, then opens a PR with
@@ -428,12 +437,13 @@ stubs are not release assets or proof that those asset tests executed.
 Extension provenance enumerates archive globs directly and requires a nonempty
 regular-file inventory; directory admission and digest failures stop publication
 rather than being hidden by a process-substitution discovery pipeline.
-The release job pins the Extensions Kit through `AZD_EXTENSIONS_KIT_VERSION`
-in [`release.yml`](../.github/workflows/release.yml). It installs that exact
+The Extensions Kit pin is `kit_version` in
+[`extension_prepare.sh`](../.github/scripts/extension_prepare.sh), the one
+entry point that installs the Kit and builds and packs the extension. It installs that exact
 version from the `azd` source, then independently checks `azd x version`
 against the same pin. An install failure, version mismatch, or unavailable
 version stops publication. To bump the pin, review the new Kit release and
-its release and registry-publish contracts, update the job-level value, and
+its release and registry-publish contracts, update `kit_version`, and
 rerun the focused release workflow tests before publishing.
 That tagged contract consumes every GitHub release asset when publishing with
 `--repo`. Nonpackage assets therefore stop registry admission, and

@@ -126,7 +126,7 @@ export PATH="$HOME/bin:$PATH"
 
 ### 2. Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.4+**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4+**. Both revisions require **Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
+Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.5+**, while the `v0.42.5` tag checked out below declares **Go 1.26.4** and therefore requires **Go 1.26.4+**. Both revisions require **Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**. `make build` installs
 locked dashboard dependencies and generates embedded assets before Go compilation:
 
 ```bash
@@ -329,7 +329,8 @@ my-eval-suite/
 │       ├── eval.yaml           # Evaluation configuration
 │       ├── tasks/              # Test case definitions
 │       │   ├── basic-usage.yaml
-│       │   └── edge-cases.yaml
+│       │   ├── edge-case.yaml
+│       │   └── should-not-trigger.yaml
 │       └── fixtures/           # Test data and resources
 │           └── sample.py
 ├── .github/workflows/
@@ -590,6 +591,9 @@ The browser opens automatically to `http://localhost:3000`. You'll see:
 
 ## Command Reference
 
+Use `waza <command> --help` to check accepted arguments. Unknown subcommands
+and help topics, and extra arguments to flag-only commands, exit nonzero.
+
 <span id="waza-runner-source-build-preview"></span>
 
 ### `waza runner` (v0.40.0)
@@ -769,11 +773,13 @@ home-directory session `events.jsonl` is not required. Recording needs Copilot
 authentication and can incur model charges.
 
 The generated task includes inferred validators based on:
-- Assistant response content
+- Whether the assistant responded (a non-blank answer)
 - Tool usage sequence
 - Skill invocation events
 
 Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
+
+The generated `check-response` `text` validator does not copy the recorded answer. It uses `regex_match` to require a non-blank response, so a rerun that words an equivalent answer differently still passes. Recording fails without writing a task when the assistant's response is empty or whitespace only. Treat the response check as a starting point: add `contains` phrases that must appear, or a `prompt` grader, to assert the answer's content.
 
 **Flags:**
 - `--model` — Model used for recording (default: `claude-sonnet-4.5`)

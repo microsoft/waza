@@ -19,6 +19,7 @@ const (
 	UsageErrorTelemetryMaxBytes   = 4096
 	usageErrorTelemetrySchemaID   = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.2.schema.json"
 	usageErrorTelemetry13SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.3.schema.json"
+	usageErrorTelemetry14SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.4.schema.json"
 )
 
 var (
@@ -56,6 +57,10 @@ var compiledUsageErrorTelemetry13Schema = sync.OnceValues(func() (*jsonschema.Sc
 	return compileOfflineSchema(usageErrorTelemetry13SchemaID, UsageErrorTelemetry13SchemaJSON)
 })
 
+var compiledUsageErrorTelemetry14Schema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileOfflineSchema(usageErrorTelemetry14SchemaID, UsageErrorTelemetry14SchemaJSON)
+})
+
 func compileOfflineSchema(id, raw string) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
@@ -82,6 +87,13 @@ func ValidateUsageErrorTelemetryEvent(body []byte) error {
 // pre-decoding checks as schema 1.2.
 func ValidateUsageErrorTelemetry13Event(body []byte) error {
 	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry13Schema, "1.3")
+}
+
+// ValidateUsageErrorTelemetry14Event validates one exact schema-1.4 usage
+// event body (taxonomy 1.2 waza run coordinates after spec loading) with the
+// same pre-decoding checks as schema 1.2.
+func ValidateUsageErrorTelemetry14Event(body []byte) error {
+	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry14Schema, "1.4")
 }
 
 func validateUsageErrorEvent(body []byte, compile func() (*jsonschema.Schema, error), version string) error {

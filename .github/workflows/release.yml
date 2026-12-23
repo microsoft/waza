@@ -208,7 +208,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.setup-version.outputs.version }}
-      AZD_EXTENSIONS_KIT_VERSION: "0.14.0"
+      SOURCE_SHA: ${{ github.sha }}
       RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.qualification.outputs.dashboard_manifest_sha256 }}
       RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.qualification.outputs.dashboard_run_attempt }}
     steps:
@@ -253,51 +253,10 @@ jobs:
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
 
-      - name: Enable azd Extensions
-        run: azd config set alpha.extensions on
-
-      - name: Install azd Extensions Developer Kit
-        run: azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"
-
-      - name: Verify selected Extensions Kit contract
-        run: |
-          kit_info="$(azd x version)" || {
-            printf '%s\n' "$kit_info" >&2
-            exit 1
-          }
-          printf '%s\n' "$kit_info"
-          kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"
-          if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then
-            echo "Unverified Extensions Kit version: $kit_version. Review its release and publish contracts before publication." >&2
-            exit 1
-          fi
-
-      # Target metadata must already belong to the validated commit.
-      - name: Sync Version Files
-        shell: bash
-        run: |
-          file_version="$(cat version.txt)"
-          extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"
-          case "$extension_version" in
-            "\"$VERSION\""|"'$VERSION'") extension_version="$VERSION" ;;
-          esac
-          if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then
-            echo "Commit version.txt and extension.yaml for $VERSION before tagging; publication does not repair validated source." >&2
-            exit 1
-          fi
-
-      # Bounded notes are prepared before the irreversible extension tag.
-      - name: Prepare extension release notes
-        run: bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "$RUNNER_TEMP/extension-release-notes.md"
-
-      # ── Build & pack ──
-      - name: Build Extension
-        env:
-          REQUIRE_RELEASE_ADMISSION: '1'
-        run: azd x build --all --skip-install
-
-      - name: Pack Extension
-        run: azd x pack -o ./artifacts
+      # The pinned Extensions Kit builds and packs the exact source before the
+      # irreversible extension tag; extension_prepare.sh owns the Kit pin.
+      - name: Prepare extension packages
+        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
 
       - name: Record extension artifact provenance
         run: |

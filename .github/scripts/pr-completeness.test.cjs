@@ -459,6 +459,28 @@ test('body-only edits have distinct checks/concurrency; real validation retains 
   assert.throws(() => createPlan({ ...source, base_changed: null }, []));
 });
 
+test('ci:full-suite labels validate the unchanged head; other labels are metadata', () => {
+  const real = prRouting('pull_request', { action: 'synchronize' });
+  const body = prRouting('pull_request', { action: 'edited', changes: { body: { from: '' } } });
+  for (const name of ['ci:full-suite', 'CI:Full-Suite']) {
+    assert.deepEqual(prRouting('pull_request', { action: 'labeled', label: { name } }), real);
+  }
+  for (const name of ['ci:fast', 'ci:full-suite-x', 'documentation']) {
+    assert.deepEqual(prRouting('pull_request', { action: 'labeled', label: { name } }), body);
+  }
+  for (const event of [{ action: 'labeled' }, { action: 'labeled', label: null }, { action: 'labeled', label: {} },
+    { action: 'labeled', label: { name: '' } }, { action: 'labeled', label: { name: 7 } },
+    { action: 'unlabeled', label: { name: 'ci:full-suite' } }]) {
+    assert.throws(() => prEventMode(event));
+  }
+  for (const event of ['push', 'merge_group', 'workflow_dispatch']) {
+    assert.equal(prRouting(event, { action: 'labeled', label: { name: 'documentation' } }).mode, 'non_pr');
+  }
+  assert.equal(createPlan({ ...source, action: 'labeled' }, ['internal/models/outcome.go']).source.action, 'labeled');
+  assert.throws(() => createPlan({ ...source, action: 'labeled', base_changed: true }, []), /Metadata-only/);
+  assert.throws(() => createPlan({ ...source, action: 'unlabeled' }, []), /Unsupported PR action/);
+});
+
 test('pinned edited-event contract requires old ref and SHA, but same-SHA different-ref retargets remain valid', () => {
   // octokit/webhooks aa80c24: pull_request/edited.schema.json requires both ref.from and sha.from.
   const event = {
@@ -867,6 +889,14 @@ test('production Git discovery covers renamed/deleted inputs and stacked bases; 
     'the changed transitive helper must actually cause runtime selection');
   assert.equal(plan.source.base_ref, 'feature/stack-parent');
   assert.equal(plan.paths.includes('parent-only'), false);
+  for (const [name, status] of [['CI:Full-Suite', 0], ['documentation', 1]]) {
+    fs.writeFileSync(eventPath, JSON.stringify({ ...event, action: 'labeled', label: { name } }));
+    const labeled = invoke();
+    assert.equal(labeled.status, status, labeled.stderr);
+    if (status === 0) assert.deepEqual(JSON.parse(labeled.stdout), { ...plan, source: { ...plan.source, action: 'labeled' } });
+    else assert.match(labeled.stderr, /Metadata-only edit is not PR validation/);
+  }
+  fs.writeFileSync(eventPath, JSON.stringify(event));
   const planPath = path.join(directory, 'plan.json');
   const stepsPath = path.join(directory, 'steps.json');
   const evaluationPath = path.join(directory, 'evaluation.json');
