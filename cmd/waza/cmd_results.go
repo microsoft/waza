@@ -53,7 +53,8 @@ Examples:
   waza results list --skill my-skill --model gpt-4o
   waza results list --since 2026-01-01 --limit 10
   waza results list --format json`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
 				return fmt.Errorf("invalid format %q: expected table or json", format)
 			}

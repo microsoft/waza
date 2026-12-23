@@ -253,28 +253,10 @@ jobs:
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
 
-      # Target metadata must already belong to the validated commit.
-      - name: Sync Version Files
-        shell: bash
-        run: |
-          file_version="$(cat version.txt)"
-          extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"
-          case "$extension_version" in
-            "\"$VERSION\""|"'$VERSION'") extension_version="$VERSION" ;;
-          esac
-          if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then
-            echo "Commit version.txt and extension.yaml for $VERSION before tagging; publication does not repair validated source." >&2
-            exit 1
-          fi
-
-      # Bounded notes are prepared before the irreversible extension tag.
-      - name: Prepare extension release notes
-        run: bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "$RUNNER_TEMP/extension-release-notes.md"
-
       # The pinned Extensions Kit builds and packs the exact source before the
       # irreversible extension tag; extension_prepare.sh owns the Kit pin.
       - name: Prepare extension packages
-        run: bash .github/scripts/extension_prepare.sh "$SOURCE_SHA"
+        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
 
       - name: Record extension artifact provenance
         run: |
@@ -305,15 +287,10 @@ jobs:
           if-no-files-found: error
 
       # ── Release & publish ──
-      - name: Create exact extension tag exclusively
-        run: |
-          extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"
-          created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs" \
-            -f "ref=refs/tags/$extension_tag" -f "sha=$GITHUB_SHA" --jq '.object.sha')" || {
-            echo "Cannot create exclusive extension tag $extension_tag. Inspect existing refs and permissions; no existing tag was replaced." >&2
-            exit 1
-          }
-          test "$created_sha" = "$GITHUB_SHA"
+      # A tag an earlier attempt created at this source is reused only while no
+      # extension release exists, so a rerun resumes publication.
+      - name: Create or reuse exact extension tag
+        run: bash .github/scripts/extension_tag.sh "$VERSION" "$SOURCE_SHA"
 
       - name: Release Extension
         run: |
