@@ -669,7 +669,8 @@ test('planner routes unflagged and newly ineligible briefs to maintainers withou
   let reads = 0;
   f.github.rest.issues.get = async data => {
     const result = await get(data);
-    if (data.issue_number === 43 && ++reads === 2) result.data.labels = names(readyTags);
+    // Reads of #43: the issue loop, its post-write validation, then the brief loop.
+    if (data.issue_number === 43 && ++reads === 3) result.data.labels = names(readyTags);
     return result;
   };
   const brief = number => ({ number, question: 'Which path?', options: ['First', 'Second'], recommendation: 'A', blocks: [] });
@@ -1165,31 +1166,47 @@ test('a verified member whose fix settled on main counts toward release readines
   const updated_at = '2026-12-10T00:00:00Z';
   const main = { nameWithOwner: 'microsoft/waza' };
   const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: main };
-  for (const [name, pulls, stamp, ready, duringApply] of [
-    ['settled', [merged], updated_at, true],
-    ['follow-up PR open', [merged, { ...merged, number: 201, state: 'OPEN' }], updated_at, false],
-    ['changed after the run began', [merged], '2026-12-11T00:00:00Z', false],
-    ['commented during apply', [merged], updated_at, false, true],
-    ['not landed', [], updated_at, false],
+  const layers = { lines: 650, layers: [{ title: 'Validator', lines: 350 }, { title: 'Docs', lines: 300 }] };
+  for (const [name, pulls, stamp, count, ready, recorded, mutate, extra] of [
+    ['settled', [merged], updated_at, 2, true, true],
+    ['follow-up PR open', [merged, { ...merged, number: 201, state: 'OPEN' }], updated_at, 1, false, true],
+    ['changed after the run began', [merged], '2026-12-11T00:00:00Z', 1, false, false],
+    ['commented during apply', [merged], updated_at, 1, false, false, 42],
+    ['ready member commented during apply', [merged], updated_at, 2, false, true, 43],
+    ['reviewed not-ready', [merged], updated_at, 1, false, false, null, { readiness: 'not-ready', evidence: 'Fix incomplete.' }],
+    ['planner stack comment', [merged], updated_at, 2, true, true, null, { size: layers }],
+    ['not landed', [], updated_at, 1, false, true],
   ]) {
     const landed = issue(42, ['type:bug', 'area:cli', 'release:v0.42.6'], { milestone, updated_at: stamp });
     const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: pulls },
       issues: [landed, issue(43, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at })] });
+    let started = '2026-12-10T23:00:00Z';
+    f.github.rest.actions.getWorkflowRun = async () => ({ data: { run_started_at: started } });
+    const during = minutes => new Date(Date.parse(started) + minutes * 60000).toISOString();
     const list = f.github.rest.issues.listForRepo;
     let inventories = 0;
     // The second inventory of a pass is the refreshed one, read after the issue loop.
     f.github.rest.issues.listForRepo = async data => {
-      if (duringApply && ++inventories % 2 === 0) Object.assign(landed, { updated_at: '2026-12-10T23:30:00Z', comments: 1 });
+      if (mutate && ++inventories % 2 === 0) Object.assign(f.issues.find(i => i.number === mutate), { updated_at: during(30), comments: 1 });
       return list(data);
     };
-    const plan = fullPlan([{ ...keep(42), linked_pr: pulls.length > 0 }, keep(43)],
+    const comment = f.github.rest.issues.createComment;
+    f.github.rest.issues.createComment = async data => {
+      const target = f.issues.find(i => i.number === data.issue_number);
+      Object.assign(target, { comments: (target.comments ?? 0) + 1, updated_at: during(40) });
+      return comment(data);
+    };
+    const plan = fullPlan([{ ...keep(42), linked_pr: pulls.length > 0, ...extra }, keep(43)],
       { releases: [{ version: milestone.title, summary: 'Patch.' }] });
     await planRelease(f.github, context('schedule', {}), plan, true);
     const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
-    assert(tracker.body.includes(`Implementation (${ready ? 2 : 1}/2 ready)`), `${name}: first pass`);
-    assert.equal(tracker.body.includes('42@2026-12-10T23:30:00Z'), false, `${name}: no verification for an outside change`);
+    const marked = () => /<!-- waza-release-verified:(\S*) -->/.exec(tracker.body)[1].split(',').map(entry => entry.split('@')[0]);
+    assert(tracker.body.includes(`Implementation (${count}/2 ready)`), `${name}: first pass`);
+    assert.equal(marked().includes('42'), recorded, `${name}: verification of #42`);
+    assert.equal(marked().includes('43'), mutate !== 43, `${name}: verification of #43`);
+    started = '2026-12-10T23:50:00Z';
     await planRelease(f.github, context('schedule', {}), plan, true);
-    assert(tracker.body.includes(`Implementation (${ready ? 2 : 1}/2 ready)`), name);
+    assert(tracker.body.includes(`Implementation (${count}/2 ready)`), name);
     assert.equal(tracker.labels.some(l => l.name === 'release:ready'), ready, name);
     assert(!landed.labels.some(l => l.name.startsWith('priority:') || l.name === 'agent:ready'), name);
   }

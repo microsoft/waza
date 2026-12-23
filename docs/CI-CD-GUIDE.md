@@ -960,13 +960,15 @@ Unreviewed issues are not verified `keep` entries and cannot grant or keep
 `updated_at`, so verification survives rotation only while that issue is unchanged.
 With the same required labels and no blockers, a currently verified member can
 count without `agent:ready` or a priority if GitHub shows a closing PR merged into
-`microsoft/waza:main` and no open closing PR. Current means recorded at the
-member's live `updated_at`, or reviewed this run with no change since the run
-began. This does not add `agent:ready` to the issue or bypass
+`microsoft/waza:main` and no open closing PR. Verification is current when it was
+recorded at the member's live `updated_at`, or when the member was reviewed this
+run, was unchanged when the run began, and afterwards holds exactly the planner's
+own label, milestone and stack-plan writes. Any other change during the run
+withdraws it for every member, and an explicit `not-ready` review withdraws a
+recorded verification. This does not add `agent:ready` to the issue or bypass
 open release prerequisites, and apply rejects a `ready` proposal for such landed work.
 A verified, unchanged member of an open release milestone without a `release:`
-label receives that release's label; if anything else changes during the write,
-its verification is not recorded. A focused batch may map an issue to a release
+label receives that release's label. A focused batch may map an issue to a release
 with an open tracker without a `releases` entry, and never replaces that
 tracker's summary. Closure candidates outside the
 cohort stay listed. Workflow gating issues still receive automatic scheduling
