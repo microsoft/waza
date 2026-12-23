@@ -1,0 +1,104 @@
+{
+  "kind": "waza.usage-error-telemetry-taxonomy",
+  "schema_version": "1.0",
+  "taxonomy_version": "1.2",
+  "extends": {
+    "taxonomy_version": "1.1",
+    "path": "usage-error-taxonomy-1.1.json",
+    "rule": "Taxonomy 1.0 and 1.1 entries are unchanged and keep emitting on schemas 1.2 and 1.3. This file adds only the entries below, emitted as taxonomy_version 1.2 on schema 1.4. No error_code string is shared with an earlier taxonomy, so each code still names exactly one group."
+  },
+  "activation": {
+    "scope": "cli-only",
+    "endpoint": "existing approved APIM /v1/events",
+    "retention_table": "WazaUsage_CL",
+    "live": false,
+    "deployment_order": "The collector must validate and store schema 1.4 before any CLI emits it. A collector that rejects 1.4 would drop the whole usage event."
+  },
+  "body": {
+    "encoding": "utf-8-json",
+    "maximum_bytes": 4096
+  },
+  "identity": "Unchanged from taxonomy 1.0: event_id is a random UUIDv4 per occurrence, retries reuse the exact bytes, and installation_id is never a grouping key or shown on group or PM surfaces.",
+  "privacy": "Unchanged from taxonomy 1.0. No message, path, argument, model name, hook command, URL, identifier or hash is sent.",
+  "eligibility": {
+    "admit": "A fault is eligible only when an exact walk of the error tree finds exactly one distinct admitted cause, proven by an exact typed assertion or sentinel identity. A typed marker is never attached when its context is done or its cause matches context.Canceled or context.DeadlineExceeded. Never classify by error text.",
+    "exclude": ["arbitrary error", "task admission, required-skill, task-load, filter or workspace validation failure", "session resume or send failure", "two or more distinct admitted causes, or any unknown cause, in one error tree", "cancellation or deadline", "test or eval assertion failure", "success"],
+    "wire_rule": "Excluded and unknown causes omit taxonomy_version, error_code and error_stage and are sent as the unchanged schema 1.0 event."
+  },
+  "entries": [
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_copilot_provider_failed",
+      "error_stage": "initialize",
+      "category": "copilot_provider",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {"kind": "typed_error", "value": "*execution.CopilotFailure{Code: CodeProvider}", "package": "github.com/microsoft/waza/internal/execution", "boundary": "CopilotEngine.Initialize, custom provider configuration"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_copilot_provider_failed", "error_stage": "initialize", "classification": "expected_configuration"}]
+    },
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_copilot_start_failed",
+      "error_stage": "initialize",
+      "category": "copilot_start",
+      "severity": "error",
+      "classification": "operational",
+      "source": {"kind": "typed_error", "value": "*execution.CopilotFailure{Code: CodeStart}", "package": "github.com/microsoft/waza/internal/execution", "boundary": "CopilotEngine.Initialize, Copilot client start"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_copilot_start_failed", "error_stage": "initialize", "classification": "operational"}]
+    },
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_copilot_auth_failed",
+      "error_stage": "initialize",
+      "category": "copilot_authentication",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {"kind": "typed_error", "value": "*execution.CopilotFailure{Code: CodeAuth}", "package": "github.com/microsoft/waza/internal/execution", "boundary": "CopilotEngine.Initialize, authentication status error or unauthenticated client"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_copilot_auth_failed", "error_stage": "initialize", "classification": "expected_configuration"}]
+    },
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_copilot_session_create_failed",
+      "error_stage": "execute",
+      "category": "copilot_session_create",
+      "severity": "error",
+      "classification": "operational",
+      "source": {"kind": "typed_error", "value": "*execution.CopilotFailure{Code: CodeCreate}", "package": "github.com/microsoft/waza/internal/execution", "boundary": "CopilotEngine.Execute CreateSession -> EvalRunner.OperationalCause -> cmd/waza.BenchmarkError cause"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_copilot_session_create_failed", "error_stage": "execute", "classification": "operational"}]
+    },
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_setup_hook_failed",
+      "error_stage": "initialize",
+      "category": "eval_hooks",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {"kind": "typed_error", "value": "*orchestration.SetupHookError", "package": "github.com/microsoft/waza/internal/orchestration", "boundary": "orchestration.StartRunSetup before_run hooks, shared by waza run and the runner"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_setup_hook_failed", "error_stage": "initialize", "classification": "expected_configuration"}]
+    },
+    {
+      "taxonomy_version": "1.2",
+      "error_code": "run_no_tasks_selected",
+      "error_stage": "input",
+      "category": "task_selection",
+      "severity": "error",
+      "classification": "expected_configuration",
+      "source": {"kind": "sentinel", "value": "orchestration.ErrNoTestCases", "package": "github.com/microsoft/waza/internal/orchestration", "boundary": "EvalRunner.runNormalBenchmark after tasks are loaded and filtered, with no context error"},
+      "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_no_tasks_selected", "error_stage": "input", "classification": "expected_configuration"}]
+    }
+  ],
+  "authoritative_emission": {
+    "direct_command": "Each fault is classified once, on the waza run command_completed event. waza run benchmark execution_completed events stay 1.0."
+  },
+  "grouping": {
+    "tuple": ["taxonomy_version", "command", "error_code", "error_stage"],
+    "excluded": ["schema_version", "waza_version", "timestamp", "event_id", "installation_id"],
+    "static_only": "category, severity, and classification are looked up from this taxonomy by tuple and are not event fields."
+  },
+  "wire": {
+    "shape": "Schema 1.4 is the usage-telemetry 1.0 command_completed event with required taxonomy_version 1.2, error_code and error_stage. It replaces, not accompanies, the 1.0 event it would otherwise have been.",
+    "usage_counts": "A 1.4 event is an ordinary usage occurrence; usage queries must accept schema_version 1.0 through 1.4 alike.",
+    "taxonomy_version": "Carried on the wire as the constant \"1.2\". The collector stores it as sent and uses it in the group key; it must not infer it from schema_version or waza_version.",
+    "groups_snapshot": "Error groups snapshot 1.0 has a closed coordinate list and must exclude taxonomy 1.2 groups until a later snapshot version admits them."
+  }
+}

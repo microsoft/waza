@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assessed** for results that lack it. Gates, statuses and exit codes
   are unchanged, and historical results are not backfilled (#1518).
 
+- Usage error telemetry schema 1.4 and taxonomy 1.2 define six `waza run`
+  codes for failures after the spec loads: Copilot provider, start,
+  authentication and session-creation failures, a failed `before_run` hook,
+  and an empty task selection. The contract is published for the collector;
+  no CLI sends these codes yet (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
