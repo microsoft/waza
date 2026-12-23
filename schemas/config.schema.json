@@ -262,7 +262,7 @@
       "default": [
         {
           "name": "public",
-          "url": "https://github.com/waza-evals"
+          "url": "https://example.com/waza-registry"
         }
       ],
       "items": {

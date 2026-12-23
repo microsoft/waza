@@ -71,6 +71,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
+- `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
+  with `--strict`, its absolute limit, matching `waza tokens check --strict`
+  and the documented exit codes. CI steps that match exit code 2 exactly
+  should match nonzero or 1 instead
+  ([#1646](https://github.com/microsoft/waza/issues/1646)).
+- `waza coverage` finds a skill whose `SKILL.md` is at the scanned root and
+  scans the `.waza.yaml` `paths.skills` and `paths.evals` directories, as
+  `waza check` does. An invalid `.waza.yaml` is now reported instead of
+  ignored ([#1643](https://github.com/microsoft/waza/issues/1643)).
+- `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
+  `paths.evals` layout when no eval path is given, from the workspace root or
+  the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag

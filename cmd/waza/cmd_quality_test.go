@@ -181,19 +181,37 @@ func TestQualityCommand_EngineError(t *testing.T) {
 	require.Contains(t, err.Error(), "judge execution")
 }
 
-func TestQualityCommand_MissingSkill(t *testing.T) {
-	orig := newQualityEngine
-	newQualityEngine = func(string) execution.AgentEngine {
-		return &qualityTestEngine{output: qualityValidJSON}
+func TestQualityCommand_InvalidSkillRejectedBeforeRuntime(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-skill")
+	empty := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(empty, "SKILL.md"), []byte(" \n"), 0o644))
+	badFrontmatter := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(badFrontmatter, "SKILL.md"), []byte("---\nname: [unterminated\n---\n# Body\n"), 0o644))
+
+	cases := []struct {
+		name, path, want string
+	}{
+		{"missing", missing, "skill path does not exist"},
+		{"empty", empty, "parsing SKILL.md"},
+		{"malformed frontmatter", badFrontmatter, "parsing SKILL.md"},
 	}
-	t.Cleanup(func() { newQualityEngine = orig })
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := newQualityEngine
+			newQualityEngine = func(string) execution.AgentEngine {
+				t.Fatal("quality must not create the judge runtime for invalid skill input")
+				return nil
+			}
+			t.Cleanup(func() { newQualityEngine = orig })
 
-	cmd := newQualityCommand()
-	cmd.SetArgs([]string{"/nonexistent/skill/path"})
+			cmd := newQualityCommand()
+			cmd.SetArgs([]string{tc.path, "--model", "judge-model"})
 
-	err := cmd.Execute()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "skill path does not exist")
+			err := cmd.Execute()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+		})
+	}
 }
 
 func TestQualityCommand_CustomRubricNotYetSupported(t *testing.T) {

@@ -57,7 +57,7 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 		t.Fatalf("Registries length = %d, want 1", len(cfg.Registries))
 	}
 	assertEqual(t, "Registries[0].Name", "public", cfg.Registries[0].Name)
-	assertEqual(t, "Registries[0].URL", "https://github.com/waza-evals", cfg.Registries[0].URL)
+	assertEqual(t, "Registries[0].URL", "https://example.com/waza-registry", cfg.Registries[0].URL)
 }
 
 func TestLoad_FullConfig(t *testing.T) {
