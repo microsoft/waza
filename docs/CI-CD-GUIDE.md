@@ -957,8 +957,11 @@ preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
 Unreviewed issues are not verified `keep` entries and cannot grant or keep
 `release:ready`. A release tracker records each verified member with its
-`updated_at`, so verification survives rotation only while that issue is unchanged;
-every member also needs its live readiness labels. Closure candidates outside the
+`updated_at`, so verification survives rotation only while that issue is unchanged.
+With the same required labels and no blockers, a currently verified member can
+count without `agent:ready` if GitHub shows a closing PR merged into
+`microsoft/waza:main`. This does not add `agent:ready` to the issue or bypass
+open release prerequisites. Closure candidates outside the
 cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.

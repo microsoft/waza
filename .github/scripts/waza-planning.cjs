@@ -980,11 +980,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const old = trackerFor(refreshed, title);
     if (!release && !old) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
-    // An unselected member is not re-checked in the issue loop, so its live labels must still satisfy readiness.
+    // An unselected member is not re-checked in the issue loop, so use its live labels.
     const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
       labels(issue).some(l => /^priority:p[012]$/.test(l)) && labels(issue).some(l => l.startsWith('type:')) &&
       labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
-    const eligible = members.filter(issue => !readinessFailed.has(issue.number) && labels(issue).includes('agent:ready') &&
+    const candidates = members.filter(issue => !readinessFailed.has(issue.number) &&
       !labels(issue).some(l => [...FLAGS, 'agent:blocked', 'release:backlog'].includes(l)) && labelled(issue));
     // Release lesson L20: an open release prerequisite blocks release:ready until it lands, even when agent:ready.
     const prerequisites = members.filter(releasePrerequisite);
@@ -993,6 +993,16 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const verified = members.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
       plan.issues.some(item => item.number === issue.number && item.verified === true));
     const allReviewed = verified.length === members.length;
+    const verifiedNumbers = new Set(verified.map(issue => issue.number));
+    const needsLanding = candidates.filter(issue => !labels(issue).includes('agent:ready') && verifiedNumbers.has(issue.number));
+    const landed = new Set();
+    for (let offset = 0; offset < needsLanding.length; offset += SWEEP_LIMIT) {
+      const links = await linkedPullRequests(github, needsLanding.slice(offset, offset + SWEEP_LIMIT).map(issue => issue.number));
+      for (const [number, pulls] of links) {
+        if (pulls.some(pr => pr.merged_to_main)) landed.add(number);
+      }
+    }
+    const eligible = candidates.filter(issue => labels(issue).includes('agent:ready') || landed.has(issue.number));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
       `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
@@ -1015,7 +1025,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const tracked = new Set([...members.map(i => i.number), ...releaseHeld.map(line => Number(HELD_LINE.exec(line)[1]))]);
     const body = `${release?.summary ?? trackerText(old.body).split('\n\n### Implementation')[0]}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
-    const keepReady = focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
+    const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
@@ -1054,7 +1064,7 @@ const DIGEST_CHUNK_BYTES = 20000;
 const SWEEP_ISSUE_BYTES = 8000;
 const SWEEP_PULL_LIMIT = 40;
 const FOCUSED_CONTEXT_LIMIT = 20;
-const CLOSING_PULL_FIELDS = 'closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state } }';
+const CLOSING_PULL_FIELDS = 'closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state baseRefName baseRepository { nameWithOwner } } }';
 
 function compact(text, max) {
   const value = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -1114,7 +1124,9 @@ function markerMetadata(comment) {
 function closingPulls(node) {
   const refs = node.closedByPullRequestsReferences;
   if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
-  return refs.nodes.map(pr => ({ number: pr.number, state: pr.state }));
+  return refs.nodes.map(pr => ({ number: pr.number, state: pr.state,
+    merged_to_main: pr.state === 'MERGED' && pr.baseRefName === 'main' &&
+      pr.baseRepository?.nameWithOwner === `${REPO.owner}/${REPO.repo}` }));
 }
 
 async function linkedPullRequests(github, numbers) {
