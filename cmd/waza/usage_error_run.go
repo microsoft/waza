@@ -77,6 +77,8 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return copilotFailureCodes[node.Code], true
 	case *orchestration.SetupHookError:
 		return usagetelemetry.ErrorRunSetupHookFailed, true
+	case *orchestration.IncompleteOperationalCause:
+		return usagetelemetry.NoErrorCode, true
 	}
 	if err == orchestration.ErrNoTestCases { //nolint:errorlint // Exact per-node identity; see classifyRunError.
 		return usagetelemetry.ErrorRunNoTasksSelected, true

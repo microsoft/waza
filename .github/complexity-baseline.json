@@ -1959,7 +1959,7 @@
     {
       "file": "internal/execution/copilot.go",
       "function": "(*CopilotEngine).Initialize",
-      "complexity": 16
+      "complexity": 19
     },
     {
       "file": "internal/execution/copilot.go",

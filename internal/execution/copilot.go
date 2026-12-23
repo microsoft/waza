@@ -475,17 +475,6 @@ func (e *CopilotEngine) SetWorkspaceRoot(root string) {
 	e.workspaceRoot = root
 }
 
-// copilotAuthFailure returns the marked authentication failure, if any.
-func copilotAuthFailure(ctx context.Context, resp *copilot.GetAuthStatusResponse, err error) error {
-	if err != nil {
-		return copilotFailure(ctx, CodeAuth, fmt.Errorf("failed to get copilot authentication status. Use any installed instance of copilot CLI and run \"copilot login\" before using this command: %w", err))
-	}
-	if resp == nil || !resp.IsAuthenticated {
-		return copilotFailure(ctx, CodeAuth, errors.New("copilot is not authenticated. Use any installed instance of copilot CLI and run \"copilot login\" before using this command"))
-	}
-	return nil
-}
-
 // Initialize sets up the Copilot client
 func (e *CopilotEngine) Initialize(ctx context.Context) error {
 	if e.diagnostics != nil {
@@ -500,7 +489,7 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 	}
 	client := e.currentClient()
 	if err := client.Start(ctx); err != nil {
-		return copilotFailure(ctx, CodeStart, fmt.Errorf("copilot failed to start: %w", err))
+		return copilotStartFailure(ctx, err)
 	}
 
 	if err := e.startMu.lock(ctx); err != nil {
@@ -525,7 +514,11 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return fmt.Errorf("copilot failed to start: %w", ctx.Err())
 		}
-		e.startErr = copilotAuthFailure(ctx, authStatusResp, err)
+		if err != nil {
+			e.startErr = copilotFailure(ctx, CodeAuth, fmt.Errorf("failed to get copilot authentication status. Use any installed instance of copilot CLI and run \"copilot login\" before using this command: %w", err))
+		} else if authStatusResp == nil || !authStatusResp.IsAuthenticated {
+			e.startErr = copilotFailure(ctx, CodeAuth, fmt.Errorf("copilot is not authenticated. Use any installed instance of copilot CLI and run \"copilot login\" before using this command"))
+		}
 		if e.startErr != nil && e.ownsClient {
 			if err := client.Stop(); err != nil {
 				e.startErr = errors.Join(e.startErr, fmt.Errorf("failed to stop unauthenticated Copilot client: %w", err))

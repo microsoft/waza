@@ -137,6 +137,7 @@ type EvalRunner struct {
 	partialBaseline      *models.EvaluationOutcome
 	partialBaselinePhase bool
 	operationalCause     error
+	uncausedErrors       bool
 
 	pairwiseTaskIDs         map[string]struct{}
 	pairwiseBaselineMu      sync.RWMutex
@@ -435,7 +436,7 @@ func (r *EvalRunner) RunBenchmark(ctx context.Context) (*models.EvaluationOutcom
 
 func (r *EvalRunner) runBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
 	r.partialMu.Lock()
-	r.operationalCause = nil
+	r.operationalCause, r.uncausedErrors = nil, false
 	r.partialMu.Unlock()
 
 	// before_run may generate task inputs, so it runs before tasks are loaded
@@ -1596,7 +1597,7 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 					tc.DisplayName, runNum, attempt, maxAttempts)
 			}
 		}
-		if run.Status == models.StatusError && runCause != nil {
+		if run.Status == models.StatusError {
 			r.recordOperationalCause(runCause)
 		}
 
@@ -1628,19 +1629,31 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 }
 
 func (r *EvalRunner) recordOperationalCause(cause error) {
+	r.partialMu.Lock()
+	defer r.partialMu.Unlock()
 	if cause == nil {
+		r.uncausedErrors = true
 		return
 	}
-	r.partialMu.Lock()
 	r.operationalCause = errors.Join(r.operationalCause, cause)
-	r.partialMu.Unlock()
 }
+
+// IncompleteOperationalCause wraps the retained causes when another errored
+// run retained none, so they do not explain the whole run. Its text is the
+// wrapped text.
+type IncompleteOperationalCause struct{ Err error }
+
+func (e *IncompleteOperationalCause) Error() string { return e.Err.Error() }
+func (e *IncompleteOperationalCause) Unwrap() error { return e.Err }
 
 // OperationalCause returns the in-process causes associated with completed
 // operationally errored runs. Causes are never serialized into results JSON.
 func (r *EvalRunner) OperationalCause() error {
 	r.partialMu.Lock()
 	defer r.partialMu.Unlock()
+	if r.uncausedErrors && r.operationalCause != nil {
+		return &IncompleteOperationalCause{Err: r.operationalCause}
+	}
 	return r.operationalCause
 }
 

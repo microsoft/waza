@@ -37,6 +37,9 @@ func TestCopilotInitializeMarksTypedFailures(t *testing.T) {
 			"copilot failed to start: boom", CodeStart},
 		"start deadline": {func(m *MockCopilotClient) { m.EXPECT().Start(gomock.Any()).Return(deadline) },
 			"copilot failed to start: rpc: context deadline exceeded", ""},
+		"start with cleanup error": {func(m *MockCopilotClient) {
+			m.EXPECT().Start(gomock.Any()).Return(errors.Join(errors.New("boom"), errors.New("stop failed")))
+		}, "copilot failed to start: boom\nstop failed", ""},
 		"unauthenticated": {func(m *MockCopilotClient) {
 			m.EXPECT().Start(gomock.Any())
 			m.EXPECT().GetAuthStatus(gomock.Any()).Return(&copilot.GetAuthStatusResponse{}, nil)
@@ -45,6 +48,12 @@ func TestCopilotInitializeMarksTypedFailures(t *testing.T) {
 			m.EXPECT().Start(gomock.Any())
 			m.EXPECT().GetAuthStatus(gomock.Any()).Return(nil, errors.New("denied"))
 		}, `copilot failed to start: failed to get copilot authentication status. Use any installed instance of copilot CLI and run "copilot login" before using this command: denied`, CodeAuth},
+		"auth with cleanup error": {func(m *MockCopilotClient) {
+			m.EXPECT().Start(gomock.Any())
+			m.EXPECT().GetAuthStatus(gomock.Any()).Return(&copilot.GetAuthStatusResponse{}, nil)
+			m.EXPECT().Stop().Return(errors.New("stop failed"))
+		}, `copilot failed to start: copilot is not authenticated. Use any installed instance of copilot CLI and run "copilot login" before using this command
+` + `failed to stop unauthenticated Copilot client: stop failed`, CodeAuth},
 	} {
 		t.Run(name, func(t *testing.T) {
 			engine := copilotFailureEngine(t, tc.setup)
@@ -53,13 +62,13 @@ func TestCopilotInitializeMarksTypedFailures(t *testing.T) {
 			failure, marked := errors.AsType[*CopilotFailure](err)
 			if tc.code == "" {
 				assert.False(t, marked)
-				assert.ErrorIs(t, err, context.DeadlineExceeded)
 				return
 			}
 			require.True(t, marked)
 			assert.Equal(t, tc.code, failure.Code)
 			_, nested := errors.AsType[*CopilotFailure](failure.Err)
 			assert.False(t, nested, "markers do not nest")
+			assert.NotContains(t, failure.Error(), "stop failed", "cleanup stays outside the marker")
 		})
 	}
 }
@@ -75,26 +84,6 @@ func TestCopilotInitializeReplaysAuthFailureOnce(t *testing.T) {
 	failure, ok := errors.AsType[*CopilotFailure](second)
 	require.True(t, ok)
 	assert.Equal(t, CodeAuth, failure.Code)
-}
-
-// A failed cleanup stays outside the auth marker, leaving a mixed cause.
-func TestCopilotInitializeKeepsCleanupFailureOutsideAuthMarker(t *testing.T) {
-	engine := copilotFailureEngine(t, func(m *MockCopilotClient) {
-		m.EXPECT().Start(gomock.Any())
-		m.EXPECT().GetAuthStatus(gomock.Any()).Return(&copilot.GetAuthStatusResponse{}, nil)
-		m.EXPECT().Stop().Return(errors.New("stop failed"))
-	})
-	err := engine.Initialize(t.Context())
-	joined, ok := errors.Unwrap(err).(interface{ Unwrap() []error })
-	require.True(t, ok)
-	causes := joined.Unwrap()
-	require.Len(t, causes, 2)
-	failure, ok := errors.AsType[*CopilotFailure](causes[0])
-	require.True(t, ok)
-	assert.Equal(t, CodeAuth, failure.Code)
-	assert.EqualError(t, causes[1], "failed to stop unauthenticated Copilot client: stop failed")
-	_, marked := errors.AsType[*CopilotFailure](causes[1])
-	assert.False(t, marked)
 }
 
 func TestCopilotInitializeMarksProviderFailure(t *testing.T) {

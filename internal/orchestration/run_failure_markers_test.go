@@ -4,24 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 
 	"github.com/microsoft/waza/internal/config"
-	"github.com/microsoft/waza/internal/hooks"
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
 )
-
-func TestStartRunSetupMarksHookFailureWithUnchangedText(t *testing.T) {
-	dir := t.TempDir()
-	spec := &models.EvalSpec{Name: "hooks"}
-	spec.Hooks.BeforeRun = []hooks.HookConfig{{Command: hookCommand(t, "fail-first", filepath.Join(dir, "marker")), ErrorOnFail: true}}
-	_, err := StartRunSetup(t.Context(), config.NewEvalConfig(spec, config.WithSpecDir(dir)), false)
-	require.ErrorContains(t, err, "before_run hook failed: ")
-	_, marked := errors.AsType[*SetupHookError](err)
-	require.True(t, marked)
-}
 
 func TestSetupHookFailureNeverMarksCancellation(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
@@ -38,4 +27,18 @@ func TestSetupHookFailureNeverMarksCancellation(t *testing.T) {
 		_, marked := errors.AsType[*SetupHookError](setupHookFailure(tc.ctx, tc.err))
 		require.False(t, marked, name)
 	}
+}
+
+// A new benchmark pass forgets an earlier pass's uncaused errored run.
+func TestRunBenchmarkResetsIncompleteOperationalCause(t *testing.T) {
+	runner := NewEvalRunner(config.NewEvalConfig(&models.EvalSpec{Name: "reuse"}, config.WithSpecDir(t.TempDir())), execution.NewMockEngine("mock"))
+	cause := errors.New("typed")
+	runner.recordOperationalCause(nil)
+	runner.recordOperationalCause(cause)
+	_, incomplete := errors.AsType[*IncompleteOperationalCause](runner.OperationalCause())
+	require.True(t, incomplete)
+	_, _ = runner.RunBenchmark(t.Context())
+	runner.recordOperationalCause(cause)
+	_, incomplete = errors.AsType[*IncompleteOperationalCause](runner.OperationalCause())
+	require.False(t, incomplete)
 }

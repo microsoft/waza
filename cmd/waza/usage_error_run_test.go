@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
@@ -126,4 +127,31 @@ func TestUsageTelemetry_RunSpecErrorsUseSchema13(t *testing.T) {
 			assert.NotContains(t, string(body), "yaml")
 		})
 	}
+}
+
+type mixedCauseEngine struct{ *execution.MockEngine }
+
+func (e *mixedCauseEngine) Execute(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	resp := &execution.ExecutionResponse{ErrorMsg: "tool denied by policy", WorkspaceDir: req.WorkspaceDir}
+	if req.Message == "create" {
+		resp.ErrorMsg, resp.ExecutionCause = "failed to create session", &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("x")}
+	}
+	return resp, nil
+}
+
+// A run whose other errored task retained no cause, such as a tool-policy
+// denial, must not be classified by the one typed cause that was retained.
+func TestClassifyRunErrorWithholdsCodeWhenAnErroredRunHasNoCause(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"create", "deny"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, id+".yaml"), []byte("id: "+id+"\ninputs:\n  prompt: "+id+"\n"), 0o600))
+	}
+	spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 30, TrialsPerTask: 1}}
+	runner := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), &mixedCauseEngine{execution.NewMockEngine("m")}, orchestration.WithSkipGraders())
+	outcome, err := runner.RunBenchmark(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 2, outcome.Digest.Errors)
+	cause := runnerOperationalCause(runner)
+	require.ErrorContains(t, cause, "failed to create session")
+	assert.Equal(t, usagetelemetry.NoErrorCode, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
 }
