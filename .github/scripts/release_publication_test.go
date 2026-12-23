@@ -503,7 +503,8 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local := strings.NewReplacer("${{ github.repository }}", "microsoft/waza", ".github/scripts/extension_tag.sh", filepath.ToSlash(tagScript))
+	// The quoted variable keeps checkout paths with spaces as one argument.
+	local := strings.NewReplacer("${{ github.repository }}", "microsoft/waza", ".github/scripts/extension_tag.sh", `"$EXTENSION_TAG_SCRIPT"`)
 	var script strings.Builder
 	for _, name := range names {
 		script.WriteString(local.Replace(steps[name].Run))
@@ -589,7 +590,8 @@ azd() {
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
 			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "RUNNER_TEMP="+t.TempDir(),
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state, "SOURCE_SHA="+source, "GITHUB_REPOSITORY=microsoft/waza")
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state, "SOURCE_SHA="+source, "GITHUB_REPOSITORY=microsoft/waza",
+				"EXTENSION_TAG_SCRIPT="+filepath.ToSlash(tagScript))
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != published {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)
