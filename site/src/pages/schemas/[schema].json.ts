@@ -37,6 +37,7 @@ import usageTelemetry from '../../../../schemas/usage-telemetry-1.0.schema.json'
 import usageModelTelemetry from '../../../../schemas/usage-model-telemetry-1.1.schema.json';
 import usageErrorTelemetry from '../../../../schemas/usage-error-telemetry-1.2.schema.json';
 import usageErrorTelemetry13 from '../../../../schemas/usage-error-telemetry-1.3.schema.json';
+import usageErrorTelemetry14 from '../../../../schemas/usage-error-telemetry-1.4.schema.json';
 import usageErrorGroups from '../../../../schemas/usage-error-groups-1.0.schema.json';
 import usageErrorTriagePlan from '../../../../schemas/usage-error-triage-plan-1.0.schema.json';
 
@@ -80,6 +81,7 @@ export function getStaticPaths() {
     { params: { schema: 'usage-model-telemetry-1.1.schema' }, props: { schema: usageModelTelemetry } },
     { params: { schema: 'usage-error-telemetry-1.2.schema' }, props: { schema: usageErrorTelemetry } },
     { params: { schema: 'usage-error-telemetry-1.3.schema' }, props: { schema: usageErrorTelemetry13 } },
+    { params: { schema: 'usage-error-telemetry-1.4.schema' }, props: { schema: usageErrorTelemetry14 } },
     { params: { schema: 'usage-error-groups-1.0.schema' }, props: { schema: usageErrorGroups } },
     { params: { schema: 'usage-error-triage-plan-1.0.schema' }, props: { schema: usageErrorTriagePlan } },
   ];
