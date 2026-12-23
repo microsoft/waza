@@ -38,12 +38,22 @@ func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 		"tokens count --nope":      "unknown flag: --nope",
 		"--nope run":               "unknown flag: --nope",
 		"help nothere":             `unknown help topic ["nothere"]; see waza --help`,
+		"new eval":                 "accepts 1 arg(s), received 0",
+		"run --workers abc":        `invalid argument "abc" for "--workers" flag: must be an integer`,
 	} {
 		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Fields(args)...)...)
 		require.Equal(t, ExitError, got.code, args)
 		assert.Equal(t, []string{message, "waza: command-line problem, not a waza bug. " +
 			"Check the command, its arguments and its flags with waza help <command>."}, stderrLines(got.stderr), args)
 	}
+}
+
+func TestErrorReport_CommandLineFailureExcludesChosenExitCodes(t *testing.T) {
+	plain := errors.New("accepts 1 arg(s), received 0")
+	assert.True(t, commandLineFailure(plain, false))
+	assert.False(t, commandLineFailure(plain, true), "a run function was entered")
+	assert.False(t, commandLineFailure(&ExitCodeError{Code: 2, Err: plain}, false), "an Args check chose its exit code")
+	assert.False(t, commandLineFailure(nil, false))
 }
 
 func TestErrorReport_UnclassifiedRuntimeErrorIsPossibleBug(t *testing.T) {
@@ -57,20 +67,25 @@ func TestErrorReport_UnclassifiedRuntimeErrorIsPossibleBug(t *testing.T) {
 // Commands that did not silence Cobra printed "Error: X" then "X" (#1648).
 func TestErrorReport_CommandsPrintOneDiagnostic(t *testing.T) {
 	isolateUsageTelemetry(t)
-	commands := map[string][]string{
-		"tokens":   {"tokens", "count", "--format", "xml"},
-		"coverage": {"coverage", filepath.Join(t.TempDir(), "missing")},
-		"grade":    {"grade", "eval.yaml"},
-		"new eval": {"new", "eval"},
+	commandLine := failureLine(failureContext{commandLine: true})
+	unclassified := faultLine(usagetelemetry.NoErrorCode)
+	commands := map[string]struct {
+		args  []string
+		fault string
+	}{
+		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, unclassified},
+		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, unclassified},
+		"grade":    {[]string{"grade", "eval.yaml"}, commandLine},
+		"new eval": {[]string{"new", "eval"}, commandLine},
 	}
-	for name, args := range commands {
+	for name, tc := range commands {
 		t.Run(name, func(t *testing.T) {
-			text := invokeCLI(t, append([]string{"--no-update-check"}, args...)...)
+			text := invokeCLI(t, append([]string{"--no-update-check"}, tc.args...)...)
 			require.Equal(t, ExitError, text.code)
 			lines := stderrLines(text.stderr)
 			require.Len(t, lines, 2, text.stderr)
 			assert.NotContains(t, text.stderr, "Error: ")
-			assert.True(t, strings.HasPrefix(lines[1], "waza: "), text.stderr)
+			assert.Equal(t, tc.fault, lines[1])
 		})
 	}
 }

@@ -55,6 +55,13 @@ func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
 	return code != usagetelemetry.NoErrorCode || exit != ExitTestFailed
 }
 
+// commandLineFailure reports a Cobra parse, dispatch or argument error. An
+// ExitCodeError returned before the run function is the command's own choice.
+func commandLineFailure(err error, entered bool) bool {
+	_, chosen := errors.AsType[*ExitCodeError](err)
+	return err != nil && !entered && !chosen
+}
+
 // failureLine reports an unclassified command-line failure as a setup problem.
 func failureLine(fc failureContext) string {
 	if fc.commandLine && fc.code == usagetelemetry.NoErrorCode {
