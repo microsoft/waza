@@ -230,7 +230,8 @@ ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)).
 ### Taxonomy 1.2 (classified, not yet emitted)
 
 Schema 1.4, [`schemas/usage-error-telemetry-1.4.schema.json`](../schemas/usage-error-telemetry-1.4.schema.json),
-defines six `waza run` codes for failures after the spec loads, from
+defines six `waza run` codes for failures after the spec loads and two
+`waza check` codes, from
 [`schemas/usage-error-taxonomy-1.2.json`](../schemas/usage-error-taxonomy-1.2.json):
 
 | Code | Stage | Classified from |
@@ -239,8 +240,11 @@ defines six `waza run` codes for failures after the spec loads, from
 | `run_copilot_session_create_failed` | `execute` | Typed Copilot session-creation failures of every errored task |
 | `run_setup_hook_failed` | `initialize` | A failed `before_run` hook |
 | `run_no_tasks_selected` | `input` | No task left after loading and filtering |
+| `check_skill_not_found` | `input` | `waza check` found no SKILL.md, or no workspace skill with the given name |
+| `check_skill_invalid` | `input` | `waza check` read an empty SKILL.md or malformed frontmatter |
 
-It is the 1.3 command shape with `taxonomy_version: "1.2"`; no model name,
+It is the 1.3 command shape with `command: "run"` or `"check"` and
+`taxonomy_version: "1.2"`; no model name,
 hook command, path or message is sent. The codes do not reuse earlier code
 strings, so each code still names one group. Task admission, required skills,
 task loading, workspace checks, session resume or send failures, mixed causes,

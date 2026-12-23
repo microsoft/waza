@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for every error code. Telemetry events are unchanged; a failure with no code
   counts as `waza` (#1632).
 
+- `waza check` classifies a missing SKILL.md or unknown skill name as
+  `check_skill_not_found`, and an empty SKILL.md or malformed frontmatter as
+  `check_skill_invalid`, both `user` faults with a fix hint. Taxonomy 1.2 and
+  schema 1.4 admit them with `command: "check"`; 1.4 emission stays off (#1634).
+
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`

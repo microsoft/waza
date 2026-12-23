@@ -26,10 +26,17 @@ func (e *runSpecLoadError) Unwrap() error { return e.err }
 // distinct admitted cause and no unrecognized cause, so a mixed failure never
 // joins a group it only partly explains. It never reads text.
 func classifyRunError(err error) usagetelemetry.ErrorCode {
+	return classifySingleCause(err, runErrorNodeCode)
+}
+
+// classifySingleCause walks every node of the error tree. nodeCode reports a
+// node's code and whether the node is terminal; a leaf that no terminal node
+// covers counts as an unknown cause.
+func classifySingleCause(err error, nodeCode func(error) (usagetelemetry.ErrorCode, bool)) usagetelemetry.ErrorCode {
 	causes := map[usagetelemetry.ErrorCode]bool{}
 	var walk func(error)
 	walk = func(err error) {
-		if code, terminal := runErrorNodeCode(err); terminal {
+		if code, terminal := nodeCode(err); terminal {
 			causes[code] = true
 			return
 		}

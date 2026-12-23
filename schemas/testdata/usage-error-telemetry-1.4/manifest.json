@@ -6,14 +6,19 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.4.schema.json",
-      "sha256": "960dcc0e34dad8fea7f6276487d69c9bd2446a163ede4623450f0148e99469d8"
+      "sha256": "adff1aebdfba4fefa6c6a74b382b39747444798bb4b771425f6f1bf030b3ba91"
     },
     {
       "path": "../../usage-error-taxonomy-1.2.json",
-      "sha256": "b8142c655c00cbd5f4f5eb0cc572e306e7cf2b8d2a227c133ac6fadf037a7068"
+      "sha256": "fbbe680d9d5426732c6daddcf6ccebeaf90c016790fab03a7f3cf58c9a4cea2d"
     }
   ],
   "fixtures": [
+    {
+      "path": "invalid-check-command-run-code.json",
+      "expected": "invalid",
+      "sha256": "919ffc28fcdffb6493540cc2781686182403335bee04e35649cfd289575961d6"
+    },
     {
       "path": "invalid-ci.json",
       "expected": "invalid",
@@ -68,6 +73,16 @@
       "path": "invalid-test-failed.json",
       "expected": "invalid",
       "sha256": "0290ba536189f17bc575c80c61c8eb18a8b5560e86638a771be86c5fc970e788"
+    },
+    {
+      "path": "valid-check-skill-invalid.json",
+      "expected": "valid",
+      "sha256": "585b90e8987827cc7085a11e27a91b1d51a594a0f93eb7fba51ac05fdb3053cc"
+    },
+    {
+      "path": "valid-check-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "669b4d6d2e72fc90b2219c0b3550e5f4aa30923b53fe43e810867e86d0d51a0f"
     },
     {
       "path": "valid-run-copilot-auth-failed.json",
