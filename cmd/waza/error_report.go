@@ -42,6 +42,9 @@ func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if exitErr, ok := errors.AsType[*ExitCodeError](err); ok && exitErr.Verdict {
+		return false
+	}
 	if _, verdict := errors.AsType[*TestFailureError](err); verdict && exit == ExitTestFailed {
 		return false
 	}
