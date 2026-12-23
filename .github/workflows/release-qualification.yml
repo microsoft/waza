@@ -496,3 +496,55 @@ jobs:
         run: |
           printf 'Candidate qualification completed for `%s`.\n\nNo version tag, GitHub Release, or public registry image was created.\n\nEvidence artifact: %s\n\nAssurance package artifact: `%s`\n' \
             "$SOURCE_SHA" "$EVIDENCE_URL" "$PACKAGE_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  # release.yml's extension preparation before any tag exists; it creates no tag
+  # or release and calls the same script.
+  extension-dry-run:
+    name: Build and pack the azd extension without publication
+    needs: [source, validation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+      VERSION: ${{ needs.source.outputs.version }}
+      RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.validation.outputs.dashboard_manifest_sha256 }}
+      RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.validation.outputs.dashboard_run_attempt }}
+    steps:
+      - name: Check out validated source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+          fetch-depth: 1
+          lfs: true
+          persist-credentials: false
+      - name: Require exact, clean source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Set dashboard artifact path
+        run: echo "RELEASE_DASHBOARD_ARTIFACT=$RUNNER_TEMP/release-dashboard" >> "$GITHUB_ENV"
+      - name: Download exact-source dashboard
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.validation.outputs.dashboard_artifact_name }}
+          path: ${{ runner.temp }}/release-dashboard
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Download dashboard checker dependency
+        run: sh .github/scripts/go_mod_download.sh golang.org/x/net golang.org/x/sys
+      - name: Install exact-source dashboard
+        run: bash .github/scripts/release_dashboard_handoff.sh install
+      - name: Require built dashboard output
+        run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check
+      - name: Require clean packaged source
+        run: bash .github/scripts/release_source_check.sh
+      - name: Install Azure Developer CLI
+        uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
+      - name: Prepare extension packages
+        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
