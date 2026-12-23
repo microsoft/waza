@@ -618,12 +618,16 @@ pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
-source and snapshot change together. Local checks use `origin/main`;
+source and snapshot change together. Local checks compare against the merge base
+of `HEAD` and `origin/main`, so a branch cut before main lowered or removed an
+entry is not charged for functions it never touched;
 `WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
 CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
 for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
 evidence fails. The initial reviewed bootstrap is allowed only against
-`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7` selected through `WAZA_COMPLEXITY_BASE`;
+a later deletion cannot reactivate it, and a local merge base without the
+baseline fails until the branch merges `origin/main`.
 Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
 ratchet and this base guard. Release checks compare the already-landed source
 baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.

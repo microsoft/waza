@@ -42,3 +42,10 @@ func OverrideActivationForTesting(collector string, httpClient *http.Client, def
 		endpoint, testHTTPClient, defaultCollectionOn, ciCollectionOn, devBuildCollectionOn = prevEndpoint, prevClient, prevDefault, prevCI, prevDev
 	}
 }
+
+// RegisterErrorForTesting registers one code for tests, such as a waza-fault
+// code before any exists. The returned function removes it again.
+func RegisterErrorForTesting(spec ErrorSpec) (restore func()) {
+	registerErrors(spec)
+	return func() { delete(errorRegistry, spec.Code) }
+}
