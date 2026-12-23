@@ -17,6 +17,10 @@ const ErrorTaxonomyVersion = "1.0"
 // (schemas/usage-error-taxonomy-1.1.json).
 const ErrorTaxonomy11Version = "1.1"
 
+// ErrorTaxonomy12Version is carried by schema 1.4 usage events
+// (schemas/usage-error-taxonomy-1.2.json).
+const ErrorTaxonomy12Version = "1.2"
+
 // ErrorCode is one typed cause from the closed error taxonomy. Callers
 // select a code only from an errors.Is sentinel or exact typed diagnostic;
 // unknown causes use NoErrorCode and keep the unchanged 1.0 event.
@@ -112,6 +116,11 @@ var errorCollectionOn = true
 // unchanged 1.0 event.
 var errorTaxonomy11On = true
 
+// errorTaxonomy12On gates schema 1.4 emission. It stays off until the
+// collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2
+// causes keep the unchanged 1.0 event.
+var errorTaxonomy12On = false
+
 type errorSourceKey struct{}
 
 // WithErrorSource attaches typed CLI provenance to an execution context.
@@ -156,7 +165,8 @@ func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time
 
 func errorFields(code ErrorCode, source ErrorSource) map[string]any {
 	entry, ok := errorRegistry[code]
-	if !ok || (entry.Taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) {
+	if !ok || (entry.Taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) ||
+		(entry.Taxonomy == ErrorTaxonomy12Version && !errorTaxonomy12On) {
 		return nil
 	}
 	extra := map[string]any{"schema_version": entry.Schema, "taxonomy_version": entry.Taxonomy,
