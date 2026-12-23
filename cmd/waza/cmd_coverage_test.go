@@ -164,12 +164,12 @@ func TestBuildCoverageReport_RootSkillDirectory(t *testing.T) {
 	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
 }
 
-// #1643: .waza.yaml paths.skills and paths.evals are scanned.
+// #1643: .waza.yaml paths.skills, paths.evals and files.evalFile are honored.
 func TestBuildCoverageReport_ConfiguredPaths(t *testing.T) {
 	root := t.TempDir()
-	writeEval(t, root, ".waza.yaml", "paths:\n  skills: agents/\n  evals: checks/\n")
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: agents/\n  evals: checks/\nfiles:\n  evalFile: suite.yaml\n")
 	writeSkill(t, root, filepath.Join("agents", "beta"), "beta")
-	writeEval(t, root, filepath.Join("checks", "beta", "eval.yaml"), "skill: beta\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeEval(t, root, filepath.Join("checks", "beta", "suite.yaml"), "skill: beta\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
 	writeTask(t, root, filepath.Join("checks", "beta", "tasks", "a.yaml"), "beta-a")
 
 	report, err := buildCoverageReport(root, nil)

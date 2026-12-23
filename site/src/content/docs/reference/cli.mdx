@@ -1351,7 +1351,7 @@ The command parses the skill description, `USE FOR` triggers, `DO NOT USE FOR` t
 Without an eval path, the command looks for `eval.yaml` or `eval.yml` next to
 `SKILL.md` and in its `evals/` and `tests/` directories, then in the workspace
 layout `waza check` uses: `evals/<skill-name>/eval.yaml`, honoring
-`.waza.yaml` `paths.evals` and `files.eval_file`.
+`.waza.yaml` `paths.evals` and `files.evalFile`.
 
 ### Flags
 
@@ -1478,7 +1478,8 @@ waza coverage [root]
 Skills are discovered in `skills/`, `.github/skills/`, the `.waza.yaml`
 `paths.skills` directory, and the root itself when it contains `SKILL.md`.
 Evals are discovered in `evals/`, the `.waza.yaml` `paths.evals` directory, and
-each skill's directory. An invalid `.waza.yaml` is reported as an error.
+each skill's directory, as `eval.yaml`, `eval.yml` or the configured
+`files.evalFile`. An invalid `.waza.yaml` is reported as an error.
 
 ### Flags
 

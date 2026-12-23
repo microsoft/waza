@@ -118,7 +118,7 @@ Use --path to add additional directories to scan for eval and skill files.`,
 }
 
 func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, error) {
-	absRoot, discoverPaths, err := resolveCoverageRoot(root, discoverPaths)
+	absRoot, discoverPaths, evalNames, err := resolveCoverageRoot(root, discoverPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, 
 	gradersBySkill := make(map[string]map[string]struct{})
 	var inspectionFailures []string
 
-	evalPaths, err := discoverEvalFiles(absRoot, skillPaths, discoverPaths)
+	evalPaths, err := discoverEvalFiles(absRoot, skillPaths, discoverPaths, evalNames)
 	if err != nil {
 		return nil, err
 	}
@@ -241,29 +241,33 @@ func addGraderKinds(kinds map[string]struct{}, evalGraders []models.GraderConfig
 	}
 }
 
-// resolveCoverageRoot validates the root directory and adds the .waza.yaml
+// resolveCoverageRoot validates the root directory, adds the .waza.yaml
 // paths.skills and paths.evals directories, resolved as `waza check` resolves
-// them, to the --path list.
-func resolveCoverageRoot(root string, discoverPaths []string) (string, []string, error) {
+// them, to the --path list, and returns the eval filenames to recognize.
+func resolveCoverageRoot(root string, discoverPaths []string) (string, []string, []string, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", nil, fmt.Errorf("resolving root path: %w", err)
+		return "", nil, nil, fmt.Errorf("resolving root path: %w", err)
 	}
 	info, err := os.Stat(absRoot)
 	if err != nil {
-		return "", nil, fmt.Errorf("invalid root path %q: %w", root, err)
+		return "", nil, nil, fmt.Errorf("invalid root path %q: %w", root, err)
 	}
 	if !info.IsDir() {
-		return "", nil, fmt.Errorf("root path %q is not a directory", root)
+		return "", nil, nil, fmt.Errorf("root path %q is not a directory", root)
 	}
 	paths, err := loadProjectWorkspaceDetectPaths(absRoot)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
+	}
+	evalNames := []string{"eval.yaml", "eval.yml"}
+	if paths.evalFile != "" && !slices.Contains(evalNames, paths.evalFile) {
+		evalNames = append(evalNames, paths.evalFile)
 	}
 	if paths.configDir == "" {
-		return absRoot, discoverPaths, nil
+		return absRoot, discoverPaths, evalNames, nil
 	}
-	return absRoot, append(slices.Clone(discoverPaths), paths.skillsDir, paths.evalsDir), nil
+	return absRoot, append(slices.Clone(discoverPaths), paths.skillsDir, paths.evalsDir), evalNames, nil
 }
 
 func discoverSkillFiles(root string, discoverPaths []string) (map[string]string, error) {
@@ -342,7 +346,7 @@ func recordSkillFile(found map[string]string, seenPaths map[string]struct{}, pat
 	}
 }
 
-func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths []string) ([]string, error) {
+func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths, evalNames []string) ([]string, error) {
 	searchRoots := []string{filepath.Join(root, "evals")}
 	for _, p := range discoverPaths {
 		searchRoots = append(searchRoots, resolvePath(root, p))
@@ -365,7 +369,7 @@ func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths 
 				}
 				return nil
 			}
-			if d.Name() == "eval.yaml" || d.Name() == "eval.yml" {
+			if slices.Contains(evalNames, d.Name()) {
 				absPath, absErr := filepath.Abs(path)
 				if absErr != nil {
 					absPath = filepath.Clean(path)
@@ -380,13 +384,12 @@ func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths 
 
 	for _, skillPath := range skillPaths {
 		skillDir := filepath.Dir(skillPath)
-		for _, rel := range []string{
-			"eval.yaml", "eval.yml",
-			filepath.Join("evals", "eval.yaml"), filepath.Join("evals", "eval.yml"),
-			filepath.Join("tests", "eval.yaml"), filepath.Join("tests", "eval.yml"),
-		} {
-			p := filepath.Join(skillDir, rel)
-			if isFile(p) {
+		for _, sub := range []string{"", "evals", "tests"} {
+			for _, name := range evalNames {
+				p := filepath.Join(skillDir, sub, name)
+				if !isFile(p) {
+					continue
+				}
 				absPath, absErr := filepath.Abs(p)
 				if absErr != nil {
 					absPath = filepath.Clean(p)
