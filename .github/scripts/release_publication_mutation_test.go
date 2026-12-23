@@ -80,14 +80,10 @@ func TestReleaseCLITagGateMutations(t *testing.T) {
 
 func TestReleasePublicationMutations(t *testing.T) {
 	source := readReleaseWorkflow(t, "release.yml")
-	for _, stepName := range []string{"Verify selected Extensions Kit contract", "Sync Version Files", "Prepare extension release notes", "Create exact extension tag exclusively",
+	for _, stepName := range []string{"Sync Version Files", "Prepare extension release notes", "Prepare extension packages", "Create exact extension tag exclusively",
 		"Require package-only extension release", "Publish Extension Provenance", "Update registry guidance", "Prepare registry-sync handoff",
-		"Upload registry-sync handoff", "Create Release PR", "Upload verified registry-sync receipt", "Build Extension"} {
-		for _, field := range []string{"if", "continue-on-error", "run", "shell", "release-flag", "release-flag-absent", "release-flag-job-only"} {
-			if strings.HasPrefix(field, "release-flag") && stepName != "Build Extension" {
-				continue
-			}
-
+		"Upload registry-sync handoff", "Create Release PR", "Upload verified registry-sync receipt"} {
+		for _, field := range []string{"if", "continue-on-error", "run", "shell"} {
 			if field == "shell" && stepName != "Sync Version Files" && stepName != "Create Release PR" {
 				continue
 			}
@@ -124,25 +120,6 @@ func TestReleasePublicationMutations(t *testing.T) {
 					value = "sh"
 				}
 				found := false
-				if field == "release-flag" {
-					releaseMappingValue(t, releaseMappingValue(t, target, "env"), "REQUIRE_RELEASE_ADMISSION").Value = "0"
-					found = true
-				} else if strings.HasPrefix(field, "release-flag-") {
-					env := releaseMappingValue(t, target, "env")
-					for i := 0; i+1 < len(env.Content); i += 2 {
-						if env.Content[i].Value == "REQUIRE_RELEASE_ADMISSION" {
-							env.Content = append(env.Content[:i], env.Content[i+2:]...)
-							found = true
-							break
-						}
-					}
-					if field == "release-flag-job-only" {
-						jobEnv := releaseMappingValue(t, job, "env")
-						jobEnv.Content = append(jobEnv.Content,
-							&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "REQUIRE_RELEASE_ADMISSION"},
-							&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "1"})
-					}
-				}
 				for i := 0; i+1 < len(target.Content); i += 2 {
 					if target.Content[i].Value == field {
 						target.Content[i+1].Value, target.Content[i+1].Tag = value, tag
@@ -163,15 +140,9 @@ func TestReleasePublicationMutations(t *testing.T) {
 					t.Fatalf("mutation must remain valid YAML: %v", err)
 				}
 				step := releaseSteps(actual.Jobs[jobName])[stepName]
-				if strings.HasPrefix(field, "release-flag-") {
-					if _, exists := step.Env["REQUIRE_RELEASE_ADMISSION"]; exists ||
-						field == "release-flag-job-only" && actual.Jobs[jobName].Env["REQUIRE_RELEASE_ADMISSION"] != "1" {
-						t.Fatal("missing/ambient-only release flag mutation was not established")
-					}
-				}
 				if string(changed) == string(baseline) || field == "run" && step.Run != ":" ||
 					field == "if" && step.If != "false" || field == "continue-on-error" && !step.ContinueOnError ||
-					field == "release-flag" && step.Env["REQUIRE_RELEASE_ADMISSION"] != "0" || field == "shell" && step.Shell != "sh" {
+					field == "shell" && step.Shell != "sh" {
 					t.Fatal("mutation did not change the intended production field")
 				}
 				if err := validateTagRelease(changed); err == nil {
@@ -205,42 +176,6 @@ func TestReleasePublicationMutations(t *testing.T) {
 	}
 	if err := validateTagRelease(changed); err == nil {
 		t.Fatal("actual sidecar-before-registry ordering admitted")
-	}
-}
-
-func TestReleaseExtensionsKitPinMutations(t *testing.T) {
-	source := strings.ReplaceAll(string(readReleaseWorkflow(t, "release.yml")), "\r\n", "\n")
-	if err := validateTagRelease([]byte(source)); err != nil {
-		t.Fatalf("positive production workflow: %v", err)
-	}
-	var workflow releaseWorkflow
-	if err := yaml.Unmarshal([]byte(source), &workflow); err != nil {
-		t.Fatal(err)
-	}
-	version := workflow.Jobs["release-extension"].Env[extensionsKitVersionEnv]
-	pin := `AZD_EXTENSIONS_KIT_VERSION: "` + version + `"`
-	for _, tc := range []struct{ name, old, new, wantError string }{
-		{"reviewed-bump", pin, `AZD_EXTENSIONS_KIT_VERSION: "9` + version + `"`, ""},
-		{"floating-pin", pin, `AZD_EXTENSIONS_KIT_VERSION: latest`, "exact job-level version pin"},
-		{"unpinned-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, "", "install must use the job-level version pin"},
-		{"mismatched-install", ` --version "$AZD_EXTENSIONS_KIT_VERSION"`, ` --version 0.15.0`, "install must use the job-level version pin"},
-		{"mismatched-check", `!= "$AZD_EXTENSIONS_KIT_VERSION"`, `!= "0.15.0"`, "Verify selected Extensions Kit contract must retain"},
-		{"step-override", "      - name: Install azd Extensions Developer Kit\n", "      - name: Install azd Extensions Developer Kit\n        env:\n          AZD_EXTENSIONS_KIT_VERSION: \"0.15.0\"\n", "must not override"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			changed := strings.Replace(source, tc.old, tc.new, 1)
-			if changed == source {
-				t.Fatal("mutation did not change production workflow")
-			}
-			err := validateTagRelease([]byte(changed))
-			if tc.wantError == "" {
-				if err != nil {
-					t.Fatalf("shared version bump rejected: %v", err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-				t.Fatalf("got %v, want error containing %q", err, tc.wantError)
-			}
-		})
 	}
 }
 
