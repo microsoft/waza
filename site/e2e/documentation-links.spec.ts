@@ -361,7 +361,7 @@ test('current downloads retain the historical v0.41.0 publication record', async
 
 test('beginner learning order and published release availability are visible', async ({ page }) => {
   await page.goto('/waza/');
-  await expect(page.locator('main')).toContainText('New in v0.42.5');
+  await expect(page.locator('main')).toContainText('New in v0.42.9');
   await expect(page.locator('main')).not.toContainText('New in v0.41.0');
   await expect(page.locator('main')).not.toContainText('building upcoming main');
   await page.goto('/waza/quick-start/');
@@ -392,7 +392,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const main = page.locator('main');
     await expect(main.locator('.starlight-aside')).toHaveCount(0);
     const announcement = main.getByRole('link', { name: 'Release article', exact: true });
-    await expect(announcement).toHaveAttribute('href', '/waza/releases/v0-42-5/');
+    await expect(announcement).toHaveAttribute('href', '/waza/releases/v0-42-9/');
     await expect(announcement).toBeInViewport();
     await expect(main.getByRole('link', { name: 'Explore what you can do', exact: true })).toBeInViewport();
     const paragraph = announcement.locator('..');
@@ -405,10 +405,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     }
 
     await announcement.click();
-    await expect(page).toHaveURL(/\/waza\/releases\/v0-42-5\/$/);
+    await expect(page).toHaveURL(/\/waza\/releases\/v0-42-9\/$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.9: telemetry revocation and release publication fixes');
+    await expect(page.locator('main')).toContainText('Usage telemetry honors reset and disable');
+
+    await page.goto('/waza/releases/v0-42-5/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.5: validate spec compatibility strings');
     await expect(page.locator('main')).toContainText('Fixed in this release');
-    await expect(page.locator('main')).toContainText('Waza v0.42.5 is the current standalone release');
+    await expect(page.locator('main')).toContainText('Waza v0.42.5 is a historical standalone release');
 
     await page.goto('/waza/releases/v0-42-2/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.2: responder, trace and partial-grade fixes');

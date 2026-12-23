@@ -971,7 +971,7 @@ test('v0.42.8 release metadata describes the extension fix and credits the works
   assert.equal(publishedReleaseVersion(changelog, read('site/src/content/docs/reference/releases.mdx')), '0.42.9');
 });
 
-test('v0.42.5 patch is documented as the published release', () => {
+test('v0.42.5 patch is documented as a historical release superseded by v0.42.9', () => {
   const article = read('site/src/content/docs/releases/v0-42-5.mdx').replace(/\s+/g, ' ');
   const reference = read('site/src/content/docs/reference/releases.mdx');
   const changelog = read('CHANGELOG.md');
@@ -991,10 +991,11 @@ test('v0.42.5 patch is documented as the published release', () => {
   assert.match(article, /advisory warning/);
   assert.match(article, /readiness/i);
   assert.match(blog, /decoded, untrimmed Unicode code points/);
-  assert.match(blog, /v0\.42\.5 is the current published standalone release/);
+  assert.match(blog, /v0\.42\.5 is now historical, superseded by v0\.42\.9 as the current published standalone release/);
   assert.doesNotMatch(blog, /downloads remain the v0\.42\.4 assets/);
   assert.doesNotMatch(article, /\b(?:candidate|pending)\b/i);
-  assert.match(article, /Waza v0\.42\.5 is the current standalone release/);
+  assert.match(article, /Waza v0\.42\.5 is a historical standalone release, superseded by \[v0\.42\.9\]\(\.\.\/v0-42-9\/\)/);
+  assert.doesNotMatch(article, /v0\.42\.5 is the current/);
   assert.match(article, /Tag `v0\.42\.5` resolves to the release-metadata commit `c63dc2efcc545063297347a1e1e3052a6f878337`/);
   assert.match(article, /\[Release run 48617487472\]\(https:\/\/github\.com\/microsoft\/waza\/actions\/runs\/48617487472\)/);
   assert.match(article, /No authenticated evaluation of the published binaries is recorded/);
@@ -1756,18 +1757,18 @@ test('v0.41 features are labeled as released in v0.41.0', () => {
   }
 });
 
-test('v0.42.5 article owns patch detail while the homepage leads with the current release', () => {
+test('release articles own patch detail while the homepage leads with the current v0.42.9 release', () => {
   const homepage = read('site/src/pages/index.astro');
   const intro = homepage.split('<p class="hero-promise">')[0];
   assert.doesNotMatch(intro, /<Aside\b/);
-  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-5'\)\}/g) ?? []).length, 1);
-  assert.match(intro, /New in v0\.42\.5:/);
-  assert.doesNotMatch(intro, /New in v0\.4[01]\.\d|New in v0\.42\.[01234]:/);
+  assert.equal((intro.match(/href=\{docs\('releases\/v0-42-9'\)\}/g) ?? []).length, 1);
+  assert.match(intro, /New in v0\.42\.9:/);
+  assert.doesNotMatch(intro, /New in v0\.4[01]\.\d|New in v0\.42\.[0-8]:/);
   const announcement = intro.replace(/\s+/g, ' ');
   for (const boundary of [
-    'validates an optional skill <code>compatibility</code> value',
-    '1-500 code-point string',
-    'advisory warning and exit behavior',
+    'on Windows',
+    '<code>waza telemetry reset-id</code> or disable',
+    'a request already in flight cannot be recalled',
   ]) assert.ok(announcement.includes(boundary), boundary);
   assert.doesNotMatch(announcement, /(?:all|every) (?:supported )?(?:platforms?|architectures?)|root cause|#1123/, 'responder evidence limits belong in the release article');
   assert.doesNotMatch(announcement, /no extra setup/, 'only runtime setup is unnecessary; live evaluations still need authentication');
