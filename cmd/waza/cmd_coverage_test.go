@@ -287,6 +287,18 @@ func TestCoverageCommand_UnsupportedFormat(t *testing.T) {
 	assert.Contains(t, err.Error(), `unsupported format "xml"`)
 }
 
+func TestCoverageCommand_UnsupportedFormatBeforeScan(t *testing.T) {
+	cmd := newCoverageCommand()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{t.TempDir(), "--format", "yaml"})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unsupported format "yaml"`)
+	assert.NotContains(t, err.Error(), "no SKILL.md")
+}
+
 func TestRootCommand_HasCoverageSubcommand(t *testing.T) {
 	root := newRootCommand()
 	found := false

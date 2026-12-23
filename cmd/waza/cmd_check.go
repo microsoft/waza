@@ -243,6 +243,9 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 	// Try workspace detection
 	wsCtx, err := resolveWorkspace(args)
+	if err != nil && len(args) > 0 {
+		return err
+	}
 	if err == nil && len(wsCtx.Skills) > 0 {
 		reports, err := runCheckForSkills(cmd, wsCtx, format)
 		return finishCheck(strict, reports, err)

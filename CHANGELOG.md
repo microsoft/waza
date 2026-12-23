@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
   `paths.evals` layout when no eval path is given, from the workspace root or
   the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
+- `waza check <name>` reports `skill "<name>" not found` when the name matches
+  no workspace skill, instead of checking the current directory
+  ([#1645](https://github.com/microsoft/waza/issues/1645)).
+- `waza coverage --format` rejects an unsupported format before scanning
+  ([#1647](https://github.com/microsoft/waza/issues/1647)).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
