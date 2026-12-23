@@ -4,6 +4,7 @@
 **Sub-issues addressed:** [#15](https://github.com/microsoft/waza/issues/15) (Go-module-style references), [#17](https://github.com/microsoft/waza/issues/17) (composable eval construction), [#18](https://github.com/microsoft/waza/issues/18) (plugin extensibility)
 **Author:** @copilot (research)
 **Status:** Historical proposal; current implementation summarized in section 3
+**Note:** The `waza-evals` org and refs in this proposal were never published; current docs use the reserved `example.com/acme/...` placeholder ([#1474](https://github.com/microsoft/waza/issues/1474)).
 **Date:** 2026-06-19 (proposal); as-is checked 2026-12-04
 
 > **Note on location:** Issue #13 originally specified `docs/research/waza-eval-registry-design.md`, but `docs/design/` is the established convention for reviewable architecture decisions (`docs/design/135-improve-concurrency.md`, `docs/design/194-baseline-skill-impact.md`). This PR makes `docs/design/13-eval-registry.md` the canonical design and supersedes any earlier research notes for the eval and grader registry.

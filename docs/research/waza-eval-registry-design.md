@@ -5,6 +5,7 @@
 **Status:** Design proposal
 **Date:** 2026-06-19
 **Author:** @copilot
+**Note:** The `waza-evals` org and refs in this proposal were never published; current docs use the reserved `example.com/acme/...` placeholder ([#1474](https://github.com/microsoft/waza/issues/1474)).
 
 ---
 

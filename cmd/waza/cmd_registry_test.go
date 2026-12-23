@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 
+	wazaconfig "github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/stretchr/testify/require"
@@ -75,10 +78,10 @@ func TestRegistrySearchTableOutput(t *testing.T) {
 	dir := t.TempDir()
 	withWorkingDir(t, dir)
 
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := newRegistrySearchCommand()
 	cmd.SetOut(&out)
-	cmd.SetErr(io.Discard)
+	cmd.SetErr(&errOut)
 	cmd.SetArgs([]string{"factual", "--kind", "grader"})
 
 	require.NoError(t, cmd.Execute())
@@ -89,11 +92,60 @@ func TestRegistrySearchTableOutput(t *testing.T) {
 	require.Contains(t, output, "REGISTRY")
 	require.Contains(t, output, "DESCRIPTION")
 	require.Contains(t, output, "STARS")
-	require.Contains(t, output, "github.com/waza-evals/fact#factuality@v1.0.0")
+	require.Contains(t, output, "example.com/acme/fact#factuality@v1.0.0")
 	require.Contains(t, output, "grader")
 	require.Contains(t, output, "public")
-	require.Contains(t, output, "Prompt grader for factual grounding.")
-	require.Contains(t, output, "128")
+	require.Contains(t, output, "Placeholder: prompt grader for factual grounding.")
+	require.Equal(t, registrySearchPlaceholderNote+"\n", errOut.String())
+}
+
+func TestRegistrySearchJSONOutputWarnsAboutPlaceholders(t *testing.T) {
+	withWorkingDir(t, t.TempDir())
+
+	var out, errOut bytes.Buffer
+	cmd := newRegistrySearchCommand()
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"fact", "--format", "json"})
+
+	require.NoError(t, cmd.Execute())
+
+	var results []registrySearchResult
+	require.NoError(t, json.Unmarshal(out.Bytes(), &results))
+	require.NotEmpty(t, results)
+	for _, result := range results {
+		require.True(t, strings.HasPrefix(result.Ref, "example.com/acme/"), result.Ref)
+		require.Zero(t, result.Stars, result.Ref)
+	}
+	require.Equal(t, registrySearchPlaceholderNote+"\n", errOut.String())
+}
+
+// Docs and bundled samples must not advertise refs in the unowned waza-evals
+// GitHub org (#1474).
+func TestDocumentedRegistryRefsAvoidUnownedOrg(t *testing.T) {
+	unowned := regexp.MustCompile(`github\.com/waza-evals\b`)
+	_, thisFile, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
+	files := []string{filepath.Join(root, "README.md"), filepath.Join(root, "docs", "GUIDE.md"), filepath.Join(root, "schemas", "config.schema.json")}
+	require.NoError(t, filepath.WalkDir(filepath.Join(root, "site", "src", "content", "docs"), func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && (strings.HasSuffix(path, ".md") || strings.HasSuffix(path, ".mdx")) {
+			files = append(files, path)
+		}
+		return err
+	}))
+	require.Greater(t, len(files), 3, "site docs were not discovered")
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		require.NoError(t, err)
+		require.False(t, unowned.Match(data), "%s references the unowned github.com/waza-evals org", file)
+	}
+	for _, entry := range registrySampleCatalog {
+		require.False(t, unowned.MatchString(entry.Ref), entry.Ref)
+		_, err := registry.ParseRef(entry.Ref)
+		require.NoError(t, err, entry.Ref)
+	}
+	require.False(t, unowned.MatchString(wazaconfig.DefaultPublicRegistryURL))
 }
 
 func TestRegistrySearchFlagValidation(t *testing.T) {

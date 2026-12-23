@@ -1429,13 +1429,13 @@ Use registry commands to discover shared grader presets and add them to an eval 
 
 ```bash
 waza registry search factual --kind grader
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 \
+waza registry add example.com/acme/fact#factuality@v1.0.0 \
   --eval evals/code-explainer/eval.yaml \
   --name factuality_strict \
   --set config.threshold=0.9
 ```
 
-`waza registry search` queries configured index sources. By default, Waza searches the public `https://github.com/waza-evals` source. Project `.waza.yaml` files can define a top-level `registries:` list with named sources, and `--registry <name>` limits search to one of them. The current implementation returns bundled sample metadata while live registry index integration is pending.
+`waza registry search` queries configured index sources. No public registry index is published yet (#1202), so the default `public` source is the reserved placeholder `https://example.com/waza-registry`. Project `.waza.yaml` files can define a top-level `registries:` list with named sources, and `--registry <name>` limits search to one of them. The current implementation returns bundled placeholder entries on the reserved `example.com` host; they are not published and will not resolve. Replace `example.com/acme/fact` with the `host/owner/repo` of a published module. If git reports that the repository does not exist, Waza fails with `registry module <host/owner/repo> was not found at <url>` and suggests `git ls-remote <url>`.
 
 `waza registry add` appends a `ref:` grader entry to `eval.yaml`, resolves the ref with the shared remote grader resolver, and updates `waza.lock` with the pinned commit SHA and content digest. Remote executable program graders require `--allow-exec` or interactive confirmation because they can run local commands.
 
