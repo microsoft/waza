@@ -329,7 +329,8 @@ my-eval-suite/
 │       ├── eval.yaml           # Evaluation configuration
 │       ├── tasks/              # Test case definitions
 │       │   ├── basic-usage.yaml
-│       │   └── edge-cases.yaml
+│       │   ├── edge-case.yaml
+│       │   └── should-not-trigger.yaml
 │       └── fixtures/           # Test data and resources
 │           └── sample.py
 ├── .github/workflows/
