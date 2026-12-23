@@ -97,3 +97,36 @@ func legacyGradeExecutor(source evidenceGradeSource, usesEvidence bool) graders.
 	}
 	return source.LegacyExecutor
 }
+
+// regradeUsageSnapshot omits regrade_usage when only legacy judging was
+// possible and no judge session ran; evidence regrades always report it.
+func regradeUsageSnapshot(scope *execution.UsageScope, evidenceRequested bool) *models.EvaluationUsage {
+	snapshot := scope.Snapshot()
+	if !evidenceRequested && len(snapshot.Sessions) == 0 {
+		return nil
+	}
+	return snapshot
+}
+
+// rejectContinueSessionRegrade refuses prompt graders that resume the actor
+// session: saved-result regrading cannot resume a session that ended with
+// the original run.
+func rejectContinueSessionRegrade(configs []models.GraderConfig, task *models.TestCase) error {
+	type named struct {
+		name       string
+		parameters any
+	}
+	all := make([]named, 0, len(configs)+len(task.Validators))
+	for _, config := range configs {
+		all = append(all, named{config.Identifier, config.Parameters})
+	}
+	for _, validator := range task.Validators {
+		all = append(all, named{validator.Identifier, validator.Parameters})
+	}
+	for _, grader := range all {
+		if prompt, ok := grader.parameters.(models.PromptGraderParameters); ok && prompt.ContinueSession {
+			return fmt.Errorf("prompt grader %q uses continue_session, which saved-result regrading cannot resume; rerun the eval with `waza run` instead", grader.name)
+		}
+	}
+	return nil
+}

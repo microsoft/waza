@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -119,6 +121,50 @@ func TestGradeLegacyJudgeLifecycleFailures(t *testing.T) {
 			require.NotContains(t, err.Error(), "requires an execution engine")
 			require.Equal(t, 1, tc.engine.inits)
 			require.Equal(t, 1, tc.engine.shutdowns)
+		})
+	}
+}
+
+func TestGradeRejectsContinueSessionPromptGrader(t *testing.T) {
+	spec, results, workspace := setupLegacyJudgeGrade(t, `id: task-003
+name: Task Three
+inputs:
+  prompt: "Say hello"
+graders:
+  - name: resumed
+    type: prompt
+    config:
+      prompt: Check the conversation.
+      continue_session: true
+`)
+	injectGradeJudge(t, func(string) execution.AgentEngine {
+		t.Fatal("an unsupported continue_session regrade must not start a judge")
+		return nil
+	})
+
+	err := runGrade(t.Context(), io.Discard, io.Discard, spec, "task-003", results, workspace, "", "", false)
+	require.ErrorContains(t, err, `prompt grader "resumed" uses continue_session`)
+}
+
+func TestGradeLegacyRegradeUsageOnlyWhenJudged(t *testing.T) {
+	for _, judged := range []bool{true, false} {
+		t.Run(fmt.Sprintf("judged=%t", judged), func(t *testing.T) {
+			spec, results, workspace := setupLegacyJudgeGrade(t, taskWithLegacyPromptGrader)
+			if !judged {
+				results = gradeResultsFile(t, filepath.Dir(results), outcomeWithTasks(models.TestOutcome{
+					TestID: "task-003",
+					Runs:   []models.RunResult{{Status: models.StatusError, ErrorMsg: "recorded failure", FinalOutput: "hello"}},
+				}))
+			}
+			engine := &gradeJudgeTestEngine{}
+			injectGradeJudge(t, func(string) execution.AgentEngine { return engine })
+			output := filepath.Join(t.TempDir(), "graded.json")
+
+			_ = runGrade(t.Context(), io.Discard, io.Discard, spec, "task-003", results, workspace, "", output, false)
+			graded, err := models.LoadEvaluationOutcome(output)
+			require.NoError(t, err)
+			require.Equal(t, judged, engine.inits == 1)
+			require.Equal(t, judged, graded.RegradeUsage != nil, "regrade_usage is present only when a judge session ran")
 		})
 	}
 }

@@ -126,6 +126,9 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		if graders.HasPairwisePromptGraders(spec.Graders, task) {
 			return errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported")
 		}
+		if err := rejectContinueSessionRegrade(spec.Graders, task); err != nil {
+			return err
+		}
 	}
 	evidenceRequested, evidenceOnly := false, true
 	for _, task := range allTasks {
@@ -361,7 +364,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		graded := orchestration.RegradeOutcome(outcome, finalOutcomes, effectiveJudgeModel, judgeReasoningEffort)
 		graded.RegradeUsage = nil
 		if regradeScope != nil {
-			graded.RegradeUsage = regradeScope.Snapshot()
+			graded.RegradeUsage = regradeUsageSnapshot(regradeScope, evidenceRequested)
 		}
 		if err := saveOutcome(graded, outputFile); err != nil {
 			return errors.Join(errors.Join(gradeErrors...), fmt.Errorf("failed to save graded outcome: %w", err))
