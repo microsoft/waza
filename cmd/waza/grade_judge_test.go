@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -114,13 +117,26 @@ func TestGradeLegacyJudgeLifecycleFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec, results, workspace := setupLegacyJudgeGrade(t, taskWithLegacyPromptGrader)
 			injectGradeJudge(t, func(string) execution.AgentEngine { return tc.engine })
+			output := filepath.Join(t.TempDir(), "graded.json")
+			var stdout bytes.Buffer
 
-			err := runGrade(t.Context(), io.Discard, io.Discard, spec, "task-003", results, workspace, "", "", false)
+			err := runGrade(t.Context(), &stdout, io.Discard, spec, "task-003", results, workspace, "", output, false)
 			require.ErrorIs(t, err, tc.want)
 			require.ErrorContains(t, err, tc.text)
 			require.NotContains(t, err.Error(), "requires an execution engine")
 			require.Equal(t, 1, tc.engine.inits)
 			require.Equal(t, 1, tc.engine.shutdowns)
+
+			var summary models.GradeOutcome
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &summary), "the summary must be published after the judge is finalized")
+			require.Equal(t, models.StatusError, summary.Status)
+			require.Equal(t, models.StatusError, summary.Tasks["task-003"].Status)
+
+			graded, loadErr := models.LoadEvaluationOutcome(output)
+			require.NoError(t, loadErr, "--output must keep the failed regrade's diagnostics")
+			idx := slices.IndexFunc(graded.TestOutcomes, func(o models.TestOutcome) bool { return o.TestID == "task-003" })
+			require.GreaterOrEqual(t, idx, 0)
+			require.Equal(t, models.StatusError, graded.TestOutcomes[idx].Status)
 		})
 	}
 }

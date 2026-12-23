@@ -194,7 +194,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 	taskResults := make(map[string]models.GradeOutcome)
 	gradedOutcomes := make([]models.TestOutcome, 0, len(allTasks))
 	var gradeErrors []error
-	evidenceAttempted := false
+	collectFailures := false
 	for _, tc := range allTasks {
 		runs, ok := runsByTask[tc.TestID]
 		if !ok {
@@ -243,11 +243,11 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		}
 
 		usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
-		evidenceAttempted = evidenceAttempted || usesEvidence
 		result, gradedRuns, gradeErr := gradeTaskRunsWithJudge(ctx, spec, tc, runs, workspace, effectiveJudgeModel, errW, verbose,
 			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor, LegacyExecutor: legacyJudge})
+		collectFailures = judgeAttempted(collectFailures, usesEvidence, legacyJudge)
 		if gradeErr != nil {
-			if !evidenceAttempted {
+			if !collectFailures {
 				return fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr)
 			}
 			gradeErrors = append(gradeErrors, fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr))
@@ -283,6 +283,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			}
 		}
 	}
+	gradeErrors = append(gradeErrors, finalizeLegacyJudge(legacyJudge, spec.Graders, allTasks, taskResults, gradedOutcomes)...)
 
 	if len(taskResults) == 0 {
 		return errors.New("no tasks were graded: none of the spec's tasks had matching runs in the results file")

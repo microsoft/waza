@@ -23,6 +23,40 @@ type lazyGradeJudge struct {
 	once    sync.Once
 	engine  execution.AgentEngine
 	initErr error
+	closed  bool
+}
+
+// judgeAttempted reports whether grading reached a judge that may have
+// recorded paid observations, so later failures must still be published.
+func judgeAttempted(prior, usesEvidence bool, judge *lazyGradeJudge) bool {
+	return prior || usesEvidence || judge.started()
+}
+
+// finalizeLegacyJudge shuts the judge down before results are published. A
+// shutdown failure leaves the judge's final usage unconfirmed, so every task
+// it judged is reported as a grading error in both the summary and --output.
+func finalizeLegacyJudge(judge *lazyGradeJudge, configs []models.GraderConfig, tasks []*models.TestCase,
+	results map[string]models.GradeOutcome, outcomes []models.TestOutcome) []error {
+	err := judge.Close()
+	if err == nil {
+		return nil
+	}
+	for _, task := range tasks {
+		if !usesLegacyPromptJudge(configs, task) {
+			continue
+		}
+		if result, ok := results[task.TestID]; ok {
+			result.Status = models.StatusError
+			result.Error = "Prompt grader judge shutdown failed; no complete verdict is available."
+			results[task.TestID] = result
+		}
+		for i := range outcomes {
+			if outcomes[i].TestID == task.TestID {
+				outcomes[i].Status = models.StatusError
+			}
+		}
+	}
+	return []error{err}
 }
 
 func newLazyGradeJudge(judgeModel, actorModel string) *lazyGradeJudge {
@@ -59,11 +93,17 @@ func (j *lazyGradeJudge) Execute(ctx context.Context, req *execution.ExecutionRe
 	return j.engine.Execute(ctx, req)
 }
 
-// Close shuts down a judge runtime that was started; it is a no-op otherwise.
+// started reports whether a judge runtime was created, so a paid session may
+// have run.
+func (j *lazyGradeJudge) started() bool { return j.engine != nil }
+
+// Close shuts down a judge runtime that was started, once; it is a no-op
+// otherwise.
 func (j *lazyGradeJudge) Close() error {
-	if j.engine == nil {
+	if j.engine == nil || j.closed {
 		return nil
 	}
+	j.closed = true
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	err := errors.Join(j.engine.Shutdown(ctx), execution.ShutdownSharedClient(ctx))
