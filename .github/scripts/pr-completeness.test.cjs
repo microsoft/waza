@@ -148,6 +148,7 @@ test('actual API/model/schema and container paths select production consumers; u
     '.github/scripts/waza-watchdog.cjs', '.github/scripts/waza-watchdog.test.cjs',
     '.github/scripts/waza-ci-coach.cjs', '.github/scripts/waza-ci-coach.test.cjs',
     '.github/scripts/waza-automation-report.cjs',
+    '.github/scripts/release-scope-guard.cjs', '.github/scripts/release-scope-guard.test.cjs',
   ]) {
     assert.equal(applicability([file]).tools, true, file);
   }
