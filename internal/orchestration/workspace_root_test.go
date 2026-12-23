@@ -174,7 +174,7 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T)
 	err := ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks)
 	require.ErrorContains(t, err, "eval definition discovery directory")
 	child := filepath.Join(specDir, "workspaces")
-	for _, root := range []string{child, filepath.Join(specDir, "absent")} {
+	for _, root := range []string{child, filepath.Join(specDir, "absent"), filepath.Join(specDir, ".workspaces"), filepath.Join(specDir, "node_modules")} {
 		err = ValidateWorkspaceRootDiscoveryOverlap(root, spec, specDir, tasks)
 		require.ErrorContains(t, err, "eval definition discovery directory", root)
 	}
@@ -188,10 +188,6 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T)
 	}
 	// Roots two levels below the eval directory are never read.
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(filepath.Join(child, "nested"), spec, specDir, tasks))
-	// Children that discovery skips are not read either.
-	for _, name := range []string{".workspaces", "node_modules", "vendor"} {
-		require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(filepath.Join(specDir, name), spec, specDir, tasks), name)
-	}
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(t.TempDir(), spec, specDir, tasks))
 	spec.Config.DisabledSkills = []string{"*"}
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks))

@@ -40,7 +40,7 @@ func WalkDirectories(directories []string, visit func(string, bool) (WalkAction,
 		}
 		for _, entry := range entries {
 			name := entry.Name()
-			if !entry.IsDir() || IsExcludedDiscoveryChild(name) {
+			if !entry.IsDir() || isExcludedSkillChild(name) {
 				continue
 			}
 			action, err := visit(filepath.Join(dir, name), true)
@@ -107,8 +107,6 @@ func hasSkillFileEntry(entries []os.DirEntry) bool {
 	return false
 }
 
-// IsExcludedDiscoveryChild reports whether WalkDirectories skips a child
-// directory with this name.
-func IsExcludedDiscoveryChild(name string) bool {
+func isExcludedSkillChild(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
 }
