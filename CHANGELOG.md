@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waza bug (`waza`), with the code's fix hint. Unclassified errors count as
   possible waza bugs and link to the issue tracker; completed verdicts,
   cancellations, deadlines and the `waza runner` protocol print no line. Exit
-  codes and telemetry events are unchanged (#1632).
+  codes and telemetry events are unchanged. The new
+  [Troubleshooting errors](https://microsoft.github.io/waza/reference/errors/)
+  page lists every code with its fault and hint (#1632).
+- `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
+  `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
+  `hint` and `exit_code` (#1632).
 
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to

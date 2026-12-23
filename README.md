@@ -3135,6 +3135,7 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 - **[Tutorial](docs/TUTORIAL.md)** - Getting started with writing skill evals
 - **[CI Integration](docs/SKILLS_CI_INTEGRATION.md)** - GitHub Actions workflows for skill evaluation
 - **[Token Management](docs/TOKEN-LIMITS.md)** - Tracking and optimizing skill context size
+- **[Troubleshooting Errors](https://microsoft.github.io/waza/reference/errors/)** - What the fault line after an error means, `WAZA_ERROR_FORMAT=json`, and every error code with its fix
 
 ## Contributing
 

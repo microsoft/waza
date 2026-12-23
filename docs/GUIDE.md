@@ -1965,6 +1965,16 @@ waza serve --tcp :9000
 
 ## Troubleshooting
 
+### Reading a failed command
+
+After an error, waza prints one line saying whether the failure is your setup
+(`user`), an outside service (`external`) or a likely waza bug (`waza`), with a
+fix hint. Unclassified errors count as possible waza bugs. Set
+`WAZA_ERROR_FORMAT=json` to get the error as one JSON object on stderr. Exit
+codes are unchanged. The
+[troubleshooting errors reference](https://microsoft.github.io/waza/reference/errors/)
+lists every code.
+
 ### Port Already in Use
 
 If you see "address already in use," the default port 3000 is taken.

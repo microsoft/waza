@@ -67,6 +67,9 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 // line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
 	applies := fc.annotate && faultApplies(err, exit, fc.code)
+	if writeJSONFailure(diagnostics, message, exit, fc, applies) {
+		return
+	}
 	_, _ = fmt.Fprintln(diagnostics, message)
 	if applies {
 		_, _ = fmt.Fprintln(diagnostics, faultLine(fc.code))

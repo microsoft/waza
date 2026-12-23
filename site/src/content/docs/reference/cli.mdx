@@ -3024,6 +3024,7 @@ A newer version of waza is available: v0.24.0 → v0.28.0. Run: curl -fsSL ... |
 | `WAZA_CACHE` | Cache directory (default: `.waza-cache`) |
 | `WAZA_NO_UPDATE_CHECK` | Set to `1` to disable automatic version check |
 | `WAZA_TELEMETRY_OPTOUT` | Set to `1` or `true` to disable product usage telemetry |
+| `WAZA_ERROR_FORMAT` | Set to `json` to print a failed command's error as one [`cli-error-1.0`](/waza/schemas/cli-error-1.0.schema.json) object on stderr instead of the message and fault line. See [Troubleshooting errors](/waza/reference/errors/). |
 | `WAZA_EVIDENCE_JUDGE_CLI` | Set to `embedded` so `evidence_context` judges use Waza's embedded runtime and ignore `COPILOT_CLI_PATH`, letting the actor keep a pinned CLI. `embedded` is the only accepted value. |
 | `COPILOT_GH_HOST` / `GH_HOST` | GitHub host for a hosted token. Also passed to `evidence_context` judges, so GitHub Enterprise Cloud tokens work. |
 

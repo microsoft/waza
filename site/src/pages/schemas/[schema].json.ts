@@ -40,6 +40,8 @@ import usageErrorTelemetry13 from '../../../../schemas/usage-error-telemetry-1.3
 import usageErrorTelemetry14 from '../../../../schemas/usage-error-telemetry-1.4.schema.json';
 import usageErrorGroups from '../../../../schemas/usage-error-groups-1.0.schema.json';
 import usageErrorTriagePlan from '../../../../schemas/usage-error-triage-plan-1.0.schema.json';
+import usageErrorTaxonomy12 from '../../../../schemas/usage-error-taxonomy-1.2.json';
+import cliError from '../../../../schemas/cli-error-1.0.schema.json';
 
 export function getStaticPaths() {
   return [
@@ -84,6 +86,8 @@ export function getStaticPaths() {
     { params: { schema: 'usage-error-telemetry-1.4.schema' }, props: { schema: usageErrorTelemetry14 } },
     { params: { schema: 'usage-error-groups-1.0.schema' }, props: { schema: usageErrorGroups } },
     { params: { schema: 'usage-error-triage-plan-1.0.schema' }, props: { schema: usageErrorTriagePlan } },
+    { params: { schema: 'usage-error-taxonomy-1.2' }, props: { schema: usageErrorTaxonomy12 } },
+    { params: { schema: 'cli-error-1.0.schema' }, props: { schema: cliError } },
   ];
 }
 
