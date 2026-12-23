@@ -539,17 +539,12 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 23
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "discoverEvalFiles",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/cmd_coverage.go",
-      "function": "discoverSkillFiles",
-      "complexity": 19
+      "complexity": 16
     },
     {
       "file": "cmd/waza/cmd_gate.go",
