@@ -21,7 +21,8 @@ Changes larger than the 400-line default PR size ship as stacked layers; see
 
 Waza's single `go-ci.yml` workflow runs on pull requests targeting any base
 branch, including feature branches used by stacked PRs. It retains the
-`opened`, `synchronize`, and `reopened` activity types plus `edited`, without PR
+`opened`, `synchronize`, and `reopened` activity types plus `edited` and
+`labeled` (only a `ci:full-suite` label validates), without PR
 branch or path filters. Push triggers cover `main`, `develop`, `dev`, and `insider`.
 The former `squad-ci.yml` duplicated the same validation and has been removed.
 Superseded PR runs are cancelled within the same workflow/event/ref. Push
@@ -39,8 +40,12 @@ concurrency group and the new head's run stays pending (#1441).
 
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
-the superseded run. A body- or title-only edit uses its own run-ID group and
-cannot cancel validation. Validation jobs are skipped on that run. GitHub records
+the superseded run. Adding `ci:full-suite` to an open PR (a `labeled` event,
+compared case-insensitively) is also a validation run in the PR group: it runs
+the full tier on the unchanged head and cancels the in-flight fast run. A body-
+or title-only edit, or adding any other label, uses its own run-ID group and
+cannot cancel validation. Validation jobs are skipped on that run. Removing a
+label (`unlabeled`) starts no run. GitHub records
 the three original required validation jobs under their unevaluated conditional
 name expressions, not the `PR metadata (<check> not selected)` strings declared
 inside those expressions. These skipped entries are distinct from the required
@@ -69,7 +74,8 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
   base that advanced after validation, fails attestation.
 - One `metadata-carry-forward` job per required check takes that check's name
   and mirrors that job's conclusion from the attested run only. A base retarget
-  is a newer validation run, so later edits mirror the retargeted result.
+  or a `ci:full-suite` label is a newer validation run, so later metadata
+  events mirror its result.
 - Failed, cancelled, skipped, missing, unattested, or unfinished validation
   fails the carried check. So does a head push, a base ref or base SHA change,
   or a closed PR. The script never reports success without a successful
@@ -125,8 +131,7 @@ flowchart LR
   PR[PR head pushed] --> Fast[Fast tier: Lint, builds, affected tests]
   Fast --> Review[Approval and resolved threads]
   Review --> Admit[Lane admission: add ci:full-suite label]
-  Admit --> Refresh[Lane refresh push]
-  Refresh --> Full[Full sharded suite on the merging head]
+  Admit --> Full[Full sharded suite on the same head]
   Full -->|required checks pass| Main[Merge to main]
 ```
 
@@ -150,11 +155,16 @@ contexts as expected and cannot merge. `Lint` is identical in both tiers. Metada
 carry-forward re-reports the suffixed names for a fast-tier source, and
 completeness admission rejects a receipt from the other tier.
 
-The label is read from the event payload, and `labeled` is not a trigger.
-Lane admission therefore adds `ci:full-suite` first and then makes the one
-lane refresh push, and the coordinator verifies the plan's tier and exact head
-SHA rather than the live label. Removing the label returns later pushes to the
-fast tier; already reported full-suite results stay on their head.
+The tier is read from the event payload. Adding `ci:full-suite` is itself a
+trigger: the `labeled` run validates the current head on the full tier and
+reports the required names there, so lane admission needs no push (#1449).
+When the label arrives with other labels, each label starts its own run; the
+`ci:full-suite` run validates and the others carry results forward. The
+coordinator verifies the plan's tier and exact head SHA rather than the live
+label. Removing the label starts no run and returns later pushes to the fast
+tier; already reported full-suite results stay on their head. A label added
+with a workflow's `GITHUB_TOKEN` starts no run, so automation that adds
+`ci:full-suite` must use a user or App token.
 
 `.github/scripts/go_affected_packages.py` selects the affected packages
 conservatively: changed Go packages and their reverse test dependencies; for
@@ -240,7 +250,7 @@ freshness. The lint complexity guard compares against the group's
 
 ```mermaid
 flowchart LR
-  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite and push]
+  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite]
   Promote --> Head[Full tier green on PR head]
   Head --> Enqueue[gh pr merge --auto]
   Enqueue --> Group[merge_group checks_requested]
@@ -257,8 +267,8 @@ entry here must confirm it. Never self-post that context from a workflow.
 Enqueuing still requires the PR rules: approval, resolved threads, the
 other `pull_request` requirements and every required status check on the PR
 head. Fast-tier heads never report `ubuntu-latest`, `windows-latest` or
-`completeness / PR completeness`, so a PR must first be promoted with
-`ci:full-suite` and one push; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
+`completeness / PR completeness`, so a PR must first be promoted by adding
+`ci:full-suite`, which runs the full tier on its current head; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
 GitHub adds the PR to the queue once those requirements pass. The queue rule's merge
 method applies, so no strategy flag is needed. `gh pr merge --admin` merges
 directly and skips the queue's merge-group validation; do not use it. GitHub
@@ -548,8 +558,8 @@ runners. The single required `Lint` job passes only if the entire matrix and
 the lint shell and workflow controls succeed. Both matrix jobs must succeed
 in the same workflow attempt; if lint needs a retry, rerun all jobs. `Lint`
 still publishes the same source-bound completeness receipt for validation PRs.
-Fast and full PR tiers both run lint; metadata-only edits use the existing
-carry-forward checks.
+Fast and full PR tiers both run lint; metadata-only edits and labels other than
+`ci:full-suite` use the existing carry-forward checks.
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate
 the configuration with its embedded schema, checks the complexity ratchet, and
@@ -1409,7 +1419,8 @@ from another event, run, attempt or merge cannot supply ordinary completeness
 success, and an omitted changed path is rejected. The exported pure `evaluate`
 API remains offline; executing the CLI requires the runner event and checkout.
 
-Body/title-only PR edits must use **distinct check names and concurrency** and
+Body/title-only PR edits and labels other than `ci:full-suite` must use
+**distinct check names and concurrency** and
 must not publish ordinary completeness success or cancel active validation.
 Base-retarget edits require new head/base/tested-merge validation. Pushes and
 manual cold/performance observations must not create a skipped or successful
