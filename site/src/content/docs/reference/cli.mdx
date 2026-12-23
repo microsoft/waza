@@ -1362,6 +1362,11 @@ The command parses the skill description, `USE FOR` triggers, `DO NOT USE FOR` t
 | `[skill-path]` | Path to `SKILL.md` or a skill directory |
 | `[eval.yaml]` | Path to the eval spec |
 
+Without an eval path, the command looks for `eval.yaml` or `eval.yml` next to
+`SKILL.md` and in its `evals/` and `tests/` directories, then in the workspace
+layout `waza check` uses: `evals/<skill-name>/eval.yaml`, honoring
+`.waza.yaml` `paths.evals` and `files.evalFile`.
+
 ### Flags
 
 | Flag | Description |
@@ -1483,6 +1488,12 @@ waza coverage [root]
 | Argument | Description |
 |----------|-------------|
 | `[root]` | Root directory to scan (default: current directory) |
+
+Skills are discovered in `skills/`, `.github/skills/`, the `.waza.yaml`
+`paths.skills` directory, and the root itself when it contains `SKILL.md`.
+Evals are discovered in `evals/`, the `.waza.yaml` `paths.evals` directory, and
+each skill's directory, as `eval.yaml`, `eval.yml` or the configured
+`files.evalFile`. An invalid `.waza.yaml` is reported as an error.
 
 ### Flags
 
@@ -1687,6 +1698,9 @@ back to `main`).
 `--threshold` sets a percentage-change gate for CI — newly added files are
 exempt from threshold checks (no baseline to compare) but still subject to
 absolute limit checks when `--strict` is set.
+
+A threshold breach, or with `--strict` an absolute-limit breach, exits 1 after
+printing the report. Invalid refs, flags or configuration exit 2.
 
 ### waza tokens profile
 

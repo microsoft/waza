@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/specverify"
+	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -242,6 +243,19 @@ func resolveSpecEvalPath(input, skillPath string) (string, error) {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate, nil
 		}
+	}
+	// Fall back to the workspace layout `waza check` and `waza run` resolve,
+	// such as evals/<skill>/eval.yaml and .waza.yaml paths.evals (#1644).
+	skillName := parseSkillName(skillPath)
+	if skillName == "" {
+		skillName = filepath.Base(skillDir)
+	}
+	path, err := workspace.FindEvalForSkill(workspace.SkillInfo{Name: skillName, Dir: skillDir})
+	if err != nil {
+		return "", fmt.Errorf("finding eval for %s: %w", skillPath, err)
+	}
+	if path != "" {
+		return path, nil
 	}
 	return "", fmt.Errorf("no eval.yaml found for %s; pass --eval or provide eval.yaml as the second argument", skillPath)
 }

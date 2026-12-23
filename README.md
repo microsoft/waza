@@ -1378,6 +1378,8 @@ Generate a skill-to-eval coverage grid showing which skills are fully covered, p
 | `--format <fmt>` | `-f` | Output format: `text`, `markdown`, or `json` (default: `text`) |
 | `--path <dir>` | | Additional directory to scan for skills/evals (repeatable) |
 
+Skills are also discovered from a `SKILL.md` at the root and the `.waza.yaml` `paths.skills` directory; evals from `paths.evals`.
+
 ### `waza spec verify [skill-path] [eval.yaml]`
 
 Verify that an eval suite exercises the promises made in `SKILL.md`. The command deterministically parses the description, `USE FOR` triggers, `DO NOT USE FOR` triggers, and parameter blocks into requirement IDs such as `req-use-001` and `req-dont-001`, then maps each requirement to matching task IDs.
@@ -1392,6 +1394,8 @@ Verify that an eval suite exercises the promises made in `SKILL.md`. The command
 | `--threshold <n>` | Uncovered requirement threshold for `--fail` (default: 1) |
 | `--semantic` | Opt in to LLM-assisted semantic matching after deterministic matching |
 | `--judge-model <model>` | Judge model for `--semantic` (defaults to `config.judge_model`, then `config.model`) |
+
+Without an eval path, the eval is found next to `SKILL.md` or in the workspace layout `evals/<skill-name>/eval.yaml` (honoring `.waza.yaml` `paths.evals`).
 
 **Example:**
 
@@ -1713,7 +1717,7 @@ With two refs, compares the first ref to the second.
 | `--show-unchanged` | Include unchanged files in output |
 | `--strict` | Exit with code 1 if any file exceeds its absolute token limit |
 | `--skills` | Only compare SKILL.md files under configured skill roots |
-| `--threshold <n>` | Fail when any existing file increases by more than n percent (0 = disabled) |
+| `--threshold <n>` | Exit 1 when any existing file increases by more than n percent (0 = disabled) |
 
 Use `--skills` to restrict comparison to SKILL.md files under configured skill
 roots (`skills/`, `.github/skills/`, APM `.apm/skills/` outputs, and
