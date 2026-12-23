@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/spf13/cobra"
+)
+
+const (
+	reportIssueURL   = "https://github.com/microsoft/waza/issues/new"
+	unclassifiedHint = "If the error message does not point to your input or setup, report it at " + reportIssueURL
+)
+
+// failureContext carries what runMain knows about a failure beyond the error.
+type failureContext struct {
+	code     usagetelemetry.ErrorCode
+	annotate bool
+}
+
+// annotatedCommand reports whether a command's failures get a fault line.
+// The runner protocol and hidden helpers keep their exact stderr contracts.
+func annotatedCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c.Hidden || strings.HasPrefix(c.Name(), "__") {
+			return false
+		}
+		if c.HasParent() && !c.Parent().HasParent() && c.Name() == "runner" {
+			return false
+		}
+	}
+	return true
+}
+
+// faultApplies excludes completed verdicts, cancellations and deadlines. A
+// classified code always applies; an unclassified exit 1 may be a verdict.
+func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if _, verdict := errors.AsType[*TestFailureError](err); verdict && exit == ExitTestFailed {
+		return false
+	}
+	return code != usagetelemetry.NoErrorCode || exit != ExitTestFailed
+}
+
+// faultLine is the one line printed after the error message.
+func faultLine(code usagetelemetry.ErrorCode) string {
+	spec, ok := usagetelemetry.LookupError(code)
+	if !ok {
+		return "waza: this error is not classified yet, so it counts as a possible waza bug. " + unclassifiedHint
+	}
+	switch spec.Fault {
+	case usagetelemetry.FaultUser:
+		return fmt.Sprintf("waza: setup problem (%s), not a waza bug. %s", code, spec.Hint)
+	case usagetelemetry.FaultExternal:
+		return fmt.Sprintf("waza: %s failure (%s), not a waza bug. %s", spec.Service, code, spec.Hint)
+	}
+	return fmt.Sprintf("waza: this looks like a waza bug (%s). %s Report it at %s", code, spec.Hint, reportIssueURL)
+}
+
+// writeFailure prints the diagnostic message and, when it applies, the fault
+// line.
+func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
+	applies := fc.annotate && faultApplies(err, exit, fc.code)
+	_, _ = fmt.Fprintln(diagnostics, message)
+	if applies {
+		_, _ = fmt.Fprintln(diagnostics, faultLine(fc.code))
+	}
+}

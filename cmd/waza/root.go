@@ -30,6 +30,9 @@ It provides tools to run benchmarks, validate agent behavior, and measure
 performance against predefined test cases.`,
 		Version:      version,
 		SilenceUsage: true,
+		// reportExit is the only error printer; Cobra printing too doubled every
+		// error for commands that did not silence it (#1648).
+		SilenceErrors: true,
 	}
 
 	logLevel := &slog.LevelVar{}

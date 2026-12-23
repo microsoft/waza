@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `waza`), the outside service of external faults, and a one-sentence fix hint
   for every error code. Telemetry events are unchanged; a failure with no code
   counts as `waza` (#1632).
+- After a failed command, waza prints one line saying whether the failure is
+  your setup (`user`), an outside service (`external`, naming it) or a likely
+  waza bug (`waza`), with the code's fix hint. Unclassified errors count as
+  possible waza bugs and link to the issue tracker; completed verdicts,
+  cancellations, deadlines and the `waza runner` protocol print no line. Exit
+  codes and telemetry events are unchanged (#1632).
 
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
@@ -61,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged (#1256).
 
 ### Fixed
+- Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
+  error once instead of twice, and a hidden command-mock exit status no longer
+  adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - Windows telemetry settings updates wait when another process is releasing
