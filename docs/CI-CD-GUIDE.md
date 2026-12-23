@@ -963,9 +963,11 @@ count without `agent:ready` or a priority if GitHub shows a closing PR merged in
 `microsoft/waza:main` and no open closing PR. Verification is current when it was
 recorded at the member's live `updated_at`, or when the member was reviewed this
 run, was unchanged when the run began, and afterwards holds exactly the planner's
-own label, milestone and stack-plan writes, with every other comment unchanged.
+own label, milestone and stack-plan writes. Every other comment must be unchanged
+and must predate the run, and the stack-plan comment must still be the exact
+revision this pass wrote.
 A member the planner left untouched must keep its `updated_at`. Any other change
-during the run withdraws it, and an explicit `not-ready` review withdraws a
+during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
 recorded verification, even when gating scheduling later marks the issue ready.
 A recorded verification also waives priority on a later pass that defers the
 member's evidence. This does not add `agent:ready` to the issue or bypass

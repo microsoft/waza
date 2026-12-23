@@ -72,7 +72,9 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
         },
         updateComment: async data => {
           log('update-comment', data);
-          history.find(c => c.id === data.comment_id).body = data.body;
+          const comment = history.find(c => c.id === data.comment_id);
+          comment.body = data.body;
+          return { data: { ...comment } };
         },
         create: async data => {
           log('tracker', data);
@@ -1145,9 +1147,12 @@ test('planner adds the open milestone release label to a verified member unchang
     ['changed after the run began', true, '2026-12-11T00:00:00Z', false, false, false],
     ['commented during the write', true, '2026-12-10T00:00:00Z', 'new', true, false],
     ['comment edited during the write', true, '2026-12-10T00:00:00Z', 'edit', true, false],
+    ['comment posted before the write', true, '2026-12-10T00:00:00Z', 'baseline', true, false],
   ]) {
     const member = issue(42, readyTags, { milestone, updated_at });
     const history = [{ id: 800, issue: 42, user: { login: 'spboyer' }, body: 'Fixed on main.', updated_at }];
+    // Posted after the issue read but before the write, so the issue's own updated_at does not reveal it.
+    if (concurrent === 'baseline') history[0].updated_at = '2026-12-10T23:10:00Z';
     const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member], history });
     const add = f.github.rest.issues.addLabels;
     f.github.rest.issues.addLabels = async data => {
@@ -1171,7 +1176,7 @@ test('a verified member whose fix settled on main counts toward release readines
   const main = { nameWithOwner: 'microsoft/waza' };
   const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: main };
   const layers = { lines: 650, layers: [{ title: 'Validator', lines: 350 }, { title: 'Docs', lines: 300 }] };
-  for (const [name, pulls, stamp, count, ready, recorded, mutate, extra, replace] of [
+  for (const [name, pulls, stamp, count, ready, recorded, mutate, extra, replace, retouch] of [
     ['settled', [merged], updated_at, 2, true, true],
     ['follow-up PR open', [merged, { ...merged, number: 201, state: 'OPEN' }], updated_at, 1, false, true],
     ['changed after the run began', [merged], '2026-12-11T00:00:00Z', 1, false, false],
@@ -1179,11 +1184,13 @@ test('a verified member whose fix settled on main counts toward release readines
     ['ready member commented during apply', [merged], updated_at, 2, false, true, 43],
     ['reviewed not-ready', [merged], updated_at, 1, false, false, null, { readiness: 'not-ready', evidence: 'Fix incomplete.' }],
     ['planner stack comment', [merged], updated_at, 2, true, true, null, { size: layers }],
+    ['stack comment edited after the write', [merged], updated_at, 1, false, false, null, { size: layers }, false, true],
     ['comment replaced during a no-op keep', [merged], updated_at, 1, false, false, null, {}, true],
     ['not landed', [], updated_at, 1, false, true],
   ]) {
     const landed = issue(42, ['type:bug', 'area:cli', 'release:v0.42.6'], { milestone, updated_at: stamp });
-    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: pulls },
+    const history = [];
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: pulls }, history,
       issues: [landed, issue(43, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at })] });
     let started = '2026-12-10T23:00:00Z';
     f.github.rest.actions.getWorkflowRun = async () => ({ data: { run_started_at: started } });
@@ -1201,6 +1208,18 @@ test('a verified member whose fix settled on main counts toward release readines
       Object.assign(target, { comments: (target.comments ?? 0) + 1, updated_at: during(40) });
       return comment(data);
     };
+    if (retouch) {
+      // Someone edits the planner's stack comment after each write, later than either pass started, so no pass reviewed it.
+      for (const verb of ['createComment', 'updateComment']) {
+        const write = f.github.rest.issues[verb];
+        f.github.rest.issues[verb] = async data => {
+          const result = await write(data);
+          const i = history.findIndex(c => c.id === result.data.id);
+          history[i] = { ...history[i], body: `${history[i].body}\nEdited.`, updated_at: '2026-12-11T00:30:00Z' };
+          return result;
+        };
+      }
+    }
     // A deleted and replaced comment keeps the count but advances updated_at between the loop read and validation.
     const get = f.github.rest.issues.get;
     let reads = 0;
@@ -1225,6 +1244,10 @@ test('a verified member whose fix settled on main counts toward release readines
       // A later sweep with deferred evidence for #42 still counts its unchanged recorded verification.
       await planRelease(f.github, context('schedule', {}), { ...plan, issues: [{ ...plan.issues[0], verified: false }, plan.issues[1]] }, true);
       assert(tracker.labels.some(l => l.name === 'release:ready'), `${name}: carried verification`);
+      // A focused pass skips an out-of-focus not-ready proposal, so that proposal cannot withdraw #42's verification.
+      await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '43' } }),
+        { ...plan, issues: [{ ...plan.issues[0], readiness: 'not-ready', evidence: 'Fix incomplete.' }, plan.issues[1]] }, true);
+      assert(tracker.labels.some(l => l.name === 'release:ready'), `${name}: skipped rejection`);
     }
   }
 });
