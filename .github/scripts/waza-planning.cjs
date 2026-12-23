@@ -809,6 +809,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     VERSION.test(byIssue.get(number).milestone?.title ?? '')).map(item => item.number), true);
   // The post-write updated_at of an issue that received only an inferred release label.
   const inferred = new Map();
+  // Issues this pass changed, so a later updated_at alone does not show an outside change.
+  const wrote = new Set();
   for (const item of plan.issues) {
     if (!cohort.has(item.number) && item.release === null) continue;
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
@@ -841,6 +843,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       next = next.filter(label => !label.startsWith('release:')).concat(`release:${item.release}`);
       if (oldRelease !== version && (oldRelease || version !== 'backlog')) {
         await api.update({ ...REPO, issue_number: item.number, milestone: releases.get(version)?.number ?? null });
+        wrote.add(item.number);
         changedScope.add(oldRelease);
         changedScope.add(version);
       }
@@ -892,6 +895,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
     // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
     const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');
+    const final = new Set(next);
+    if (final.size !== labels(issue).length || labels(issue).some(label => !final.has(label))) wrote.add(item.number);
     await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
     if (item.size) await recordStackPlan(github, context, item.number, item.size);
     if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
@@ -1027,16 +1032,18 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       (plan.issues.some(item => item.number === issue.number && item.verified === true) &&
        (!inferred.has(issue.number) || inferred.get(issue.number) === issue.updated_at)));
     const allReviewed = verified.length === members.length;
-    // Landed work counts only with current verification: recorded at this updated_at, or reviewed before this run began.
+    // Landed work counts only with current verification: recorded at this updated_at, or reviewed before this run
+    // began with no change since, apart from an inferred release label.
     const current = new Set(verified.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
-      fresh(byIssue.get(issue.number))).map(issue => issue.number));
+      fresh(issue) || inferred.get(issue.number) === issue.updated_at).map(issue => issue.number));
     const implementable = issue => labels(issue).includes('agent:ready') && prioritized(issue);
     const landed = await landedIssues(github, candidates
       .filter(issue => !implementable(issue) && current.has(issue.number)).map(issue => issue.number), true);
     const eligible = candidates.filter(issue => implementable(issue) || landed.has(issue.number));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
       `<!-- waza-release-verified:${verified.filter(issue => priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
-        !changedDuringRun(byIssue.get(issue.number))).map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
+        (!changedDuringRun(byIssue.get(issue.number)) && (wrote.has(issue.number) || !changedDuringRun(issue))))
+        .map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));

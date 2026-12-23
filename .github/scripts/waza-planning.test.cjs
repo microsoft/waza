@@ -1165,20 +1165,30 @@ test('a verified member whose fix settled on main counts toward release readines
   const updated_at = '2026-12-10T00:00:00Z';
   const main = { nameWithOwner: 'microsoft/waza' };
   const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: main };
-  for (const [name, pulls, stamp, ready] of [
+  for (const [name, pulls, stamp, ready, duringApply] of [
     ['settled', [merged], updated_at, true],
     ['follow-up PR open', [merged, { ...merged, number: 201, state: 'OPEN' }], updated_at, false],
     ['changed after the run began', [merged], '2026-12-11T00:00:00Z', false],
+    ['commented during apply', [merged], updated_at, false, true],
     ['not landed', [], updated_at, false],
   ]) {
     const landed = issue(42, ['type:bug', 'area:cli', 'release:v0.42.6'], { milestone, updated_at: stamp });
     const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: pulls },
       issues: [landed, issue(43, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone, updated_at })] });
+    const list = f.github.rest.issues.listForRepo;
+    let inventories = 0;
+    // The second inventory of a pass is the refreshed one, read after the issue loop.
+    f.github.rest.issues.listForRepo = async data => {
+      if (duringApply && ++inventories % 2 === 0) Object.assign(landed, { updated_at: '2026-12-10T23:30:00Z', comments: 1 });
+      return list(data);
+    };
     const plan = fullPlan([{ ...keep(42), linked_pr: pulls.length > 0 }, keep(43)],
       { releases: [{ version: milestone.title, summary: 'Patch.' }] });
     await planRelease(f.github, context('schedule', {}), plan, true);
-    await planRelease(f.github, context('schedule', {}), plan, true);
     const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    assert(tracker.body.includes(`Implementation (${ready ? 2 : 1}/2 ready)`), `${name}: first pass`);
+    assert.equal(tracker.body.includes('42@2026-12-10T23:30:00Z'), false, `${name}: no verification for an outside change`);
+    await planRelease(f.github, context('schedule', {}), plan, true);
     assert(tracker.body.includes(`Implementation (${ready ? 2 : 1}/2 ready)`), name);
     assert.equal(tracker.labels.some(l => l.name === 'release:ready'), ready, name);
     assert(!landed.labels.some(l => l.name.startsWith('priority:') || l.name === 'agent:ready'), name);
