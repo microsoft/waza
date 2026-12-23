@@ -453,6 +453,9 @@ canonical workflow, target-specific validation steps, and a reusable delegation 
 
 ## Commands
 
+Use `waza <command> --help` for supported flags and arguments. An unknown
+subcommand or help topic exits nonzero, as do stray arguments to flag-only commands.
+
 ### `waza aggregate` (v0.41.0+)
 
 Aggregate explicit completed public manifests from an existing local immutable
