@@ -3,7 +3,6 @@ package runnerunit
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
@@ -11,9 +10,22 @@ import (
 	"github.com/microsoft/waza/internal/runnerterminal"
 )
 
+const (
+	defaultRuntimeShutdownBound = 5 * time.Second
+	lifecycleShutdownWrites     = 5 // One active append, one queued heartbeat and three final events.
+	publicationShutdownBound    = 10 * time.Second
+	terminalDeliveryBound       = 5 * time.Second
+
+	// SubmissionShutdownBound covers runtime cleanup, the maximum pending
+	// lifecycle writes, publication and terminal delivery, with 5s overhead.
+	SubmissionShutdownBound = defaultRuntimeShutdownBound +
+		lifecycleShutdownWrites*executionlifecycle.DefaultWriteBound +
+		publicationShutdownBound + terminalDeliveryBound + 5*time.Second
+)
+
 // runtimeShutdownBound limits runtime Shutdown after execution; exceeding it
 // is recorded as a forced stop.
-var runtimeShutdownBound = 5 * time.Second
+var runtimeShutdownBound = defaultRuntimeShutdownBound
 
 // lifecycleRecorder appends journal events in order off the execution path,
 // so storage latency never consumes the attempt's deadline. A pending event
@@ -28,7 +40,7 @@ type lifecycleRecorder struct {
 	mu      sync.Mutex
 	queue   []executionlifecycle.Event
 	running bool
-	stopped bool
+	closed  bool
 	idle    chan struct{} // closed when no drain is running
 }
 
@@ -44,7 +56,7 @@ func (r *lifecycleRecorder) record(event executionlifecycle.Event) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || (event.Event == executionlifecycle.Heartbeat && len(r.queue) > 0) {
+	if r.closed || (event.Event == executionlifecycle.Heartbeat && len(r.queue) > 0) {
 		return
 	}
 	r.queue = append(r.queue, event)
@@ -58,7 +70,7 @@ func (r *lifecycleRecorder) record(event executionlifecycle.Event) {
 func (r *lifecycleRecorder) drain() {
 	for {
 		r.mu.Lock()
-		if len(r.queue) == 0 || r.stopped {
+		if len(r.queue) == 0 {
 			r.queue, r.running = nil, false
 			close(r.idle)
 			r.mu.Unlock()
@@ -84,30 +96,14 @@ func (r *lifecycleRecorder) append(event executionlifecycle.Event) {
 	}
 }
 
-// close waits up to timeout for queued events. On timeout it drops the rest
-// and waits for the in-flight append, which is itself bounded.
-func (r *lifecycleRecorder) close(timeout time.Duration) error {
+// close seals the finite queue and joins its drain. Each outstanding append
+// has its own bound; sharing one deadline would drop healthy writes.
+func (r *lifecycleRecorder) close() {
 	r.mu.Lock()
+	r.closed = true
 	idle := r.idle
 	r.mu.Unlock()
-	wait := time.NewTimer(timeout)
-	defer wait.Stop()
-	select {
-	case <-idle:
-		return nil
-	case <-wait.C:
-	}
-	r.mu.Lock()
-	r.stopped = true
-	idle = r.idle
-	r.mu.Unlock()
-	grace := time.NewTimer(executionlifecycle.DefaultWriteBound)
-	defer grace.Stop()
-	select {
-	case <-idle:
-	case <-grace.C:
-	}
-	return fmt.Errorf("%w: lifecycle events were dropped after %s", executionlifecycle.ErrWriteStalled, timeout)
+	<-idle
 }
 
 // trackLifecycle records owner liveness and cancellation around one dispatched

@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
+- Lifecycle shutdown drains queued events within their individual write
+  bounds instead of dropping events when their combined writes exceed two
+  seconds. `waza serve` allows 35s for runtime cleanup, journal drain,
+  terminal publication and delivery. A stalled write still ends recording
+  without changing the execution outcome (#1528).
 - `waza replay --bisect` reports whether ordered tool names and arguments
   match, not whether entire snapshots match. JSON retains `match` and adds
   `comparison_scope` ([#1550](https://github.com/microsoft/waza/issues/1550)).

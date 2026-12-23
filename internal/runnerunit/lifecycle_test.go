@@ -213,6 +213,16 @@ func TestSubmitRecordsOwnerLifecycle(t *testing.T) {
 	}
 }
 
+func TestSubmissionShutdownBoundCoversFinalization(t *testing.T) {
+	minimum := defaultRuntimeShutdownBound +
+		lifecycleShutdownWrites*executionlifecycle.DefaultWriteBound +
+		publicationShutdownBound + terminalDeliveryBound
+	if SubmissionShutdownBound < minimum {
+		t.Fatalf("submission shutdown bound %s is shorter than finalization budget %s",
+			SubmissionShutdownBound, minimum)
+	}
+}
+
 func assertStalledHeartbeat(t *testing.T, result Submission, lifecycle executionlifecycle.Lifecycle) {
 	t.Helper()
 	if result.Terminal == nil || result.Terminal.Outcome != runnerterminal.Timeout ||
@@ -234,6 +244,7 @@ type lifecycleSubmissionStore struct {
 	mu      sync.Mutex
 	blobs   map[string][]byte
 	stall   bool
+	delay   time.Duration
 	entered chan struct{}
 	release chan struct{}
 }
@@ -268,12 +279,12 @@ func (s *lifecycleSubmissionStore) Do(request *http.Request) (*http.Response, er
 		if err != nil {
 			return nil, err
 		}
-		if s.stall && strings.HasPrefix(key, artifactmanifest.DiagnosticsNamespaceV1+"-") &&
-			bytes.Contains(data, []byte(`"event":"heartbeat"`)) {
-			close(s.entered)
-			<-s.release
-			return nil, context.DeadlineExceeded
+		if strings.HasPrefix(key, artifactmanifest.DiagnosticsNamespaceV1+"-") {
+			if err := s.beforeJournalWrite(request.Context(), data); err != nil {
+				return nil, err
+			}
 		}
+
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if _, exists := s.blobs[key]; exists {
@@ -307,6 +318,22 @@ func (s *lifecycleSubmissionStore) Do(request *http.Request) (*http.Response, er
 	}
 }
 
+func (s *lifecycleSubmissionStore) beforeJournalWrite(ctx context.Context, data []byte) error {
+	if s.stall && bytes.Contains(data, []byte(`"event":"heartbeat"`)) {
+		close(s.entered)
+		<-s.release
+		return context.DeadlineExceeded
+	}
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 func TestLifecycleJournalFailureKeepsOutcome(t *testing.T) {
 	backend, err := artifactmanifest.OpenLocal(t.TempDir())
 	if err != nil {
@@ -333,9 +360,7 @@ func TestLifecycleJournalFailureKeepsOutcome(t *testing.T) {
 		return want
 	})
 	finishLifecycle(recorder, runnerterminal.Success)
-	if err := recorder.close(executionlifecycle.DefaultWriteBound); err != nil {
-		t.Fatal(err)
-	}
+	recorder.close()
 	// The provider write itself must fail; an admission rejection would hide
 	// a broken journal behind an invalid-input error.
 	failure := journal.Err()
@@ -380,6 +405,11 @@ func (b stalledWrites) Do(request *http.Request) (*http.Response, error) {
 }
 
 func TestLifecycleRecordingDoesNotConsumeExecutionDeadline(t *testing.T) {
+	synctest.Test(t, testLifecycleRecordingDoesNotConsumeExecutionDeadline)
+}
+
+func testLifecycleRecordingDoesNotConsumeExecutionDeadline(t *testing.T) {
+	t.Helper()
 	fake := stalledWrites{release: make(chan struct{})}
 	backend, err := artifactmanifest.NewAzure("https://offline.invalid/container", recorderCredential{}, &container.ClientOptions{
 		ClientOptions: azcore.ClientOptions{Transport: fake, Retry: policy.RetryOptions{MaxRetries: -1}},
@@ -416,10 +446,11 @@ func TestLifecycleRecordingDoesNotConsumeExecutionDeadline(t *testing.T) {
 		return Report{Status: "completed"}
 	})
 	finishLifecycle(recorder, runnerterminal.Success)
-	if waited > 200*time.Millisecond {
+	if waited != 0 {
 		t.Fatalf("lifecycle recording delayed execution by %s", waited)
 	}
-	if err := recorder.close(10 * time.Millisecond); !errors.Is(err, executionlifecycle.ErrWriteStalled) {
+	recorder.close()
+	if err := journal.Err(); !errors.Is(err, executionlifecycle.ErrWriteStalled) {
 		t.Fatalf("stalled recording was not reported: %v", err)
 	}
 }
