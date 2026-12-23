@@ -775,6 +775,8 @@ The generated task includes inferred validators based on:
 
 Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
 
+The generated `check-response` `text` validator does not copy the recorded answer. It uses `regex_match` to require a non-blank response, so a rerun that words an equivalent answer differently still passes. Recording fails without writing a task when the assistant's response is empty or whitespace only. Treat the response check as a starting point: add `contains` phrases that must appear, or a `prompt` grader, to assert the answer's content.
+
 **Flags:**
 - `--model` — Model used for recording (default: `claude-sonnet-4.5`)
 - `--testname` — Test ID/name to write to task YAML (default: `auto-generated-test`)
