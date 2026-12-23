@@ -18,7 +18,6 @@ import (
 
 	"github.com/microsoft/waza/internal/runnerterminal"
 	"github.com/microsoft/waza/internal/runnerunit"
-	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -144,7 +143,7 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 				switch control {
 				case "ordinary-error":
 					args, code = []string{"--stderr-exit-control"}, 2
-					wantDiagnostic = "unknown flag: --stderr-exit-control\n" + faultLine(usagetelemetry.NoErrorCode) + "\n"
+					wantDiagnostic = "unknown flag: --stderr-exit-control\n" + failureLine(failureContext{commandLine: true}) + "\n"
 				case "cancel-term", "cancel-int":
 					code = 3
 					wantDiagnostic = "runner run: " + string(runnerterminal.Canceled) + "\n"
