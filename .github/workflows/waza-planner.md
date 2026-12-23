@@ -171,7 +171,8 @@ pipes, redirects, command substitution, `mkdir`, `date` or `python3`. Read
 the files rather than querying GitHub issue by issue. In addition to the targeted reads
 above, use
 `gh issue view NUMBER --repo microsoft/waza --json body,comments` only when a
-truncated body is decisive for a `ready` proposal.
+truncated body is decisive for a `ready` proposal, or when omitted comments
+could hold evidence against verifying landed work (step 4).
 
 <!-- waza-planner-read-path:begin -->
 ```bash
@@ -248,7 +249,13 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
 4. Propose `release:ready` on a release tracker only when its milestone has
    implementation issues, all are currently verified and ready, and scope
    was unchanged. A member without `agent:ready` counts only if a closing PR
-   merged into `microsoft/waza:main`; use `keep`, not `ready`, for landed work.
+   merged into `microsoft/waza:main` and no closing PR is still open; use
+   `keep`, not `ready`, for landed work. Such a member needs no priority. If a
+   reopen, comment, open PR or revert says a merged fix is incomplete, propose
+   `not-ready` instead. When the digest shows fewer comments than
+   `comment_count` for landed work you would keep, read the full history with
+   the `gh issue view` command above before verifying it; if that read is
+   unavailable, keep it with `verified: false`.
    The apply job checks this evidence and the same live labels and blockers
    for both paths. An open issue whose trusted body has a line starting `This is a release
    prerequisite` or `Release prerequisite:` (optionally quoted) keeps the
@@ -321,13 +328,16 @@ JSON string in its `proposal` argument (the input is capped at 10,240 bytes):
   dependency has been satisfied without
   checking the reason it closed and the corresponding evidence.
 - `releases`: objects with `version` and `summary` for planned releases.
-  Include a release entry for each proposed version assignment. Omit
+  Include a release entry for each proposed version assignment, unless a
+  focused pass maps to a release that already has an open tracker; a focused
+  pass never replaces an existing tracker's summary. Omit
   unrelated releases during a focused pass. If none remain, a focused
   batch may omit this array; a sweep must send `[]` when there are none.
 - `briefs`: objects with `number`, `question`, `options` (two or three
   plain-text strings in A/B/C order), `recommendation` (letter), and
   `blocks` (array of the other issues the decision blocks; never include the
-  deciding issue itself). Only propose a brief for a human decision.
+  deciding issue itself). Only propose a brief for a human decision. Use an
+  empty array when there are none.
 - `closures`: objects with `number` and `evidence` for issues a human could
   close (duplicates, obsolete or shipped work). Use an empty array when there
   are none. For a trusted workflow gating finding that is disputed or
