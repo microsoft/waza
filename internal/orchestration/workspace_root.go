@@ -356,6 +356,15 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 				return err
 			}
 		}
+		// The eval directory is the fallback root for the target definition.
+		// Only it and its immediate children are read, so workspaces (one
+		// level below the root) are exposed only when the root is the eval
+		// directory itself, including through aliases.
+		if specDir != "" {
+			if err := validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir); err != nil {
+				return err
+			}
+		}
 	}
 	agentPaths, err := models.ResolveAgentPaths(spec.EffectiveAgentPaths(taskAgentPaths), specDir)
 	if err != nil {
@@ -365,6 +374,28 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 		if err := validateOnce(agentDir, "agent discovery directory"); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
+	const description = "eval definition discovery directory"
+	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("resolving workspace root %q: %w", workspaceRoot, err)
+	}
+	canonicalEval, err := canonicalPlacementPath(specDir)
+	if err != nil {
+		return fmt.Errorf("resolving %s %q: %w", description, specDir, err)
+	}
+	same := !pathsHaveDistinctVolumes(canonicalRoot, canonicalEval) && canonicalRoot == canonicalEval
+	if !same {
+		rootInfo, rootErr := os.Stat(canonicalRoot)
+		evalInfo, evalErr := os.Stat(canonicalEval)
+		same = rootErr == nil && evalErr == nil && os.SameFile(rootInfo, evalInfo)
+	}
+	if same {
+		return fmt.Errorf("workspace root %q cannot be the %s %q", workspaceRoot, description, specDir)
 	}
 	return nil
 }

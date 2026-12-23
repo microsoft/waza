@@ -2303,8 +2303,7 @@ func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []str
 	dirs := make([]string, 0, len(skillPaths)+2)
 	seen := make(map[string]bool, len(skillPaths)+2)
 	add := func(dir string) {
-		dir = strings.TrimSpace(dir)
-		if dir == "" {
+		if strings.TrimSpace(dir) == "" {
 			return
 		}
 		key := filepath.Clean(dir)

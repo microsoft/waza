@@ -1087,6 +1087,7 @@ func TestTargetDefinitionDirs(t *testing.T) {
 		TargetDefinitionDirs(cwd, []string{" ", skills, skills + string(filepath.Separator)}, evalDir))
 	require.Equal(t, []string{cwd}, TargetDefinitionDirs(cwd, nil, filepath.Join(cwd, ".")))
 	require.Equal(t, []string{cwd}, TargetDefinitionDirs(cwd, nil, ""))
+	require.Equal(t, []string{cwd + " "}, TargetDefinitionDirs(cwd+" ", nil, ""), "nonblank roots are kept verbatim")
 }
 
 func TestCopilotCreateSession_InjectsTriggerSkillRoutingSystemMessage(t *testing.T) {

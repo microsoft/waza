@@ -2863,10 +2863,6 @@ func (r *EvalRunner) resolveTaskAgent(tc *models.TestCase) (string, *skill.Agent
 	return execution.ResolveAgentDefinition(r.targetDefinitionDirs(tc, cwd), r.cfg.Spec().SkillName)
 }
 
-func (r *EvalRunner) targetDefinitionDirs(tc *models.TestCase, cwd string) []string {
-	return execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), r.cfg.SpecDir())
-}
-
 func (r *EvalRunner) executionTimeout(tc *models.TestCase) (time.Duration, error) {
 	timeout := r.cfg.Spec().Config.TimeoutSec
 	if tc.TimeoutSec != nil {

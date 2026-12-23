@@ -165,6 +165,26 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredAgentDirectory(t 
 	require.ErrorContains(t, err, "agent discovery directory")
 }
 
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	specDir := t.TempDir()
+	spec := &models.EvalSpec{SkillName: "echoer"}
+	tasks := []*models.TestCase{{TestID: "task"}}
+
+	err := ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks)
+	require.ErrorContains(t, err, "eval definition discovery directory")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if os.Symlink(specDir, alias) == nil {
+		err = ValidateWorkspaceRootDiscoveryOverlap(alias, spec, specDir, tasks)
+		require.ErrorContains(t, err, "eval definition discovery directory")
+	}
+	// Workspaces below a child of the eval directory are never read.
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(filepath.Join(specDir, "workspaces"), spec, specDir, tasks))
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(t.TempDir(), spec, specDir, tasks))
+	spec.Config.DisabledSkills = []string{"*"}
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks))
+}
+
 func TestValidateWorkspaceRootDiscoveryOverlapAllowsWorkingDirectoryWhenSkillsDisabled(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
