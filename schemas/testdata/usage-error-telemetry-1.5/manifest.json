@@ -6,7 +6,7 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "f369bbca4d7aebf9a66d77aefa92cd4d752ce1fedd24ad3eab95338189b9fbf7"
+      "sha256": "77d8ce86893701e7365a380de07d60d48eb0bd45098a50a0582a689eddb24d97"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
@@ -30,6 +30,56 @@
       "sha256": "4b6edc129510e50fa939c477e98f70427e2037e31604f74701a3c38c55835e27"
     },
     {
+      "path": "invalid-mismatch-run-copilot-first-event-timeout.json",
+      "expected": "invalid",
+      "sha256": "90c888c2dafd13c1e236218eaf22d54a9aa5af95bde0b3aeb1e414636591b856"
+    },
+    {
+      "path": "invalid-mismatch-run-copilot-resume-failed.json",
+      "expected": "invalid",
+      "sha256": "1816a7c0efe9cbb37222234d80a5f81938348168142893dab24577a0dc2e00db"
+    },
+    {
+      "path": "invalid-mismatch-run-copilot-send-failed.json",
+      "expected": "invalid",
+      "sha256": "86d921a4dd1c59853684a6702b55f61a3cc1053723bac3f85ed0780daa8108c4"
+    },
+    {
+      "path": "invalid-mismatch-run-discovery-empty.json",
+      "expected": "invalid",
+      "sha256": "f8152b6c90d65f46221bc89af20d51abb9cd5aebcec40385208255e5d4e69c56"
+    },
+    {
+      "path": "invalid-mismatch-run-duplicate-model.json",
+      "expected": "invalid",
+      "sha256": "135a7f86044f98b5c0251c162f3fc0f13faca6318edcc49db6694bdd371ce3e3"
+    },
+    {
+      "path": "invalid-mismatch-run-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "02c4ebad9f54f2cad862817a908b662a5539f7100992eaab91db8e9f5adab8c3"
+    },
+    {
+      "path": "invalid-mismatch-run-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "7f8326bbd13e9160c4618235473479ab64adf247a49560b7d01eb3082c3bb09d"
+    },
+    {
+      "path": "invalid-mismatch-run-task-timed-out.json",
+      "expected": "invalid",
+      "sha256": "b49f245eab399fdaf6aee67a85eb701fcaedf893efe63b5c1c194d40597d0f8a"
+    },
+    {
+      "path": "invalid-mismatch-run-tool-policy-denied.json",
+      "expected": "invalid",
+      "sha256": "6156be81a7a8d580b35b3e05ee97499c62252b0c16b40053ae0eaa3d6797a3f2"
+    },
+    {
+      "path": "invalid-mismatch-run-workspace-no-eval.json",
+      "expected": "invalid",
+      "sha256": "68b2a345ecf8ad8f0240a86159e4c55f8d4b85f467914e7b2c287d3f472dbca0"
+    },
+    {
       "path": "invalid-missing-installation-id.json",
       "expected": "invalid",
       "sha256": "29288492a2795d5fc500085e6a75680dd114758ff18f6fb77730e18b50b783cd"
@@ -43,11 +93,6 @@
       "path": "invalid-schema-1.4-run-code.json",
       "expected": "invalid-1.4",
       "sha256": "556f35518910bb4ed1f8b1662f118cc7613e58473aaef53cae1021a471b8de8e"
-    },
-    {
-      "path": "invalid-stage-mismatch.json",
-      "expected": "invalid",
-      "sha256": "135a7f86044f98b5c0251c162f3fc0f13faca6318edcc49db6694bdd371ce3e3"
     },
     {
       "path": "invalid-taxonomy-1.1-code.json",

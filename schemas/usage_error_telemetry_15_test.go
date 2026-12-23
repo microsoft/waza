@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "f369bbca4d7aebf9a66d77aefa92cd4d752ce1fedd24ad3eab95338189b9fbf7"
+	usageError15SchemaSHA256   = "77d8ce86893701e7365a380de07d60d48eb0bd45098a50a0582a689eddb24d97"
 	usageError13TaxonomySHA256 = "273f1df0dfb715065cde2ff44e97d7bdcdb7f2250fa2c948c72540a0f8d486a3"
-	usageError15ManifestSHA256 = "744eda6226c66550272af8abc1feb3c67a112dee7d8a819888a3cd5cf622eab9"
+	usageError15ManifestSHA256 = "a34599f11179d1f2fd68d70bb493aafdf40846cf4ca175db4b69888a7d731b27"
 )
 
 type taxonomy13 struct {
@@ -62,23 +62,19 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 	require.NoError(t, json.Unmarshal(taxonomyBytes, &taxonomy))
 	require.Equal(t, "1.3", taxonomy.TaxonomyVersion)
 	require.Equal(t, []string{"taxonomy_version", "command", "error_code", "error_stage"}, taxonomy.Grouping.Tuple)
-	var enum struct {
-		Properties struct {
-			ErrorCode struct{ Enum []string } `json:"error_code"`
-		}
-	}
-	require.NoError(t, json.Unmarshal(schemaBytes, &enum))
+	branches := schema15Branches(t, schemaBytes)
 	codes := make([]string, 0, len(taxonomy.Entries))
 	for _, e := range taxonomy.Entries {
 		require.Equal(t, "1.3", e.TaxonomyVersion)
 		require.Len(t, e.Coordinates, 1)
 		c := e.Coordinates[0]
-		require.Equal(t, []string{"command_completed", "run", "runtime_error", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
-			[]string{c.Event, c.Command, c.Outcome, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
+		require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
+			[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
+		require.Equal(t, [3]string{c.Command, c.Outcome, c.ErrorStage}, branches[e.ErrorCode],
+			"schema 1.5 ties %s to its command, outcome and stage", e.ErrorCode)
 		codes = append(codes, e.ErrorCode)
 	}
-	require.Len(t, codes, 10)
-	require.ElementsMatch(t, enum.Properties.ErrorCode.Enum, codes, "taxonomy and schema must admit the same codes")
+	require.ElementsMatch(t, slices.Collect(maps.Keys(branches)), codes, "taxonomy and schema must admit the same codes")
 	// Triage labels name only the code, so no code may name two groups.
 	for _, code := range codes {
 		for _, earlier := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON,
@@ -130,7 +126,7 @@ func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
 	}
 
 	retained := map[string]bool{"manifest.json": true}
-	valid := 0
+	valid, invalid := map[string]int{}, map[string]int{}
 	for _, fixture := range manifest.Fixtures {
 		retained[fixture.Path] = true
 		t.Run(fixture.Path, func(t *testing.T) {
@@ -140,11 +136,12 @@ func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
 			clientErr := usagetelemetry.ValidateEvent(data)
 			switch fixture.Expected {
 			case "valid":
-				valid++
+				valid[fixtureCode(t, data)]++
 				require.NoError(t, err15)
 				require.NoError(t, clientErr)
 				require.Error(t, schemas.ValidateUsageErrorTelemetry14Event(data), "1.5 must not validate as 1.4")
 			case "invalid":
+				invalid[fixtureCode(t, data)]++
 				require.Error(t, err15)
 				require.Error(t, clientErr)
 			case "invalid-1.4":
@@ -155,7 +152,11 @@ func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
 			}
 		})
 	}
-	require.Equal(t, 10, valid, "one valid fixture per taxonomy 1.3 coordinate")
+	for _, code := range taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		require.Equal(t, 1, valid[code], "one valid fixture for %s", code)
+		require.NotZero(t, invalid[code], "a mismatch fixture for %s", code)
+	}
+	require.Len(t, valid, len(taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON)))
 	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
 	actual := map[string]bool{}
@@ -171,4 +172,79 @@ func TestUsageErrorTelemetry15RejectsWithoutEchoingInput(t *testing.T) {
 	unknown := schemas.ValidateUsageErrorTelemetry15Event([]byte(`{"tool":"sensitive-canary"}`))
 	require.EqualError(t, unknown, "usage error event contains unknown field")
 	require.NotContains(t, unknown.Error(), "sensitive-canary")
+}
+
+// schema15Branches returns, per code, the command, outcome and stage its
+// oneOf branch admits. Each code has exactly one branch.
+func schema15Branches(t *testing.T, schemaBytes []byte) map[string][3]string {
+	t.Helper()
+	type constant struct{ Const string }
+	var schema struct {
+		OneOf []struct {
+			Properties struct {
+				ErrorCode  constant `json:"error_code"`
+				Command    constant
+				Outcome    constant
+				ErrorStage constant `json:"error_stage"`
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(schemaBytes, &schema))
+	branches := map[string][3]string{}
+	for _, b := range schema.OneOf {
+		p := b.Properties
+		require.NotEmpty(t, p.ErrorCode.Const)
+		require.NotContains(t, branches, p.ErrorCode.Const, "one oneOf branch per code")
+		branches[p.ErrorCode.Const] = [3]string{p.Command.Const, p.Outcome.Const, p.ErrorStage.Const}
+	}
+	return branches
+}
+
+func fixtureCode(t *testing.T, data []byte) string {
+	t.Helper()
+	var event struct {
+		ErrorCode string `json:"error_code"`
+	}
+	require.NoError(t, json.Unmarshal(data, &event))
+	return event.ErrorCode
+}
+
+// No code belongs to two taxonomy versions, and taxonomy 1.2's faults list
+// stays exactly the 1.0 through 1.2 codes: later codes get their own list.
+func TestUsageErrorTaxonomyChainOwnsEachCodeOnce(t *testing.T) {
+	owner := map[string]string{}
+	for version, raw := range map[string]string{"1.0": schemas.UsageErrorTelemetryTaxonomyJSON,
+		"1.1": schemas.UsageErrorTelemetryTaxonomy11JSON, "1.2": schemas.UsageErrorTelemetryTaxonomy12JSON,
+		"1.3": schemas.UsageErrorTelemetryTaxonomy13JSON} {
+		for _, code := range taxonomyCodes(t, raw) {
+			require.NotContains(t, owner, code, "%s is in taxonomy %s and %s", code, owner[code], version)
+			owner[code] = version
+		}
+	}
+	var faults12, faults13 []string
+	for _, f := range faultCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON) {
+		require.NotEqual(t, "1.3", owner[f], "taxonomy 1.2 faults must not list %s", f)
+		faults12 = append(faults12, f)
+	}
+	for code, version := range owner {
+		if version != "1.3" {
+			require.Contains(t, faults12, code)
+		}
+	}
+	for _, f := range faultCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		require.Equal(t, "1.3", owner[f], "taxonomy 1.3 faults list only its own codes")
+		faults13 = append(faults13, f)
+	}
+	require.ElementsMatch(t, taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON), faults13)
+}
+
+func faultCodes(t *testing.T, raw string) []string {
+	t.Helper()
+	var doc struct{ Faults []faultEntry }
+	require.NoError(t, json.Unmarshal([]byte(raw), &doc))
+	codes := make([]string, 0, len(doc.Faults))
+	for _, f := range doc.Faults {
+		codes = append(codes, f.ErrorCode)
+	}
+	return codes
 }
