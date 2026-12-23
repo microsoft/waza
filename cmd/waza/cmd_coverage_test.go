@@ -150,6 +150,77 @@ graders:
 	assert.Equal(t, "✅ Full", report.Skills[0].Coverage)
 }
 
+// #1643: a root that is itself a skill directory is covered, like `waza check`.
+func TestBuildCoverageReport_RootSkillDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, ".", "solo")
+	writeEval(t, root, filepath.Join("evals", "eval.yaml"), "skill: solo\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join("evals", "tasks", "a.yaml"), "solo-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "solo", report.Skills[0].Skill)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
+// #1643: .waza.yaml paths.skills, paths.evals and files.evalFile are honored.
+func TestBuildCoverageReport_ConfiguredPaths(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: agents/\n  evals: checks/\nfiles:\n  evalFile: suite.yaml\n")
+	writeSkill(t, root, filepath.Join("agents", "beta"), "beta")
+	writeEval(t, root, filepath.Join("checks", "beta", "suite.yaml"), "skill: beta\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join("checks", "beta", "tasks", "a.yaml"), "beta-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "beta", report.Skills[0].Skill)
+	assert.Equal(t, 1, report.Skills[0].Tasks)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
+// Configured eval directories are not scanned for skills, so an eval fixture's
+// SKILL.md doesn't become a project skill.
+func TestBuildCoverageReport_ConfiguredEvalsNotScannedForSkills(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: skills/\n  evals: evals/\n")
+	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")
+	writeSkill(t, root, filepath.Join("evals", "alpha", "context", "fixture"), "fixture")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "alpha", report.Skills[0].Skill)
+}
+
+// Configured hidden roots are scanned; hidden descendants stay skipped.
+func TestBuildCoverageReport_ConfiguredHiddenRoots(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: .skills/\n  evals: .evals/\n")
+	writeSkill(t, root, filepath.Join(".skills", "alpha"), "alpha")
+	writeSkill(t, root, filepath.Join(".skills", ".hidden", "ghost"), "ghost")
+	writeEval(t, root, filepath.Join(".evals", "alpha", "eval.yaml"), "skill: alpha\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join(".evals", "alpha", "tasks", "a.yaml"), "alpha-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "alpha", report.Skills[0].Skill)
+	assert.Equal(t, 1, report.Skills[0].Tasks)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
+func TestBuildCoverageReport_InvalidConfigIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skils: agents/\n")
+	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")
+
+	_, err := buildCoverageReport(root, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "loading workspace configuration")
+}
+
 func TestBuildCoverageReport_WarnsOnParseErrors(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")

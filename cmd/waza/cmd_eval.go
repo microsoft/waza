@@ -78,46 +78,18 @@ func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 	}
 	tasksDir := filepath.Join(filepath.Dir(outputPath), "tasks")
 
-	if err := os.MkdirAll(tasksDir, 0o755); err != nil {
-		return fmt.Errorf("creating tasks directory: %w", err)
-	}
-
 	engine, model := scaffold.ReadProjectDefaults()
-	evalContent := evalScaffoldYAML(skillName, engine, model, fileConfig.TaskGlob)
-	generatedFiles := []struct {
-		path    string
-		content string
-	}{
-		{path: outputPath, content: evalContent},
-		{
-			path:    filepath.Join(tasksDir, "positive-trigger-1"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("positive-trigger-001", "Positive Trigger 1", positivePrompts[0], true, keywords),
-		},
-		{
-			path:    filepath.Join(tasksDir, "positive-trigger-2"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("positive-trigger-002", "Positive Trigger 2", positivePrompts[1], true, keywords),
-		},
-		{
-			path:    filepath.Join(tasksDir, "negative-trigger-1"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("negative-trigger-001", "Negative Trigger 1", negativePrompt, false, keywords),
-		},
+	files := map[string]string{
+		filepath.Base(outputPath): evalScaffoldYAML(skillName, engine, model, fileConfig.TaskGlob),
+		filepath.Join("tasks", "positive-trigger-1"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"positive-trigger-001", "Positive Trigger 1", positivePrompts[0], true, keywords),
+		filepath.Join("tasks", "positive-trigger-2"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"positive-trigger-002", "Positive Trigger 2", positivePrompts[1], true, keywords),
+		filepath.Join("tasks", "negative-trigger-1"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"negative-trigger-001", "Negative Trigger 1", negativePrompt, false, keywords),
 	}
-
-	for _, file := range generatedFiles {
-		if _, statErr := os.Stat(file.path); statErr == nil {
-			return fmt.Errorf("refusing to overwrite existing file: %s", file.path)
-		}
-	}
-
-	createdFiles := make([]string, 0, len(generatedFiles))
-	for _, file := range generatedFiles {
-		if err := os.WriteFile(file.path, []byte(file.content), 0o644); err != nil {
-			for _, createdPath := range createdFiles {
-				_ = os.Remove(createdPath)
-			}
-			return fmt.Errorf("writing %s: %w", file.path, err)
-		}
-		createdFiles = append(createdFiles, file.path)
+	if err := writeScaffoldFiles(filepath.Dir(outputPath), files); err != nil {
+		return err
 	}
 
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✅ Eval scaffold created for %s\n", skillName)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -55,7 +56,7 @@ func TestCreateTestCaseFromCopilotLog_UsingSkillFixture(t *testing.T) {
 				Identifier: "check-response",
 				Kind:       models.GraderKindText,
 				Parameters: models.TextGraderParameters{
-					ContainsCS: []string{"yesyes"}, // response from the assistant in our test file
+					RegexMatch: []string{nonBlankResponsePattern},
 				},
 			},
 		},
@@ -83,7 +84,7 @@ func TestCreateTestCaseFromCopilotEvents_UsesFinalAssistantMessage(t *testing.T)
 	require.Equal(t, "check-response", responseCheck.Identifier)
 	params, ok := responseCheck.Parameters.(models.TextGraderParameters)
 	require.True(t, ok)
-	require.Equal(t, []string{"yes"}, params.ContainsCS)
+	require.Equal(t, []string{nonBlankResponsePattern}, params.RegexMatch)
 
 	grader, err := graders.Create(responseCheck.Identifier, params)
 	require.NoError(t, err)
@@ -187,6 +188,68 @@ func TestCreateTestCaseFromCopilotEvents_NormalizesWorkspacePathPattern(t *testi
 			{Tool: "view", PathPattern: ""},
 		}, params.ExpectTools)
 	})
+}
+
+func TestCreateTestCaseFromCopilotEvents_ResponseCheckSurvivesRewording(t *testing.T) {
+	recorded := []string{
+		"Let me check what files exist in the current directory:",
+		"The function `add` in sample.py returns the sum of its two arguments.",
+	}
+	var events []copilot.SessionEvent
+	for _, content := range recorded {
+		raw, err := json.Marshal(map[string]any{"type": "assistant.message", "data": map[string]any{"content": content}})
+		require.NoError(t, err)
+		var event copilot.SessionEvent
+		require.NoError(t, json.Unmarshal(raw, &event))
+		events = append(events, event)
+	}
+
+	tc, err := CreateTestCaseFromCopilotEvents(events, &CreateTestCaseFromCopilotLogOptions{TestID: "fp-generated"})
+	require.NoError(t, err)
+	require.Len(t, tc.Validators, 1)
+	check := tc.Validators[0]
+	require.Equal(t, "check-response", check.Identifier)
+	require.Equal(t, models.GraderKindText, check.Kind)
+	params, ok := check.Parameters.(models.TextGraderParameters)
+	require.True(t, ok)
+
+	encoded, err := json.Marshal(params)
+	require.NoError(t, err)
+	for _, content := range recorded {
+		require.NotContains(t, string(encoded), content, "response check must not embed the recorded response")
+	}
+
+	grader, err := graders.Create(check.Identifier, params)
+	require.NoError(t, err)
+	grade := func(output string) bool {
+		res, err := grader.Grade(context.Background(), &graders.Context{Output: output})
+		require.NoError(t, err)
+		return res.Passed
+	}
+	require.True(t, grade(recorded[0]+recorded[1]), "recorded response must pass")
+	require.True(t, grade("sample.py defines add(a, b), which adds the two numbers and returns the result."),
+		"an equivalent, differently worded rerun must pass")
+	require.False(t, grade(""), "an empty response must fail")
+	require.False(t, grade(" \n\t\u00a0\u2003"), "a whitespace-only response must fail")
+}
+
+func TestNonBlankResponsePattern_AgreesWithTrimSpace(t *testing.T) {
+	re := regexp.MustCompile(nonBlankResponsePattern)
+	for r := rune(0); r <= 0xFFFF; r++ {
+		if r >= 0xD800 && r <= 0xDFFF {
+			continue
+		}
+		s := string(r)
+		require.Equal(t, strings.TrimSpace(s) != "", re.MatchString(s), "rune %U", r)
+	}
+}
+
+func TestCreateTestCaseFromCopilotEvents_RefusesWhitespaceOnlyResponse(t *testing.T) {
+	var event copilot.SessionEvent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant.message","data":{"content":" \n\u00a0"}}`), &event))
+	tc, err := CreateTestCaseFromCopilotEvents([]copilot.SessionEvent{event}, nil)
+	require.EqualError(t, err, "no assistant response was captured; refusing to generate an always-passing response check")
+	require.Nil(t, tc)
 }
 
 func TestNormalizeToolPathPattern_RoundTripsAndRejectsOtherFiles(t *testing.T) {

@@ -212,7 +212,7 @@ and project opt-outs stop sending but leave an existing ID in place;
 groups snapshot that triage reads (below) drops identifiers and omits groups
 with fewer than five occurrences.
 
-### Taxonomy 1.1 (accepted, not yet emitted)
+### Taxonomy 1.1
 
 Schema 1.3, [`schemas/usage-error-telemetry-1.3.schema.json`](../schemas/usage-error-telemetry-1.3.schema.json),
 defines four `waza run` input codes from
@@ -222,10 +222,37 @@ defines four `waza run` input codes from
 `command: "run"` and `taxonomy_version: "1.1"`; no spec path, module reference
 or message is sent. The taxonomy 1.0 codes stay on schema 1.2, so existing
 groups do not split. The CLI classifies these causes only from typed errors at
-the spec-load and registry boundaries, never from text, and ships with 1.3
-emission disabled. A spec whose referenced schema or file cannot be loaded is
-not counted as `run_spec_invalid`. The collector must validate
-and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
+the spec-load and registry boundaries, never from text. A spec whose
+referenced schema or file cannot be loaded is not counted as
+`run_spec_invalid`. The collector validates and stores schema 1.3 before
+ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)).
+
+### Taxonomy 1.2 (classified, not yet emitted)
+
+Schema 1.4, [`schemas/usage-error-telemetry-1.4.schema.json`](../schemas/usage-error-telemetry-1.4.schema.json),
+defines six `waza run` codes for failures after the spec loads, from
+[`schemas/usage-error-taxonomy-1.2.json`](../schemas/usage-error-taxonomy-1.2.json):
+
+| Code | Stage | Classified from |
+|---|---|---|
+| `run_copilot_provider_failed`, `run_copilot_start_failed`, `run_copilot_auth_failed` | `initialize` | Typed Copilot initialization failures |
+| `run_copilot_session_create_failed` | `execute` | Typed Copilot session-creation failures of every errored task |
+| `run_setup_hook_failed` | `initialize` | A failed `before_run` hook |
+| `run_no_tasks_selected` | `input` | No task left after loading and filtering |
+
+It is the 1.3 command shape with `taxonomy_version: "1.2"`; no model name,
+hook command, path or message is sent. The codes do not reuse earlier code
+strings, so each code still names one group. Task admission, required skills,
+task loading, workspace checks, session resume or send failures, mixed causes,
+cancellation and deadlines stay unclassified. The CLI classifies these causes
+but ships with 1.4 emission disabled until the collector validates and stores
+it (#1256).
+
+Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
+taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
+for external faults, and a one-sentence `hint`. Events carry no fault field;
+the collector maps it from `error_code`, and a failure with no code counts as
+`waza` (#1632).
 
 ### Error groups snapshot 1.0 (contract, not yet produced)
 

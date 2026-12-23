@@ -3,12 +3,14 @@ package tokens
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,6 +25,15 @@ func commit(t *testing.T, dir, msg string) {
 		cmd.Dir = dir
 		require.NoError(t, cmd.Run(), "failed to run: %v", args)
 	}
+}
+
+// requireBudgetExitCode asserts a budget breach is a completed negative result
+// (exit 1), not a configuration or runtime error (exit 2). See #1646.
+func requireBudgetExitCode(t *testing.T, err error) {
+	t.Helper()
+	exitErr, ok := errors.AsType[*clierrors.ExitCodeError](err)
+	require.True(t, ok, "budget breach must be an ExitCodeError, got %T", err)
+	require.Equal(t, 1, exitErr.Code)
 }
 
 func initRepo(t *testing.T) string {
@@ -685,6 +696,7 @@ func TestCompare_Threshold(t *testing.T) {
 		err := cmd.Execute()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "exceeded")
+		requireBudgetExitCode(t, err)
 		require.Contains(t, out.String(), "⚠️")
 	})
 
@@ -749,6 +761,7 @@ func TestCompare_Threshold(t *testing.T) {
 		err := cmd.Execute()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "over absolute token limit")
+		requireBudgetExitCode(t, err)
 	})
 
 	t.Run("json report includes threshold and passed", func(t *testing.T) {

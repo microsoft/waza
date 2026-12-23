@@ -15,7 +15,7 @@ The mock config below checks harness wiring only, not agent quality.
 ## Prerequisites
 
 - **waza** installed (see [Installation](../README.md#installation))
-- **Go 1.27.4+** (if building from source)
+- **Go 1.27.5+** (if building from source)
 - A text editor for SKILL.md and eval configuration
 
 ## Two Workflows: Project vs Standalone
@@ -101,6 +101,7 @@ Edit `skills/code-explainer/SKILL.md`:
 ---
 name: code-explainer
 description: |
+  **ANALYSIS SKILL** - Explains what existing code does by walking through its logic, parameters and return values.
   USE FOR: Explaining code, analyzing code patterns, refactoring suggestions
   DO NOT USE FOR: Running code, generating boilerplate
 ---
@@ -247,7 +248,7 @@ The native `code` grader in this example requires Python.
 
 ### Step 8: Check Skill Readiness
 
-Validate your skill is production-ready:
+Check static skill compliance and readiness (not production readiness or safety):
 
 ```bash
 # Check all skills
@@ -260,25 +261,27 @@ waza check code-explainer
 waza dev code-explainer --target high --auto
 ```
 
-Output:
+Output for `waza check code-explainer` (middle sections elided):
 
 ```
 🔍 Skill Readiness Check
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 Skill: code-explainer
 
 📋 Compliance Score: High
-   ✅ Excellent! Your skill meets all compliance requirements.
+   ✅  Excellent! Your skill meets all compliance requirements.
 
-📊 Token Budget: 420 / 500 tokens
-   ✅ Within budget (80 tokens remaining).
+📐 Spec Compliance: 9/9 checks passed
+   ✅  Meets agentskills.io specification.
 
-🧪 Evaluation Suite: Found
-   ✅ eval.yaml detected. Run 'waza run eval.yaml' to test.
+[Links, Token Budget, Evaluation Suite, Schema Validation and Advisory Checks elided]
 
-✅ Your skill is ready for submission!
+✅  Your skill is ready for submission!
 ```
+
+A description under 150 characters scores Low. Readiness needs compliance of
+Medium-High or higher with no blocking token, link, schema or spec failures.
 
 ### Step 9: Commit and Push
 

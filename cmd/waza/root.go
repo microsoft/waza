@@ -109,9 +109,17 @@ func execute(diagnostics io.Writer, args []string) (*cobra.Command, bool, error)
 	rootCmd := newRootCommand()
 	rootCmd.SetErr(diagnostics)
 	rootCmd.SetArgs(args)
+	helpError := configureCommandHelp(rootCmd)
+	rootCmd.InitDefaultCompletionCmd(args...)
+	if err := leadingFlagError(rootCmd, args); err != nil {
+		return rootCmd, false, err
+	}
 	entered := false
 	markCommandEntry(rootCmd, &entered)
 	cmd, err := rootCmd.ExecuteC()
+	if err == nil {
+		err = helpError()
+	}
 	return cmd, entered, err
 }
 

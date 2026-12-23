@@ -438,11 +438,52 @@ func TestScenarioRollbackPreservesCompetingReplacement(t *testing.T) {
 	}
 	err = writeScenarioFiles(paths, parents, dir, files, create)
 	require.ErrorIs(t, err, io.ErrShortWrite)
-	require.ErrorContains(t, err, "refusing scenario rollback of replaced file")
+	require.ErrorContains(t, err, "refusing scaffold rollback of replaced file")
 	for path, expected := range map[string]string{"a.yaml": "competing\n", "original.yaml": "owned\n"} {
 		data, err := root.ReadFile(path)
 		require.NoError(t, err)
 		require.Equal(t, expected, string(data))
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 2, "the restored replacement must not leave a quarantine link")
+}
+
+func TestScenarioRollbackPreservesReplacementAfterCapture(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replaced=%t", replaced), func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, root.Close()) }()
+			original := afterScaffoldRollbackCapture
+			t.Cleanup(func() { afterScaffoldRollbackCapture = original })
+			afterScaffoldRollbackCapture = func(parent *os.Root, name string) {
+				if replaced {
+					require.NoError(t, parent.WriteFile(name, []byte("competing\n"), 0o600))
+				}
+			}
+			create := func(parent *os.Root, name, path, contents string) (*os.File, error) {
+				if name == "b.yaml" {
+					return nil, io.ErrShortWrite
+				}
+				return writeScenarioFileAt(parent, name, path, contents)
+			}
+			err = writeScenarioFiles([]string{"a.yaml", "b.yaml"},
+				map[string]*os.Root{"a.yaml": root, "b.yaml": root}, dir,
+				map[string]string{"a.yaml": "owned\n", "b.yaml": "unused\n"}, create)
+			require.Equal(t, io.ErrShortWrite, err, "removing the captured owned file must succeed")
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			if !replaced {
+				require.Empty(t, entries)
+				return
+			}
+			require.Len(t, entries, 1, "no quarantine residue may remain")
+			data, err := root.ReadFile("a.yaml")
+			require.NoError(t, err)
+			require.Equal(t, "competing\n", string(data))
+		})
 	}
 }
 
@@ -490,7 +531,7 @@ func TestScenarioRollbackCleanupErrorsAndMissingOutput(t *testing.T) {
 			require.ErrorIs(t, err, io.ErrShortWrite)
 			if closed {
 				require.ErrorIs(t, err, os.ErrClosed)
-				require.ErrorContains(t, err, "checking scenario rollback")
+				require.ErrorContains(t, err, "checking scaffold rollback")
 				data, readErr := os.ReadFile(filepath.Join(dir, "a.yaml"))
 				require.NoError(t, readErr)
 				require.Equal(t, "owned\n", string(data))
@@ -579,7 +620,7 @@ func TestScenarioRollbackRetainsOwnershipAcrossUnlinkAndRecreate(t *testing.T) {
 				map[string]string{"a.yaml": "owned\n", "b.yaml": "complete\n"}, create)
 			if fail {
 				require.ErrorIs(t, err, io.ErrShortWrite)
-				require.ErrorContains(t, err, "refusing scenario rollback of replaced file")
+				require.ErrorContains(t, err, "refusing scaffold rollback of replaced file")
 				data, err := root.ReadFile("a.yaml")
 				require.NoError(t, err)
 				require.Equal(t, "foreign\n", string(data))
@@ -611,8 +652,8 @@ func TestScenarioRollbackReportsLostOwnershipHandle(t *testing.T) {
 		map[string]string{"a.yaml": "owned\n", "b.yaml": "unused\n"}, create)
 	require.ErrorIs(t, err, io.ErrShortWrite)
 	require.ErrorIs(t, err, os.ErrClosed)
-	require.ErrorContains(t, err, "inspecting scenario rollback ownership")
-	require.ErrorContains(t, err, "closing scenario output")
+	require.ErrorContains(t, err, "inspecting scaffold rollback ownership")
+	require.ErrorContains(t, err, "closing scaffold output")
 	data, err := root.ReadFile("a.yaml")
 	require.NoError(t, err)
 	require.Equal(t, "owned\n", string(data), "unverifiable ownership must leave an explicit residual")

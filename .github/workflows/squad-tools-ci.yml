@@ -55,7 +55,7 @@ jobs:
 
       - name: Test planning and PR feedback tools
         id: tests
-        run: node --test .github/scripts/waza-planning.test.cjs .github/scripts/pr-feedback-reflection.test.cjs .github/scripts/waza-watchdog.test.cjs .github/scripts/waza-ci-coach.test.cjs
+        run: node --test .github/scripts/waza-planning.test.cjs .github/scripts/pr-feedback-reflection.test.cjs .github/scripts/waza-watchdog.test.cjs .github/scripts/waza-ci-coach.test.cjs .github/scripts/release-scope-guard.test.cjs
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

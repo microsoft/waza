@@ -20,6 +20,15 @@ func OverrideErrorTaxonomy11ForTesting(on bool) (restore func()) {
 	return func() { errorTaxonomy11On = prev }
 }
 
+// OverrideErrorTaxonomy12ForTesting enables or disables schema 1.4 (taxonomy
+// 1.2) classification for tests. It is not reachable from any CLI flag,
+// environment variable, or configuration file.
+func OverrideErrorTaxonomy12ForTesting(on bool) (restore func()) {
+	prev := errorTaxonomy12On
+	errorTaxonomy12On = on
+	return func() { errorTaxonomy12On = prev }
+}
+
 // OverrideActivationForTesting replaces the build-time activation decisions so
 // tests can drive a local fake collector. It is not reachable from any CLI
 // flag, environment variable, or configuration file. The returned function
@@ -32,4 +41,11 @@ func OverrideActivationForTesting(collector string, httpClient *http.Client, def
 		discardPending()
 		endpoint, testHTTPClient, defaultCollectionOn, ciCollectionOn, devBuildCollectionOn = prevEndpoint, prevClient, prevDefault, prevCI, prevDev
 	}
+}
+
+// RegisterErrorForTesting registers one code for tests, such as a waza-fault
+// code before any exists. The returned function removes it again.
+func RegisterErrorForTesting(spec ErrorSpec) (restore func()) {
+	registerErrors(spec)
+	return func() { delete(errorRegistry, spec.Code) }
 }

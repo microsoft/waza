@@ -1,0 +1,103 @@
+{
+  "kind": "waza.usage-error-telemetry-conformance",
+  "schema_version": "1.4",
+  "taxonomy_version": "1.2",
+  "canonicalization": "UTF-8 JSON with LF newlines; SHA-256 is computed over exact raw bytes",
+  "artifacts": [
+    {
+      "path": "../../usage-error-telemetry-1.4.schema.json",
+      "sha256": "960dcc0e34dad8fea7f6276487d69c9bd2446a163ede4623450f0148e99469d8"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.2.json",
+      "sha256": "b8142c655c00cbd5f4f5eb0cc572e306e7cf2b8d2a227c133ac6fadf037a7068"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "invalid-ci.json",
+      "expected": "invalid",
+      "sha256": "d88c7d835ee309b71239659e424e4d7b24f69f8052ec39d6889209e6b60e06bb"
+    },
+    {
+      "path": "invalid-command-runner-run.json",
+      "expected": "invalid",
+      "sha256": "5626a06ecf1029e40c776c71d51b662cb4ca1c905edf1dc1a921e90e873c6a19"
+    },
+    {
+      "path": "invalid-execution-completed.json",
+      "expected": "invalid",
+      "sha256": "f8800a982b677f0aeb8f428e48c990458c8c832ba71345a7400f509e6b269ce2"
+    },
+    {
+      "path": "invalid-missing-installation-id.json",
+      "expected": "invalid",
+      "sha256": "54993aa3097b039e4430cdc41fd41636d3267e31f9d9425e14805cabb35345bf"
+    },
+    {
+      "path": "invalid-model-name.json",
+      "expected": "invalid",
+      "sha256": "8b3007e88ea4fe33e1a3682eb1c6f41197f62eed45fb68271fdbcb82360cbbf7"
+    },
+    {
+      "path": "invalid-schema-1.3-run-code.json",
+      "expected": "invalid-1.3",
+      "sha256": "a88295746fc679893bce9c1b0fdf68e2409907d927007917022984c82098416f"
+    },
+    {
+      "path": "invalid-stage-mismatch.json",
+      "expected": "invalid",
+      "sha256": "f6dcf9ef7a9d76776cc88bec1211e6fe3e1acc9b0a7408105ea3dcda8bfe5ac4"
+    },
+    {
+      "path": "invalid-taxonomy-1.0-code.json",
+      "expected": "invalid",
+      "sha256": "463f69223e700b6f5a70fdf75d87eaf7cb6273e8c0defb7a6c424a4dd33acd87"
+    },
+    {
+      "path": "invalid-taxonomy-1.1-code.json",
+      "expected": "invalid",
+      "sha256": "b5adca930dbe6414dbddce50bc84bf73bb89b0e8da4f714780cde887c99c51e1"
+    },
+    {
+      "path": "invalid-taxonomy-version-1.1.json",
+      "expected": "invalid",
+      "sha256": "31dae5b7f966096bfc4a9d305b2f57c8dcaac7b6c41c6f811db96b8639cf92d9"
+    },
+    {
+      "path": "invalid-test-failed.json",
+      "expected": "invalid",
+      "sha256": "0290ba536189f17bc575c80c61c8eb18a8b5560e86638a771be86c5fc970e788"
+    },
+    {
+      "path": "valid-run-copilot-auth-failed.json",
+      "expected": "valid",
+      "sha256": "19d89db53ea1e41da86a0f9eaa9bcd0a669fcd6b35350241919acbaac02363c1"
+    },
+    {
+      "path": "valid-run-copilot-provider-failed.json",
+      "expected": "valid",
+      "sha256": "afdddfc98f6b2c70d892463db734ad2193f1edb5285b20fab2b42c2fa1e17ba6"
+    },
+    {
+      "path": "valid-run-copilot-session-create-failed.json",
+      "expected": "valid",
+      "sha256": "b58f2c1ea54f4110857a5e06c7878a926dd2d339bdf8b9555232f3d7d9fc564e"
+    },
+    {
+      "path": "valid-run-copilot-start-failed.json",
+      "expected": "valid",
+      "sha256": "28fb366610d714f5a040bcd37dbae43faaf9d8843585f359dcfff7c47d4db6a4"
+    },
+    {
+      "path": "valid-run-no-tasks-selected.json",
+      "expected": "valid",
+      "sha256": "69bde5b4bf1797f2c74320394b43c4734c3bf2f499bdff5f9a33b51c63f85a85"
+    },
+    {
+      "path": "valid-run-setup-hook-failed.json",
+      "expected": "valid",
+      "sha256": "a475db82451e269c851e7984da287c3650157da3d10c6e345e17b7dd81377c50"
+    }
+  ]
+}
