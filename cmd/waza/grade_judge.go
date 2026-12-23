@@ -108,10 +108,13 @@ func regradeUsageSnapshot(scope *execution.UsageScope, evidenceRequested bool) *
 	return snapshot
 }
 
-// rejectContinueSessionRegrade refuses prompt graders that resume the actor
-// session: saved-result regrading cannot resume a session that ended with
-// the original run.
-func rejectContinueSessionRegrade(configs []models.GraderConfig, task *models.TestCase) error {
+// rejectUnsupportedRegrade refuses prompt graders that saved-result regrading
+// cannot run: pairwise comparisons and graders that resume the actor session,
+// which ended with the original run.
+func rejectUnsupportedRegrade(configs []models.GraderConfig, task *models.TestCase) error {
+	if graders.HasPairwisePromptGraders(configs, task) {
+		return errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported")
+	}
 	type named struct {
 		name       string
 		parameters any

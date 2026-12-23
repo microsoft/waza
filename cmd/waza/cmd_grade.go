@@ -123,10 +123,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		return errors.New("no tasks found in spec")
 	}
 	for _, task := range allTasks {
-		if graders.HasPairwisePromptGraders(spec.Graders, task) {
-			return errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported")
-		}
-		if err := rejectContinueSessionRegrade(spec.Graders, task); err != nil {
+		if err := rejectUnsupportedRegrade(spec.Graders, task); err != nil {
 			return err
 		}
 	}
