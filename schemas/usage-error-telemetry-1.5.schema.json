@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.5.schema.json",
   "title": "Waza product usage telemetry event 1.5 (typed error classification, taxonomy 1.3)",
-  "description": "Closed CLI-only extension of the usage-telemetry 1.0 command_completed event for the taxonomy 1.3 waza run coordinates: Copilot send, resume and first-event failures, task timeouts, tool-policy denials, run option, model selection, discovery and workspace input errors, and result write failures. A 1.5 event is the same single usage event with the same event_id and installation_id rules, plus a required typed error classification. Taxonomy 1.0, 1.1 and 1.2 coordinates stay on schemas 1.2, 1.3 and 1.4. Events never carry raw errors, messages, paths, arguments, model names, tool names, URLs, hashes, IPs or arbitrary properties.",
+  "description": "Closed CLI-only extension of the usage-telemetry 1.0 command_completed event for the taxonomy 1.3 coordinates. Each error_code has one oneOf branch that ties it to its command or commands, its outcome and its stage. A 1.5 event is the same single usage event with the same event_id and installation_id rules, plus a required typed error classification. Taxonomy 1.0, 1.1 and 1.2 coordinates stay on schemas 1.2, 1.3 and 1.4. Events never carry raw errors, messages, paths, arguments, flag names or values, model names, tool names, URLs, hashes, IPs or arbitrary properties.",
   "$comment": "The exact UTF-8 JSON body supplied to prequeue or the collector must not exceed 4096 bytes. Whitespace counts. JSON Schema cannot enforce this limit; contract validation checks it before lossy object decoding.",
   "x-waza-contract": {
     "body_encoding": "utf-8-json",
@@ -42,11 +42,11 @@
     "distribution": {"enum": ["standalone", "azd_extension", "dev"]},
     "ci": {"const": false},
     "installation_id": {"$ref": "#/$defs/uuid_v4"},
-    "command": {"enum": ["run"]},
-    "outcome": {"enum": ["runtime_error"]},
+    "command": {"$ref": "#/$defs/command"},
+    "outcome": {"enum": ["runtime_error", "setup_error"]},
     "duration_bucket": {"enum": ["lt_1s", "1s_10s", "10s_1m", "1m_10m", "10m_1h", "ge_1h"]},
     "taxonomy_version": {"const": "1.3"},
-    "error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval", "run_output_write_failed"]},
+    "error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval", "run_output_write_failed", "cli_unknown_command", "cli_unknown_flag", "cli_invalid_flag_value", "cli_invalid_arguments", "cli_missing_required_flag", "cli_invalid_flag_combination", "assure_calibrate_output_unsupported", "compare_policy_with_result_files"]},
     "error_stage": {"enum": ["execute", "input"]}
   },
   "oneOf": [
@@ -59,9 +59,18 @@
     {"properties": {"error_code": {"const": "run_invalid_options"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "run_discovery_empty"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "run_workspace_no_eval"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
-    {"properties": {"error_code": {"const": "run_output_write_failed"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "execute"}}}
+    {"properties": {"error_code": {"const": "run_output_write_failed"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "execute"}}},
+    {"properties": {"error_code": {"const": "cli_unknown_command"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "cli_unknown_flag"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "cli_invalid_flag_value"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "cli_invalid_arguments"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "cli_missing_required_flag"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "cli_invalid_flag_combination"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "assure_calibrate_output_unsupported"}, "command": {"const": "assure calibrate"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"const": "compare_policy_with_result_files"}, "command": {"const": "compare"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}}
   ],
   "$defs": {
-    "uuid_v4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+    "uuid_v4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "command": {"enum": ["root", "unknown", "adversarial", "aggregate", "artifact", "artifact create", "artifact finalize", "artifact inspect", "artifact upload", "assure", "assure calibrate", "cache", "cache clear", "check", "compare", "compare-assurance-plan", "compare-collect", "compare-plan", "coverage", "dev", "export", "export harbor", "gate", "get", "grade", "grade harbor", "init", "interop", "interop export", "interop import", "isolation", "isolation preflight", "migrate", "models", "new", "new eval", "new skill", "new task", "new task from-prompt", "optimize", "optimize capabilities", "optimize run", "preflight", "quality", "registry", "registry add", "registry search", "replay", "results", "results compare", "results import", "results import harbor", "results list", "run", "runner", "runner adapt", "runner adapter", "runner adapter dispatch", "runner adapter translate", "runner assurance", "runner assurance build", "runner budgets", "runner capabilities", "runner checkpoint", "runner checkpoint availability", "runner checkpoint create", "runner checkpoint resume", "runner inventory", "runner inventory generate", "runner inventory verify", "runner lineage", "runner negotiate", "runner provenance", "runner provenance generate", "runner provenance keygen", "runner provenance verify", "runner run", "runner submit", "runner telemetry", "runner validate", "serve", "session", "session list", "session view", "spec", "spec verify", "suggest", "tokens", "tokens check", "tokens compare", "tokens count", "tokens profile", "tokens suggest", "update"]}
   }
 }

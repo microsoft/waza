@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "77d8ce86893701e7365a380de07d60d48eb0bd45098a50a0582a689eddb24d97"
-	usageError13TaxonomySHA256 = "273f1df0dfb715065cde2ff44e97d7bdcdb7f2250fa2c948c72540a0f8d486a3"
-	usageError15ManifestSHA256 = "a34599f11179d1f2fd68d70bb493aafdf40846cf4ca175db4b69888a7d731b27"
+	usageError15SchemaSHA256   = "3233859026feec2ab9157bdf26d47e2d21c0cfd4b76f8fc134e5969a35ac29cd"
+	usageError13TaxonomySHA256 = "9b8df5f34aea6e8266b9bd858091d2cc3c4beb5d5d7d0d6e117757c8de695501"
+	usageError15ManifestSHA256 = "903f7a6ab02b9dbf36a4b8652a565c4f314710a2758d331df1c34865eb86ed3e"
 )
 
 type taxonomy13 struct {
@@ -63,15 +63,33 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 	require.Equal(t, "1.3", taxonomy.TaxonomyVersion)
 	require.Equal(t, []string{"taxonomy_version", "command", "error_code", "error_stage"}, taxonomy.Grouping.Tuple)
 	branches := schema15Branches(t, schemaBytes)
+	enum10 := usageTelemetry10Commands(t)
 	codes := make([]string, 0, len(taxonomy.Entries))
 	for _, e := range taxonomy.Entries {
 		require.Equal(t, "1.3", e.TaxonomyVersion)
-		require.Len(t, e.Coordinates, 1)
-		c := e.Coordinates[0]
-		require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
-			[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
-		require.Equal(t, [3]string{c.Command, c.Outcome, c.ErrorStage}, branches[e.ErrorCode],
-			"schema 1.5 ties %s to its command, outcome and stage", e.ErrorCode)
+		require.NotEmpty(t, e.Coordinates)
+		var commands []string
+		for _, c := range e.Coordinates {
+			require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
+				[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
+			require.Equal(t, branches[e.ErrorCode].outcome, c.Outcome, e.ErrorCode)
+			if c.Command == "*" {
+				require.Len(t, e.Coordinates, 1, "a wildcard is the code's only coordinate")
+				commands = slices.Clone(enum10)
+				continue
+			}
+			require.Contains(t, enum10, c.Command, "%s names a usage-telemetry 1.0 command", e.ErrorCode)
+			commands = append(commands, c.Command)
+		}
+		if len(commands) > 1 && len(commands) < len(enum10) {
+			parent := strings.Fields(commands[0])[0]
+			for _, command := range commands {
+				require.Equal(t, parent, strings.Fields(command)[0], "a family list of %s shares one parent", e.ErrorCode)
+			}
+		}
+		b := branches[e.ErrorCode]
+		require.ElementsMatch(t, commands, b.commands, "schema 1.5 ties %s to its commands", e.ErrorCode)
+		require.Equal(t, e.ErrorStage, b.stage, e.ErrorCode)
 		codes = append(codes, e.ErrorCode)
 	}
 	require.ElementsMatch(t, slices.Collect(maps.Keys(branches)), codes, "taxonomy and schema must admit the same codes")
@@ -101,6 +119,16 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"run_discovery_empty":             {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
 		"run_workspace_no_eval":           {"user", "", "Run from a skill workspace, or pass the eval spec path."},
 		"run_output_write_failed":         {"user", "", "Make the output directory writable and rerun."},
+		"cli_unknown_command":             {"user", "", "Check the command name; run `waza --help` to list the available commands."},
+		"cli_unknown_flag":                {"user", "", "Check the flag spelling; run the command with --help to list its flags."},
+		"cli_invalid_flag_value":          {"user", "", "Give the flag a valid value; run the command with --help to see what it accepts."},
+		"cli_invalid_arguments":           {"user", "", "Check the arguments; run the command with --help to see its usage."},
+		"cli_missing_required_flag":       {"user", "", "Add the required flag; run the command with --help to see which flags are required."},
+		"cli_invalid_flag_combination":    {"user", "", "Fix the flag combination; run the command with --help to see which flags go together."},
+		"assure_calibrate_output_unsupported": {"user", "",
+			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
+		"compare_policy_with_result_files": {"user", "",
+			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
@@ -174,11 +202,21 @@ func TestUsageErrorTelemetry15RejectsWithoutEchoingInput(t *testing.T) {
 	require.NotContains(t, unknown.Error(), "sensitive-canary")
 }
 
-// schema15Branches returns, per code, the command, outcome and stage its
-// oneOf branch admits. Each code has exactly one branch.
-func schema15Branches(t *testing.T, schemaBytes []byte) map[string][3]string {
+type schema15Branch struct {
+	commands       []string
+	outcome, stage string
+}
+
+// schema15Branches returns, per code, the commands, outcome and stage its
+// oneOf branch admits. Each code has exactly one branch, and a wildcard
+// branch refers to the 1.0 command enum, copied exactly.
+func schema15Branches(t *testing.T, schemaBytes []byte) map[string]schema15Branch {
 	t.Helper()
-	type constant struct{ Const string }
+	type constant struct {
+		Const string
+		Enum  []string
+		Ref   string `json:"$ref"`
+	}
 	var schema struct {
 		OneOf []struct {
 			Properties struct {
@@ -188,16 +226,41 @@ func schema15Branches(t *testing.T, schemaBytes []byte) map[string][3]string {
 				ErrorStage constant `json:"error_stage"`
 			}
 		}
+		Defs struct {
+			Command struct{ Enum []string }
+		} `json:"$defs"`
 	}
 	require.NoError(t, json.Unmarshal(schemaBytes, &schema))
-	branches := map[string][3]string{}
+	branches := map[string]schema15Branch{}
 	for _, b := range schema.OneOf {
 		p := b.Properties
 		require.NotEmpty(t, p.ErrorCode.Const)
 		require.NotContains(t, branches, p.ErrorCode.Const, "one oneOf branch per code")
-		branches[p.ErrorCode.Const] = [3]string{p.Command.Const, p.Outcome.Const, p.ErrorStage.Const}
+		commands := p.Command.Enum
+		switch {
+		case p.Command.Ref != "":
+			require.Equal(t, "#/$defs/command", p.Command.Ref)
+			require.Equal(t, usageTelemetry10Commands(t), schema.Defs.Command.Enum, "the wildcard is exactly the 1.0 command enum")
+			commands = schema.Defs.Command.Enum
+		case p.Command.Const != "":
+			commands = []string{p.Command.Const}
+		}
+		require.NotEmpty(t, commands, p.ErrorCode.Const)
+		branches[p.ErrorCode.Const] = schema15Branch{commands, p.Outcome.Const, p.ErrorStage.Const}
 	}
 	return branches
+}
+
+func usageTelemetry10Commands(t *testing.T) []string {
+	t.Helper()
+	var schema struct {
+		Defs struct {
+			Command struct{ Enum []string }
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(schemas.UsageTelemetrySchemaJSON), &schema))
+	require.NotEmpty(t, schema.Defs.Command.Enum)
+	return schema.Defs.Command.Enum
 }
 
 func fixtureCode(t *testing.T, data []byte) string {
