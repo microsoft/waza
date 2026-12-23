@@ -5,7 +5,7 @@
 **Status:** Design proposal
 **Date:** 2026-06-19
 **Author:** @copilot
-**Note:** The `waza-evals` org and refs in this proposal were never published; current docs use the reserved `example.com/acme/...` placeholder ([#1474](https://github.com/microsoft/waza/issues/1474)).
+**Note:** The proposal originally used refs in a `waza-evals` org that was never published; they now use the reserved `example.com/acme/...` placeholder ([#1474](https://github.com/microsoft/waza/issues/1474)).
 
 ---
 
@@ -13,7 +13,7 @@
 
 Waza should support a shared registry of reusable evals, grader presets, datasets, and eventually plugin-backed graders. The recommended design is:
 
-1. **Repos as packages:** A Git repository or subdirectory with `waza.registry.yaml` is a Waza module. Direct refs such as `github.com/waza-evals/fact@v1.0.0` work without a central registry.
+1. **Repos as packages:** A Git repository or subdirectory with `waza.registry.yaml` is a Waza module. Direct refs such as `example.com/acme/fact@v1.0.0` work without a central registry.
 2. **Federated indexes for discovery:** Search uses configured public and private index sources. Indexes are discovery metadata, not the package source of truth, so Waza avoids a single central JSON registry.
 3. **Lock file for reproducibility:** `waza.lock` pins every resolved ref to an immutable commit SHA and content digest. Tags are user-friendly selectors, not the trust boundary.
 4. **Config-first remote graders:** Phase 1 remote graders are presets that expand into existing Waza grader types, especially `prompt`, `text`, `file`, `json_schema`, `behavior`, and `program` only when explicitly trusted.
@@ -97,7 +97,7 @@ This distinction is important: current Waza graders are selected by fixed `type`
 Each Waza module has a manifest named `waza.registry.yaml` at the repository root or exported subdirectory.
 
 ```text
-github.com/waza-evals/fact/
+example.com/acme/fact/
   waza.registry.yaml
   graders/
     factuality.yaml
@@ -113,7 +113,7 @@ Example manifest:
 
 ```yaml
 schema_version: 1
-module: github.com/waza-evals/fact
+module: example.com/acme/fact
 description: Shared factuality and closed-QA graders for agent outputs.
 license: MIT
 exports:
@@ -138,7 +138,7 @@ exports:
     factual-answering:
       path: datasets/factual-answering
 dependencies:
-  - ref: github.com/waza-evals/common-rubrics@v1.2.0
+  - ref: example.com/acme/common-rubrics@v1.2.0
 ```
 
 Example grader preset:
@@ -169,8 +169,8 @@ config:
 Examples:
 
 ```text
-github.com/waza-evals/fact#factuality@v1.0.0
-github.com/waza-evals/fact/graders/factuality@v1.0.0
+example.com/acme/fact#factuality@v1.0.0
+example.com/acme/fact/graders/factuality@v1.0.0
 github.com/myorg/private-evals/security#secrets@v2.1.3
 ```
 
@@ -196,7 +196,7 @@ Recommended syntax:
 
 ```yaml
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality
     weight: 2.0
     config:
@@ -268,7 +268,7 @@ Suggested layout:
 
 ```text
 modules/
-  github.com/waza-evals/fact/
+  example.com/acme/fact/
     v1.0.0-<commit>/
       source/
       manifest.digest
@@ -283,14 +283,14 @@ Cache entries are content-addressed by resolved source plus commit SHA. Waza ver
 ```yaml
 schema_version: 1
 modules:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
-    module: github.com/waza-evals/fact
+  - ref: example.com/acme/fact#factuality@v1.0.0
+    module: example.com/acme/fact
     version: v1.0.0
     commit: 4f8c2d6a9c2f4f7d2a1a8c6e4b3d2a1f0e9d8c7b
     digest: sha256:0f4c...
     resolved_at: 2026-06-19T13:07:21Z
     dependencies:
-      - github.com/waza-evals/common-rubrics@v1.2.0
+      - example.com/acme/common-rubrics@v1.2.0
 ```
 
 Git tags are mutable, so the lockfile commit SHA and digest are the reproducibility guarantee. `waza run` must verify locked refs and refuse to run when source content differs from the lock unless the user explicitly updates the lock.
@@ -378,7 +378,7 @@ Search should not scan the entire internet by default. It should query configure
 # ~/.config/waza/registries.yaml
 registries:
   - name: public
-    url: https://github.com/waza-evals/index
+    url: https://example.com/acme/index
   - name: company
     url: https://github.com/myorg/waza-registry
     priority: 10
@@ -389,12 +389,12 @@ An index can be a Git repo containing sharded metadata files, or later an API se
 ```yaml
 schema_version: 1
 entries:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     kind: grader-preset
     name: factuality
     summary: Prompt grader for factual grounding.
     tags: [factuality, grounding, prompt]
-    package: github.com/waza-evals/fact
+    package: example.com/acme/fact
     version: v1.0.0
     updated_at: 2026-06-19T13:07:21Z
 ```
@@ -420,8 +420,8 @@ Example output:
 
 ```text
 NAME          KIND            REF                                                SUMMARY
-factuality    grader-preset   github.com/waza-evals/fact#factuality@v1.0.0      Prompt grader for factual grounding
-closedqa      grader-preset   github.com/waza-evals/fact#closedqa@v1.0.0         Closed-question answer evaluator
+factuality    grader-preset   example.com/acme/fact#factuality@v1.0.0      Prompt grader for factual grounding
+closedqa      grader-preset   example.com/acme/fact#closedqa@v1.0.0         Closed-question answer evaluator
 ```
 
 Behavior:
@@ -437,15 +437,15 @@ Behavior:
 Resolve and inspect a registry ref without modifying `eval.yaml`.
 
 ```bash
-waza registry get github.com/waza-evals/fact#factuality@v1.0.0
-waza registry get github.com/waza-evals/fact#factuality@v1.0.0 --expand
-waza registry get github.com/waza-evals/fact#factuality@v1.0.0 --offline
+waza registry get example.com/acme/fact#factuality@v1.0.0
+waza registry get example.com/acme/fact#factuality@v1.0.0 --expand
+waza registry get example.com/acme/fact#factuality@v1.0.0 --offline
 ```
 
 Example output:
 
 ```text
-Ref:        github.com/waza-evals/fact#factuality@v1.0.0
+Ref:        example.com/acme/fact#factuality@v1.0.0
 Kind:       grader-preset
 Type:       prompt
 Resolved:   4f8c2d6
@@ -466,7 +466,7 @@ Behavior:
 `waza get <ref>` should be the lower-level resolver command used by power users and automation. It can be an alias for `waza registry get --lock` or share the same implementation.
 
 ```bash
-waza get github.com/waza-evals/fact#factuality@v1.0.0
+waza get example.com/acme/fact#factuality@v1.0.0
 waza get ./eval.yaml
 waza get -u ./eval.yaml
 ```
@@ -482,16 +482,16 @@ Behavior:
 Add a registry artifact to an eval file and update the lock.
 
 ```bash
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --eval eval.yaml
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --name factuality_strict --set config.threshold=0.9
+waza registry add example.com/acme/fact#factuality@v1.0.0
+waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml
+waza registry add example.com/acme/fact#factuality@v1.0.0 --name factuality_strict --set config.threshold=0.9
 ```
 
 Example change:
 
 ```yaml
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     config:
       threshold: 0.9
@@ -510,8 +510,8 @@ Behavior:
 `waza init` can offer registry-backed templates after the resolver exists:
 
 ```bash
-waza init --with-grader github.com/waza-evals/fact#factuality@v1.0.0
-waza init --template github.com/waza-evals/agent-basics#repo-maintainer@v1.0.0
+waza init --with-grader example.com/acme/fact#factuality@v1.0.0
+waza init --template example.com/acme/agent-basics#repo-maintainer@v1.0.0
 ```
 
 This should come after `search/get/add`, not before.

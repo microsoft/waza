@@ -127,14 +127,17 @@ func TestDocumentedRegistryRefsAvoidUnownedOrg(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	require.True(t, ok)
 	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
-	files := []string{filepath.Join(root, "README.md"), filepath.Join(root, "docs", "GUIDE.md"), filepath.Join(root, "schemas", "config.schema.json")}
-	require.NoError(t, filepath.WalkDir(filepath.Join(root, "site", "src", "content", "docs"), func(path string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && (strings.HasSuffix(path, ".md") || strings.HasSuffix(path, ".mdx")) {
-			files = append(files, path)
-		}
-		return err
-	}))
-	require.Greater(t, len(files), 3, "site docs were not discovered")
+	files := []string{filepath.Join(root, "README.md"), filepath.Join(root, "schemas", "config.schema.json")}
+	for _, dir := range []string{filepath.Join(root, "docs"), filepath.Join(root, "site", "src", "content", "docs")} {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && (strings.HasSuffix(path, ".md") || strings.HasSuffix(path, ".mdx")) {
+				files = append(files, path)
+			}
+			return err
+		}))
+	}
+	require.Contains(t, files, filepath.Join(root, "docs", "GUIDE.md"))
+	require.Contains(t, files, filepath.Join(root, "site", "src", "content", "docs", "reference", "cli.mdx"))
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		require.NoError(t, err)
