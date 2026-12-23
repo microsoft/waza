@@ -51,6 +51,7 @@ type RunDetail struct {
 type ReliabilitySummaryResponse struct {
 	SuccessRateCI *ConfidenceIntervalResponse `json:"successRateCI,omitempty"`
 	PassHatK      []float64                   `json:"passHatK,omitempty"`
+	PassAtK       []float64                   `json:"passAtK,omitempty"`
 }
 
 // ModelUsageResponse is the per-model usage breakdown for a run. AICredits is

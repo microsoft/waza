@@ -1034,7 +1034,7 @@ Run an evaluation benchmark from a spec file.
 | `--no-cache` | | Explicitly disable result caching |
 | `--cache-dir <dir>` | | Cache directory (default: `.waza-cache`) |
 | `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable; missing parent directories are created) |
-| `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores. With `--trials N`, run N of each arm is paired into `skill_impact.trials` with descriptive win/tie/loss and score-delta summaries ([details](https://microsoft.github.io/waza/reference/cli/#repeated-baseline-trials)) |
+| `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores. With `--trials N`, run N of each arm is paired into `skill_impact.trials` with descriptive win/tie/loss and score-delta summaries plus actor-session efficiency deltas (tokens, AI credits, duration, tool calls) ([details](https://microsoft.github.io/waza/reference/cli/#repeated-baseline-trials)) |
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | Generate a Copilot suggestion report based on test outcomes (`mock` engine emits a deterministic fake report) |
@@ -1301,18 +1301,24 @@ waza run eval.yaml --snapshot ./snapshots/
 # Re-check internal consistency (offline, fast)
 waza replay ./snapshots/my-task-run1.json
 
-# Bisect two snapshots and find first divergent turn
+# Find the first divergent turn in two snapshots' tool-call sequences
 waza replay ./snapshots/a.json --bisect ./snapshots/b.json --json
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--mode <mode>` | Replay mode: `model-replay` (default, offline consistency check) or `live` (unsupported; exits `2`) |
-| `--bisect <file>` | Path to second snapshot to bisect against the primary |
+| `--bisect <file>` | Compare the ordered tool names and arguments in a second snapshot against the primary |
 | `--json` | Emit machine-readable JSON instead of human summary |
-| `--strict` | Re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
+| `--strict` | In `model-replay` mode, re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
 
-Exit codes: `0` match, `1` divergence, `2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
+With `--bisect`, a match means only that the ordered tool names and arguments
+match, including the number of calls; it does not mean the snapshots or their
+outcomes match. JSON keeps `match` and identifies its scope with
+`"comparison_scope": "tool_names_and_arguments"`.
+
+Exit codes: `0` tool-call sequences match or replay succeeds, `1` divergence,
+`2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
 
 ### `waza adversarial`
 
@@ -2474,7 +2480,7 @@ checks reject group/world-writable cache parents and private children with
 group/other mode bits. These retained-root checks do not certify Windows ACLs,
 cache confidentiality or whole-filesystem ancestry.
 
-A source build currently emits `results.json` at `schemaVersion` `1.9`; published `v0.39.1` writes `1.7`. Version `1.1` added per-turn checkpoints (`runs[].checkpoints[]`, see #358) and the normalized `runs[].tool_events[]` array (`turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, `duration_ms`; see #366). Version `1.2` added `runs[].snapshot_path` for `waza run --snapshot` artifacts (#367) and the eval-level `adversarial:` block consumed by `waza adversarial --spec` (#365). Version `1.3` adds `session_digest.tool_policy_mode` and `tool_policy_denials` (#585). Version `1.4` adds sanitized `runs[].command_invocations` for declarative CLI mocks (#634). Version `1.5` adds `tasks[].stats.pass_rate_ci` and `summary.statistics.success_rate_ci` and `pass_hat_k`, and stops writing `is_significant`. Version `1.6` adds optional `runs[].evidence` and `runs[].requirement_explanations`. Version `1.7` adds optional frozen `runs[].judge_evidence`, metadata-only `runs[].prompt_judging` observations and separate current-regrade `regrade_usage.sessions` for evidence-enabled prompt graders, plus configured live/mocked `runs[].dependency_modes`. Version `1.8` adds optional `runs[].host_lifecycle` model-turn and host shell evidence projected from structured native session events (omitted when unavailable). Version `1.9` adds optional `runs[].user_input_requests` records for native SDK question callbacks (`config.native_user_input`). Version `1.9` writers may also add optional `runs[].partial_validations` (and `checkpoints[].partial_validations`) when a later grader errors: these are the graders that completed first, kept as unscored evidence while `validations`, scores and the error status stay unchanged (#1114). The saved bundle contains sanitized evidence, whereas API/report metadata does not copy its bodies. See [docs/PRD](docs/PRD.md) and [schema-changes](site/src/content/docs/reference/schema-changes.md) for details.
+A source build currently emits `results.json` at `schemaVersion` `1.9`; published `v0.39.1` writes `1.7`. Version `1.1` added per-turn checkpoints (`runs[].checkpoints[]`, see #358) and the normalized `runs[].tool_events[]` array (`turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, `duration_ms`; see #366). Version `1.2` added `runs[].snapshot_path` for `waza run --snapshot` artifacts (#367) and the eval-level `adversarial:` block consumed by `waza adversarial --spec` (#365). Version `1.3` adds `session_digest.tool_policy_mode` and `tool_policy_denials` (#585). Version `1.4` adds sanitized `runs[].command_invocations` for declarative CLI mocks (#634). Version `1.5` adds `tasks[].stats.pass_rate_ci` and `summary.statistics.success_rate_ci` and `pass_hat_k`, and stops writing `is_significant`. Version `1.6` adds optional `runs[].evidence` and `runs[].requirement_explanations`. Version `1.7` adds optional frozen `runs[].judge_evidence`, metadata-only `runs[].prompt_judging` observations and separate current-regrade `regrade_usage.sessions` for evidence-enabled prompt graders, plus configured live/mocked `runs[].dependency_modes`. Version `1.8` adds optional `runs[].host_lifecycle` model-turn and host shell evidence projected from structured native session events (omitted when unavailable). Version `1.9` adds optional `runs[].user_input_requests` records for native SDK question callbacks (`config.native_user_input`). Version `1.9` writers may also add optional `runs[].partial_validations` (and `checkpoints[].partial_validations`) when a later grader errors: these are the graders that completed first, kept as unscored evidence while `validations`, scores and the error status stay unchanged (#1114). Version `1.9` writers also add optional `summary.statistics.pass_at_k`, the unbiased pass@k curve next to `pass_hat_k` (#1518). The saved bundle contains sanitized evidence, whereas API/report metadata does not copy its bodies. See [docs/PRD](docs/PRD.md) and [schema-changes](site/src/content/docs/reference/schema-changes.md) for details.
 
 Free-form tool arguments (for example an `apply_patch` patch string) remain in
 `tool_events[].args` and the transcript; they are not converted into invented
@@ -2484,7 +2490,7 @@ other shapes log tool identity only, not argument contents or decoder errors.
 This is not artifact redaction: inspect results, transcripts, and session logs
 before sharing them.
 
-The dashboard displays these recorded Wilson intervals and pass^k estimates separately from bootstrap weighted-score intervals, with available trial counts. Missing historical statistics show **Not assessed**; readers never infer them from scores or successful outcomes. None of these intervals is a significance test between runs.
+The dashboard displays these recorded Wilson intervals, pass^k estimates and pass@k estimates separately from bootstrap weighted-score intervals, with available trial counts. Missing historical statistics show **Not assessed**; readers never infer them from scores or successful outcomes. None of these intervals is a significance test between runs.
 
 For custom `.agent.md` targets, `copilot-sdk` enforces the selected agent's `tools:` declaration on initial and resumed turns: omitted means unrestricted, `[]` denies all tools, and a populated list allows only named tools. Runtime enforcement and the implicit `tool_constraint` grader share built-in aliases such as `fileRead`/`readFile`/`view`. Denials fail the run and appear in results, `--session-log` run events, and the dashboard trajectory digest. This is a tool boundary, not host filesystem or network sandboxing. See [custom agent policies](site/src/content/docs/guides/custom-agents.mdx) for MCP names, task overrides, and limitations.
 

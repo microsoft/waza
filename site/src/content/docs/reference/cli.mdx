@@ -1067,7 +1067,7 @@ waza replay <snapshot.json> [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--mode` | string | `model-replay` | Offline consistency check. `live` is unsupported and returns exit code `2`. |
-| `--bisect` | string | | Path to a second snapshot to compare against the primary. Reports the first divergent turn. |
+| `--bisect` | string | | Compare ordered tool names and arguments against a second snapshot. Reports the first divergent turn. |
 | `--json` | bool | false | Emit machine-readable JSON to stdout instead of a human summary. |
 | `--strict` | bool | true | In `model-replay` mode, also re-check final status against explicitly recorded grader and checkpoint outcomes. |
 
@@ -1080,9 +1080,13 @@ waza replay <snapshot.json> [flags]
 
 | Code | Meaning |
 |------|---------|
-| `0` | Snapshots match / replay succeeded |
-| `1` | Divergence detected (kind/value rendered to stderr or `--json` output) |
+| `0` | Ordered tool names and arguments match / replay succeeded |
+| `1` | Divergence detected (details in the summary or `--json` output) |
 | `2` | Snapshot load, parse, schema-version or I/O error; JSON output error; unsupported live mode or unknown mode |
+
+In bisect JSON, `match` refers only to the ordered tool names and arguments,
+including call count, as identified by `"comparison_scope": "tool_names_and_arguments"`.
+It does not indicate whole-snapshot equality.
 
 ### Examples
 
@@ -2816,7 +2820,7 @@ Each complete pair (including pairwise-judged tasks) also records `efficiency`: 
 | `tool_calls` | calls | `session_digest.tool_call_count` | none |
 | `tool_errors` | calls | failed `tool_events` | `incomplete_tool_events` (event count differs from the call count, or a call has no recorded completion) |
 
-Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. Efficiency is recomputed after the engine shuts down, so final session usage is used. Efficiency never changes quality scores, verdicts or exit codes.
+Every measure is `cached` when either task came from the result cache and `retried` when either run needed more than one attempt, because only final-attempt measurements are kept. `skill_impact.trials.summary.efficiency` gives each comparable measure's `unit`, `source`, `pairs`, `unavailable` count, candidate and baseline means, `mean_delta`, sample `delta_std_dev` (omitted below two pairs) and `relative_mean_delta`; measures no pair could compare are listed in `unavailable`. `skill_impact_summary.efficiency` has the same shape: `pairs` and `unavailable` count every task's pairs, while means, deltas and SD weight each task's means equally. The console prints an `efficiency:` line under each `trials:` line and under `Paired trials`, giving each measure's mean delta and relative change and naming unavailable measures. Efficiency in results JSON is recomputed after the engine shuts down, so final session usage is used; the console line is printed earlier, with the usage observed when the arms are merged. Efficiency never changes quality scores, verdicts or exit codes.
 
 ### prompt Grader with Pairwise Mode
 

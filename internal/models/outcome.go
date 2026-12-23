@@ -641,7 +641,10 @@ type StatisticalSummary struct {
 	SuccessRateCI *statistics.ConfidenceInterval `json:"success_rate_ci,omitempty"`
 	// PassHatK[k-1] is the τ-bench pass^k: the chance that k fresh trials of a
 	// task all pass, averaged over tasks. k runs up to the fewest trials of any task.
-	PassHatK       []float64 `json:"pass_hat_k,omitempty"`
+	PassHatK []float64 `json:"pass_hat_k,omitempty"`
+	// PassAtK[k-1] is the Chen et al. pass@k: the chance that at least one of k
+	// fresh trials of a task passes, averaged over tasks. Same range as PassHatK.
+	PassAtK        []float64 `json:"pass_at_k,omitempty"`
 	NormalizedGain *float64  `json:"normalized_gain,omitempty"`
 
 	// Deprecated: no longer populated (see TestStats.IsSignificant). A pointer

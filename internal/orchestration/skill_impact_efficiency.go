@@ -1,6 +1,11 @@
 package orchestration
 
-import "github.com/microsoft/waza/internal/models"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/microsoft/waza/internal/models"
+)
 
 // Reasons a measure is unavailable for a pair; missing values are never zero.
 const (
@@ -190,6 +195,23 @@ func summarizePairEfficiency(pairs []models.SkillImpactPair) *models.PairedEffic
 	return summarizeMeasures(samples, counts, unavailable)
 }
 
+// summarizeTaskEfficiency counts every task's pairs but weights each task's
+// means equally, matching the eval-level quality summary.
+func summarizeTaskEfficiency(tasks []*models.SkillImpactTrials) *models.PairedEfficiencySummary {
+	samples := map[string][]measureSample{}
+	var pairs []models.SkillImpactPair
+	for _, task := range tasks {
+		pairs = append(pairs, task.Pairs...)
+		if eff := task.Summary.Efficiency; eff != nil {
+			for name, m := range eff.Measures {
+				samples[name] = append(samples[name], measureSample{m.CandidateMean, m.BaselineMean, m.MeanDelta})
+			}
+		}
+	}
+	counts, unavailable := countPairMeasures(pairs)
+	return summarizeMeasures(samples, counts, unavailable)
+}
+
 func countPairMeasures(pairs []models.SkillImpactPair) (counts, unavailable map[string]int) {
 	counts, unavailable = map[string]int{}, map[string]int{}
 	for _, pair := range pairs {
@@ -204,6 +226,23 @@ func countPairMeasures(pairs []models.SkillImpactPair) (counts, unavailable map[
 		}
 	}
 	return counts, unavailable
+}
+
+func formatEfficiency(label string, s *models.PairedEfficiencySummary) string {
+	parts := make([]string, 0, len(efficiencyMeasures))
+	for _, m := range efficiencyMeasures {
+		if ms, ok := s.Measures[m.name]; ok {
+			part := fmt.Sprintf("%s Δ %+.4g", m.name, ms.MeanDelta)
+			if ms.RelativeMeanDelta != nil {
+				part += fmt.Sprintf(" (%+.1f%%)", *ms.RelativeMeanDelta*100)
+			}
+			parts = append(parts, part)
+		}
+	}
+	for _, name := range s.Unavailable {
+		parts = append(parts, name+" unavailable")
+	}
+	return label + ": " + strings.Join(parts, " · ")
 }
 
 // setTrialEfficiency (re)computes pair and task efficiency from the runs.
@@ -234,5 +273,8 @@ func RefreshSkillImpactEfficiency(outcome *models.EvaluationOutcome) {
 		if without := baselines[with.TestID]; without != nil && with.SkillImpact != nil && with.SkillImpact.Trials != nil {
 			setTrialEfficiency(with.SkillImpact.Trials, with, without)
 		}
+	}
+	if outcome.SkillImpactSummary != nil {
+		outcome.SkillImpactSummary = summarizeSkillImpactTrials(outcome.TestOutcomes)
 	}
 }
