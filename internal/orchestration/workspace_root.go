@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/utils"
 )
 
@@ -388,12 +389,13 @@ func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolving %s %q: %w", description, specDir, err)
 	}
-	// Discovery reads the eval directory and its immediate children, so a
-	// workspace root at either level can supply the target definition.
-	for _, candidate := range []string{canonicalRoot, filepath.Dir(canonicalRoot)} {
-		if samePlacementDirectory(candidate, canonicalEval) {
-			return fmt.Errorf("workspace root %q cannot be or be directly inside the %s %q", workspaceRoot, description, specDir)
-		}
+	// Discovery reads the eval directory and its immediate non-excluded
+	// children, so a workspace root at either level can supply the target
+	// definition.
+	if samePlacementDirectory(canonicalRoot, canonicalEval) ||
+		!skill.IsExcludedDiscoveryChild(filepath.Base(canonicalRoot)) &&
+			samePlacementDirectory(filepath.Dir(canonicalRoot), canonicalEval) {
+		return fmt.Errorf("workspace root %q cannot be or be directly inside the %s %q", workspaceRoot, description, specDir)
 	}
 	return nil
 }
