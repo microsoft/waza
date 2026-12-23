@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume
   and first-event failures, task timeouts, tool-policy denials, duplicate models,
