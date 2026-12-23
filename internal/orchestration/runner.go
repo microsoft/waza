@@ -505,6 +505,10 @@ func (r *EvalRunner) runBenchmark(ctx context.Context) (*models.EvaluationOutcom
 	return r.runNormalBenchmark(evalCtx)
 }
 
+// ErrNoTestCases reports that no task is left to run after loading and
+// filtering.
+var ErrNoTestCases = errors.New("no test cases found")
+
 // runNormalBenchmark executes a normal single-pass evaluation
 func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
 	ctx, usageScope := execution.NewUsageScope(ctx)
@@ -548,7 +552,10 @@ func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.Evaluation
 	}
 
 	if len(testCases) == 0 {
-		return nil, fmt.Errorf("no test cases found")
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, ErrNoTestCases
 	}
 	if err := models.ValidateWorkspaceCapture(spec, testCases); err != nil {
 		return nil, err

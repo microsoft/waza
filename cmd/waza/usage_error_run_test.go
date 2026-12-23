@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +26,8 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		errors.Join(errors.New("ghp_secret at line 3"), models.ErrInvalidEvalSpec))}
 	offline := &registry.OfflineCacheUnavailableError{Ref: "github.com/private/repo@v1", Path: "/home/alice/cache"}
 	untrusted := &registry.ProgramGraderTrustError{Path: "/home/alice/grader.sh"}
+	auth := &execution.CopilotFailure{Code: execution.CodeAuth, Err: errors.New("copilot is not authenticated")}
+	create := &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("model gpt-private unavailable")}
 
 	for name, tc := range map[string]struct {
 		err  error
@@ -46,6 +50,13 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"missing outside boundary": {&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist}, usagetelemetry.NoErrorCode},
 		"text only":                {errors.New(offline.Error()), usagetelemetry.NoErrorCode},
 		"nil":                      {nil, usagetelemetry.NoErrorCode},
+		"copilot auth":             {fmt.Errorf("failed to initialize agent: %w", auth), usagetelemetry.ErrorRunCopilotAuthFailed},
+		"every task create failed": {&BenchmarkError{Message: "m", Cause: errors.Join(create, create)}, usagetelemetry.ErrorRunCopilotSessionCreateFailed},
+		"create mixed with other":  {&BenchmarkError{Message: "m", Cause: errors.Join(create, errors.New("send"))}, usagetelemetry.NoErrorCode},
+		"unadmitted copilot code":  {&execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
+		"setup hook":               {fmt.Errorf("benchmark failed: %w", &orchestration.SetupHookError{Err: errors.New("exit status 1")}), usagetelemetry.ErrorRunSetupHookFailed},
+		"no tasks":                 {fmt.Errorf("benchmark failed: %w", orchestration.ErrNoTestCases), usagetelemetry.ErrorRunNoTasksSelected},
+		"no tasks as text":         {errors.New(orchestration.ErrNoTestCases.Error()), usagetelemetry.NoErrorCode},
 	} {
 		assert.Equal(t, tc.want, classifyRunError(tc.err), name)
 	}

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
@@ -71,6 +73,22 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return usagetelemetry.ErrorRunModuleOfflineMissing, true
 	case *registry.ProgramGraderTrustError:
 		return usagetelemetry.ErrorRunProgramGraderUntrusted, true
+	case *execution.CopilotFailure:
+		return copilotFailureCodes[node.Code], true
+	case *orchestration.SetupHookError:
+		return usagetelemetry.ErrorRunSetupHookFailed, true
+	}
+	if err == orchestration.ErrNoTestCases { //nolint:errorlint // Exact per-node identity; see classifyRunError.
+		return usagetelemetry.ErrorRunNoTasksSelected, true
 	}
 	return usagetelemetry.NoErrorCode, false
+}
+
+// copilotFailureCodes admits only these typed Copilot failures; any other
+// code stays unclassified.
+var copilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
+	execution.CodeProvider: usagetelemetry.ErrorRunCopilotProviderFailed,
+	execution.CodeStart:    usagetelemetry.ErrorRunCopilotStartFailed,
+	execution.CodeAuth:     usagetelemetry.ErrorRunCopilotAuthFailed,
+	execution.CodeCreate:   usagetelemetry.ErrorRunCopilotSessionCreateFailed,
 }

@@ -481,15 +481,15 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 		return e.initializeDiagnostic(ctx)
 	}
 	if e.provider.err != nil {
-		return fmt.Errorf("copilot failed to start: %w", e.provider.err)
+		return copilotFailure(ctx, CodeProvider, fmt.Errorf("copilot failed to start: %w", e.provider.err))
 	}
 	authenticated := e.authComplete.Load()
 	if authenticated && e.startErr != nil {
-		return fmt.Errorf("copilot failed to start: %w", e.startErr)
+		return copilotFailure(ctx, CodeAuth, fmt.Errorf("copilot failed to start: %w", e.startErr))
 	}
 	client := e.currentClient()
 	if err := client.Start(ctx); err != nil {
-		return fmt.Errorf("copilot failed to start: %w", err)
+		return copilotFailure(ctx, CodeStart, fmt.Errorf("copilot failed to start: %w", err))
 	}
 
 	if err := e.startMu.lock(ctx); err != nil {
@@ -528,7 +528,7 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 	}
 
 	if e.startErr != nil {
-		return fmt.Errorf("copilot failed to start: %w", e.startErr)
+		return copilotFailure(ctx, CodeAuth, fmt.Errorf("copilot failed to start: %w", e.startErr))
 	}
 
 	return nil
@@ -816,8 +816,8 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, shutdownCode(ctx, err, CodeCreate), "")
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to create session: %w",
-				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
+			return nil, copilotFailure(ctx, CodeCreate, fmt.Errorf("failed to create session: %w",
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled())))
 		}
 	} else {
 		session, err = client.ResumeSessionWithOptions(ctx, req.SessionID, &copilot.ResumeSessionOptions{
