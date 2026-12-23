@@ -590,6 +590,9 @@ The browser opens automatically to `http://localhost:3000`. You'll see:
 
 ## Command Reference
 
+Use `waza <command> --help` to check accepted arguments. Unknown subcommands
+and help topics, and extra arguments to flag-only commands, exit nonzero.
+
 <span id="waza-runner-source-build-preview"></span>
 
 ### `waza runner` (v0.40.0)

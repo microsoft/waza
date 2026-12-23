@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged (#1256).
 
 ### Fixed
+
+- Unknown nested commands and help topics now exit with an error instead of
+  exiting successfully with help. Flag-only commands reject stray positional
+  arguments, and a misspelled flag before a command is reported as a flag
+  error rather than blaming the command's operand (#1649, #1650, #1651).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - Windows telemetry settings updates wait when another process is releasing
