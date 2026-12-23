@@ -150,6 +150,46 @@ graders:
 	assert.Equal(t, "✅ Full", report.Skills[0].Coverage)
 }
 
+// #1643: a root that is itself a skill directory is covered, like `waza check`.
+func TestBuildCoverageReport_RootSkillDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeSkill(t, root, ".", "solo")
+	writeEval(t, root, filepath.Join("evals", "eval.yaml"), "skill: solo\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join("evals", "tasks", "a.yaml"), "solo-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "solo", report.Skills[0].Skill)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
+// #1643: .waza.yaml paths.skills and paths.evals are scanned.
+func TestBuildCoverageReport_ConfiguredPaths(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: agents/\n  evals: checks/\n")
+	writeSkill(t, root, filepath.Join("agents", "beta"), "beta")
+	writeEval(t, root, filepath.Join("checks", "beta", "eval.yaml"), "skill: beta\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join("checks", "beta", "tasks", "a.yaml"), "beta-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "beta", report.Skills[0].Skill)
+	assert.Equal(t, 1, report.Skills[0].Tasks)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
+func TestBuildCoverageReport_InvalidConfigIsReported(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skils: agents/\n")
+	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")
+
+	_, err := buildCoverageReport(root, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "loading workspace configuration")
+}
+
 func TestBuildCoverageReport_WarnsOnParseErrors(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")

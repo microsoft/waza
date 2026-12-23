@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -79,8 +80,8 @@ func newCoverageCommand() *cobra.Command {
 		Long: `Generate an eval coverage grid showing which skills have eval coverage.
 
 By default, this command scans:
-  - skills/ and .github/skills for SKILL.md files
-  - evals/ and skill directories for eval.yaml/eval.yml files
+  - the root's SKILL.md, skills/, .github/skills and .waza.yaml paths.skills
+  - evals/, .waza.yaml paths.evals and skill directories for eval.yaml/eval.yml files
 
 Use --path to add additional directories to scan for eval and skill files.`,
 		Args: cobra.MaximumNArgs(1),
@@ -117,16 +118,9 @@ Use --path to add additional directories to scan for eval and skill files.`,
 }
 
 func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, error) {
-	absRoot, err := filepath.Abs(root)
+	absRoot, discoverPaths, err := resolveCoverageRoot(root, discoverPaths)
 	if err != nil {
-		return nil, fmt.Errorf("resolving root path: %w", err)
-	}
-	info, err := os.Stat(absRoot)
-	if err != nil {
-		return nil, fmt.Errorf("invalid root path %q: %w", root, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("root path %q is not a directory", root)
+		return nil, err
 	}
 
 	skillPaths, err := discoverSkillFiles(absRoot, discoverPaths)
@@ -247,6 +241,31 @@ func addGraderKinds(kinds map[string]struct{}, evalGraders []models.GraderConfig
 	}
 }
 
+// resolveCoverageRoot validates the root directory and adds the .waza.yaml
+// paths.skills and paths.evals directories, resolved as `waza check` resolves
+// them, to the --path list.
+func resolveCoverageRoot(root string, discoverPaths []string) (string, []string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolving root path: %w", err)
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid root path %q: %w", root, err)
+	}
+	if !info.IsDir() {
+		return "", nil, fmt.Errorf("root path %q is not a directory", root)
+	}
+	paths, err := loadProjectWorkspaceDetectPaths(absRoot)
+	if err != nil {
+		return "", nil, err
+	}
+	if paths.configDir == "" {
+		return absRoot, discoverPaths, nil
+	}
+	return absRoot, append(slices.Clone(discoverPaths), paths.skillsDir, paths.evalsDir), nil
+}
+
 func discoverSkillFiles(root string, discoverPaths []string) (map[string]string, error) {
 	searchRoots := []string{
 		filepath.Join(root, "skills"),
@@ -258,6 +277,11 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 
 	found := make(map[string]string)
 	seenPaths := make(map[string]struct{})
+
+	// A root that is itself a skill directory, as `waza check` detects it.
+	if rootSkill := filepath.Join(root, "SKILL.md"); isFile(rootSkill) {
+		recordSkillFile(found, seenPaths, rootSkill)
+	}
 
 	for _, sr := range searchRoots {
 		if !isDir(sr) {
@@ -284,26 +308,7 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 					return nil
 				}
 			}
-			absPath, absErr := filepath.Abs(path)
-			if absErr != nil {
-				absPath = filepath.Clean(path)
-			}
-			if _, ok := seenPaths[absPath]; ok {
-				return nil
-			}
-			seenPaths[absPath] = struct{}{}
-			var skillName string
-			if skill.IsAgentFile(d.Name()) {
-				skillName = parseAgentSkillName(absPath)
-			} else {
-				skillName = parseSkillName(absPath)
-			}
-			if skillName == "" {
-				skillName = filepath.Base(filepath.Dir(absPath))
-			}
-			if _, exists := found[skillName]; !exists {
-				found[skillName] = absPath
-			}
+			recordSkillFile(found, seenPaths, path)
 			return nil
 		})
 		if err != nil {
@@ -312,6 +317,29 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 	}
 
 	return found, nil
+}
+
+func recordSkillFile(found map[string]string, seenPaths map[string]struct{}, path string) {
+	absPath, absErr := filepath.Abs(path)
+	if absErr != nil {
+		absPath = filepath.Clean(path)
+	}
+	if _, ok := seenPaths[absPath]; ok {
+		return
+	}
+	seenPaths[absPath] = struct{}{}
+	var skillName string
+	if skill.IsAgentFile(filepath.Base(absPath)) {
+		skillName = parseAgentSkillName(absPath)
+	} else {
+		skillName = parseSkillName(absPath)
+	}
+	if skillName == "" {
+		skillName = filepath.Base(filepath.Dir(absPath))
+	}
+	if _, exists := found[skillName]; !exists {
+		found[skillName] = absPath
+	}
 }
 
 func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths []string) ([]string, error) {
