@@ -23,9 +23,16 @@ type JudgeOptions struct {
 	Rubric     []Dimension // nil means use DefaultRubric()
 }
 
-// Judge runs an LLM-based quality assessment against a SKILL.md file.
-func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions) (*JudgeResponse, error) {
-	skillFile, err := resolveSkillFile(opts.SkillPath)
+// SkillInput is SKILL.md content that has been resolved, read and parsed.
+type SkillInput struct {
+	Path    string
+	Content []byte
+}
+
+// LoadSkill resolves, reads and parses a SKILL.md once, so callers can reject
+// invalid local input before starting a judge runtime.
+func LoadSkill(skillPath string) (*SkillInput, error) {
+	skillFile, err := resolveSkillFile(skillPath)
 	if err != nil {
 		return nil, err
 	}
@@ -39,6 +46,25 @@ func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions)
 	if err := sk.UnmarshalTextWithoutTokenCount(content); err != nil {
 		return nil, fmt.Errorf("parsing SKILL.md: %w", err)
 	}
+	return &SkillInput{Path: skillFile, Content: content}, nil
+}
+
+// Judge runs an LLM-based quality assessment against a SKILL.md file.
+func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions) (*JudgeResponse, error) {
+	input, err := LoadSkill(opts.SkillPath)
+	if err != nil {
+		return nil, err
+	}
+	return JudgeSkill(ctx, engine, input, opts)
+}
+
+// JudgeSkill runs an LLM-based quality assessment against admitted SKILL.md
+// content. opts.SkillPath is ignored.
+func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillInput, opts JudgeOptions) (*JudgeResponse, error) {
+	if input == nil {
+		return nil, errors.New("skill input is required")
+	}
+	content := input.Content
 
 	rubric := opts.Rubric
 	if rubric == nil {

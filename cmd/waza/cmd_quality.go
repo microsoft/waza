@@ -64,6 +64,11 @@ func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags
 		return fmt.Errorf("custom rubric files are not yet supported (coming soon)")
 	}
 
+	skillInput, err := quality.LoadSkill(skillPath)
+	if err != nil {
+		return err
+	}
+
 	engine := newQualityEngine(flags.model)
 
 	if err := engine.Initialize(cmd.Context()); err != nil {
@@ -80,9 +85,7 @@ func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags
 		_ = execution.ShutdownSharedClient(shutdownCtx)
 	}()
 
-	resp, err := quality.Judge(cmd.Context(), engine, quality.JudgeOptions{
-		SkillPath: skillPath,
-	})
+	resp, err := quality.JudgeSkill(cmd.Context(), engine, skillInput, quality.JudgeOptions{})
 	if err != nil {
 		// If we got a partial response with validation issues, still display it
 		if resp != nil && strings.Contains(err.Error(), "judge response validation") {
