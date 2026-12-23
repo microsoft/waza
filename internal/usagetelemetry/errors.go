@@ -116,10 +116,10 @@ var errorCollectionOn = true
 // unchanged 1.0 event.
 var errorTaxonomy11On = true
 
-// errorTaxonomy12On gates schema 1.4 emission. It stays off until the
-// collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2
-// causes keep the unchanged 1.0 event.
-var errorTaxonomy12On = false
+// errorTaxonomy12On gates schema 1.4 emission. The collector validates and
+// stores schema 1.4 (#1256). With it off, taxonomy 1.2 causes keep the
+// unchanged 1.0 event.
+var errorTaxonomy12On = true
 
 type errorSourceKey struct{}
 
