@@ -15,8 +15,8 @@ import (
 func copilotFailureEngine(t *testing.T, setup func(*MockCopilotClient)) *CopilotEngine {
 	t.Helper()
 	clientMock := NewMockCopilotClient(gomock.NewController(t))
-	clientMock.EXPECT().Stop().AnyTimes()
 	setup(clientMock)
+	clientMock.EXPECT().Stop().AnyTimes()
 	engine := NewCopilotEngineBuilder("test", &CopilotEngineBuilderOptions{
 		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return clientMock },
 	}).Build()
@@ -59,7 +59,7 @@ func TestCopilotInitializeMarksTypedFailures(t *testing.T) {
 			require.True(t, marked)
 			assert.Equal(t, tc.code, failure.Code)
 			_, nested := errors.AsType[*CopilotFailure](failure.Err)
-			assert.False(t, nested, "the cached cause stays unmarked")
+			assert.False(t, nested, "markers do not nest")
 		})
 	}
 }
@@ -75,18 +75,35 @@ func TestCopilotInitializeReplaysAuthFailureOnce(t *testing.T) {
 	failure, ok := errors.AsType[*CopilotFailure](second)
 	require.True(t, ok)
 	assert.Equal(t, CodeAuth, failure.Code)
-	_, nested := errors.AsType[*CopilotFailure](failure.Err)
-	assert.False(t, nested)
+}
+
+// A failed cleanup stays outside the auth marker, leaving a mixed cause.
+func TestCopilotInitializeKeepsCleanupFailureOutsideAuthMarker(t *testing.T) {
+	engine := copilotFailureEngine(t, func(m *MockCopilotClient) {
+		m.EXPECT().Start(gomock.Any())
+		m.EXPECT().GetAuthStatus(gomock.Any()).Return(&copilot.GetAuthStatusResponse{}, nil)
+		m.EXPECT().Stop().Return(errors.New("stop failed"))
+	})
+	err := engine.Initialize(t.Context())
+	joined, ok := errors.Unwrap(err).(interface{ Unwrap() []error })
+	require.True(t, ok)
+	causes := joined.Unwrap()
+	require.Len(t, causes, 2)
+	failure, ok := errors.AsType[*CopilotFailure](causes[0])
+	require.True(t, ok)
+	assert.Equal(t, CodeAuth, failure.Code)
+	assert.EqualError(t, causes[1], "failed to stop unauthenticated Copilot client: stop failed")
+	_, marked := errors.AsType[*CopilotFailure](causes[1])
+	assert.False(t, marked)
 }
 
 func TestCopilotInitializeMarksProviderFailure(t *testing.T) {
 	engine := copilotFailureEngine(t, func(*MockCopilotClient) {})
 	engine.provider.err = errors.New("bad provider")
-	err := engine.Initialize(t.Context())
-	require.EqualError(t, err, "copilot failed to start: bad provider")
-	failure, ok := errors.AsType[*CopilotFailure](err)
+	failure, ok := errors.AsType[*CopilotFailure](engine.Initialize(t.Context()))
 	require.True(t, ok)
 	assert.Equal(t, CodeProvider, failure.Code)
+	assert.EqualError(t, failure, "copilot failed to start: bad provider")
 }
 
 func TestCopilotExecuteMarksSessionCreateFailure(t *testing.T) {

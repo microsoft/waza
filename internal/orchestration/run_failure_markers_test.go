@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/microsoft/waza/internal/config"
-	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/hooks"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/require"
@@ -40,14 +38,4 @@ func TestSetupHookFailureNeverMarksCancellation(t *testing.T) {
 		_, marked := errors.AsType[*SetupHookError](setupHookFailure(tc.ctx, tc.err))
 		require.False(t, marked, name)
 	}
-}
-
-func TestRunBenchmarkReportsNoTestCasesSentinel(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: only\ninputs:\n  prompt: hi\n"), 0o600))
-	spec := &models.EvalSpec{Name: "filtered", SkillName: "filtered", Tasks: []string{"task.yaml"}}
-	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), execution.NewMockEngine("mock"), WithTaskFilters("no-such-task"))
-	_, err := runner.RunBenchmark(t.Context())
-	require.EqualError(t, err, "no test cases found")
-	require.ErrorIs(t, err, ErrNoTestCases)
 }

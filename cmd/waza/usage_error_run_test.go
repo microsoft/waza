@@ -51,6 +51,7 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"text only":                {errors.New(offline.Error()), usagetelemetry.NoErrorCode},
 		"nil":                      {nil, usagetelemetry.NoErrorCode},
 		"copilot auth":             {fmt.Errorf("failed to initialize agent: %w", auth), usagetelemetry.ErrorRunCopilotAuthFailed},
+		"auth with cleanup error":  {fmt.Errorf("failed to initialize agent: %w", errors.Join(auth, errors.New("stop failed"))), usagetelemetry.NoErrorCode},
 		"every task create failed": {&BenchmarkError{Message: "m", Cause: errors.Join(create, create)}, usagetelemetry.ErrorRunCopilotSessionCreateFailed},
 		"create mixed with other":  {&BenchmarkError{Message: "m", Cause: errors.Join(create, errors.New("send"))}, usagetelemetry.NoErrorCode},
 		"unadmitted copilot code":  {&execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
