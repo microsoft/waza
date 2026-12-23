@@ -195,7 +195,9 @@ checks harness wiring, not agent quality. Other evals may use model-backed
 graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
 
-Scaffolding is offline. From v0.42.3, fresh project defaults use the Copilot
+Scaffolding is offline. `waza init` stops with exit code 2 if the target
+already contains an invalid `.waza.yaml`; it does not overwrite that file.
+From v0.42.3, fresh project defaults use the Copilot
 SDK `auto` routing alias; eval scaffolds use the configured project default.
 v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
 selection, not a fixed catalog ID, access entitlement or a successful run.

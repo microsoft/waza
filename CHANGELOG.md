@@ -69,9 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
   `paths.evals` layout when no eval path is given, from the workspace root or
   the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
-- `waza run` and `waza results` now report an invalid `.waza.yaml` with exit
-  code 2 instead of silently falling back to defaults. A missing file still
-  uses defaults (#1666).
+- Commands that load project defaults now report invalid `.waza.yaml` files
+  with exit code 2 instead of silently falling back to defaults. A missing
+  file still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
