@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -46,17 +47,31 @@ func finalizeLegacyJudge(judge *lazyGradeJudge, configs []models.GraderConfig, t
 			continue
 		}
 		if result, ok := results[task.TestID]; ok {
-			result.Status = models.StatusError
+			result.Status, result.Passed, result.GraderAverages = models.StatusError, false, nil
 			result.Error = "Prompt grader judge shutdown failed; no complete verdict is available."
 			results[task.TestID] = result
 		}
 		for i := range outcomes {
 			if outcomes[i].TestID == task.TestID {
 				outcomes[i].Status = models.StatusError
+				outcomes[i].Runs = withdrawnVerdicts(outcomes[i].Runs, err)
 			}
 		}
 	}
 	return []error{err}
+}
+
+// withdrawnVerdicts keeps completed grader results only as partial evidence,
+// as an interrupted regrade does, so no run reports a scored verdict.
+func withdrawnVerdicts(runs []models.RunResult, err error) []models.RunResult {
+	withdrawn := make([]models.RunResult, len(runs))
+	for i, run := range runs {
+		run.PartialValidations = maps.Clone(run.Validations)
+		run.Validations = map[string]models.GraderResults{}
+		run.Status, run.ErrorMsg = models.StatusError, err.Error()
+		withdrawn[i] = run
+	}
+	return withdrawn
 }
 
 func newLazyGradeJudge(judgeModel, actorModel string) *lazyGradeJudge {

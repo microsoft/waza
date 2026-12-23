@@ -131,12 +131,18 @@ func TestGradeLegacyJudgeLifecycleFailures(t *testing.T) {
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &summary), "the summary must be published after the judge is finalized")
 			require.Equal(t, models.StatusError, summary.Status)
 			require.Equal(t, models.StatusError, summary.Tasks["task-003"].Status)
+			require.False(t, summary.Tasks["task-003"].Passed, "an unconfirmed judgment must not report a passing verdict")
 
 			graded, loadErr := models.LoadEvaluationOutcome(output)
 			require.NoError(t, loadErr, "--output must keep the failed regrade's diagnostics")
 			idx := slices.IndexFunc(graded.TestOutcomes, func(o models.TestOutcome) bool { return o.TestID == "task-003" })
 			require.GreaterOrEqual(t, idx, 0)
 			require.Equal(t, models.StatusError, graded.TestOutcomes[idx].Status)
+			require.NotEmpty(t, graded.TestOutcomes[idx].Runs)
+			for _, run := range graded.TestOutcomes[idx].Runs {
+				require.Equal(t, models.StatusError, run.Status)
+				require.Empty(t, run.Validations, "no scored verdict may survive a failed judge")
+			}
 		})
 	}
 }
