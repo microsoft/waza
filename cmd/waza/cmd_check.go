@@ -428,7 +428,7 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 	// 1. Check for SKILL.md
 	skillPath := filepath.Join(skillDir, "SKILL.md")
 	if _, err := os.Stat(skillPath); errors.Is(err, os.ErrNotExist) {
-		return nil, &checkSkillMissingError{dir: skillDir}
+		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
 	} else if err != nil {
 		return nil, fmt.Errorf("checking SKILL.md: %w", err)
 	}

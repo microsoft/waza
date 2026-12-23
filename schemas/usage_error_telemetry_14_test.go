@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -14,9 +13,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError14SchemaSHA256   = "adff1aebdfba4fefa6c6a74b382b39747444798bb4b771425f6f1bf030b3ba91"
-	usageError12TaxonomySHA256 = "fbbe680d9d5426732c6daddcf6ccebeaf90c016790fab03a7f3cf58c9a4cea2d"
-	usageError14ManifestSHA256 = "f380b98746138e58f2126f93b892797754df489d24ffe24266c622ea4cc5ffce"
+	usageError14SchemaSHA256   = "960dcc0e34dad8fea7f6276487d69c9bd2446a163ede4623450f0148e99469d8"
+	usageError12TaxonomySHA256 = "b8142c655c00cbd5f4f5eb0cc572e306e7cf2b8d2a227c133ac6fadf037a7068"
+	usageError14ManifestSHA256 = "aa37dbc5fc3ad8063ae22ea54faed65684619a533090ab35b7063d0dae7a1c62"
 )
 
 func TestUsageErrorTelemetry14CanonicalArtifacts(t *testing.T) {
@@ -62,8 +61,7 @@ func TestUsageErrorTelemetry14CanonicalArtifacts(t *testing.T) {
 		require.Equal(t, "1.2", e.TaxonomyVersion)
 		require.Len(t, e.Coordinates, 1)
 		c := e.Coordinates[0]
-		command, _, _ := strings.Cut(e.ErrorCode, "_")
-		require.Equal(t, []string{"command_completed", command, "runtime_error", "1.2", e.ErrorCode, e.ErrorStage, e.Classification},
+		require.Equal(t, []string{"command_completed", "run", "runtime_error", "1.2", e.ErrorCode, e.ErrorStage, e.Classification},
 			[]string{c.Event, c.Command, c.Outcome, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
 		codes = append(codes, e.ErrorCode)
 	}
@@ -111,7 +109,7 @@ func TestUsageErrorTelemetry14ConformanceFixtures(t *testing.T) {
 			}
 		})
 	}
-	require.Equal(t, 8, valid, "one valid fixture per taxonomy 1.2 coordinate")
+	require.Equal(t, 6, valid, "one valid fixture per taxonomy 1.2 coordinate")
 	entries, err := os.ReadDir(root)
 	require.NoError(t, err)
 	actual := map[string]bool{}

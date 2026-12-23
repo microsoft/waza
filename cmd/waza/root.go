@@ -193,8 +193,6 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorIsolationInvalidInput
 	case command == "run":
 		return classifyRunError(err)
-	case command == "check":
-		return classifyCheckError(err)
 	}
 	return usagetelemetry.NoErrorCode
 }

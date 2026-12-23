@@ -85,26 +85,6 @@
       "classification": "expected_configuration",
       "source": {"kind": "sentinel", "value": "orchestration.ErrNoTestCases", "package": "github.com/microsoft/waza/internal/orchestration", "boundary": "EvalRunner.runNormalBenchmark after tasks are loaded and filtered, with no context error"},
       "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_no_tasks_selected", "error_stage": "input", "classification": "expected_configuration"}]
-    },
-    {
-      "taxonomy_version": "1.2",
-      "error_code": "check_skill_not_found",
-      "error_stage": "input",
-      "category": "skill_discovery",
-      "severity": "error",
-      "classification": "expected_configuration",
-      "source": {"kind": "typed_error", "value": "workspace.ErrSkillNotFound or *cmd/waza.checkSkillMissingError", "package": "github.com/microsoft/waza/cmd/waza", "boundary": "runCheck skill name lookup and checkReadiness SKILL.md presence"},
-      "coordinates": [{"event": "command_completed", "command": "check", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "check_skill_not_found", "error_stage": "input", "classification": "expected_configuration"}]
-    },
-    {
-      "taxonomy_version": "1.2",
-      "error_code": "check_skill_invalid",
-      "error_stage": "input",
-      "category": "skill_parse",
-      "severity": "error",
-      "classification": "expected_configuration",
-      "source": {"kind": "sentinel", "value": "skill.ErrInvalidSkill", "package": "github.com/microsoft/waza/internal/skill", "boundary": "checkReadiness SKILL.md parse: empty file or malformed frontmatter"},
-      "coordinates": [{"event": "command_completed", "command": "check", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "check_skill_invalid", "error_stage": "input", "classification": "expected_configuration"}]
     }
   ],
   "fault_classes": {
@@ -130,12 +110,10 @@
     {"error_code": "run_copilot_auth_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
     {"error_code": "run_copilot_session_create_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry later, and check the GitHub Copilot service status and your rate limits."},
     {"error_code": "run_setup_hook_failed", "fault": "user", "hint": "Fix the before_run hook in the eval spec; run its command by hand to see the error."},
-    {"error_code": "run_no_tasks_selected", "fault": "user", "hint": "Check the task files and any task or tag filters, because none were selected."},
-    {"error_code": "check_skill_not_found", "fault": "user", "hint": "Pass a directory that contains SKILL.md, or a skill name listed by `waza check` with no argument."},
-    {"error_code": "check_skill_invalid", "fault": "user", "hint": "Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter."}
+    {"error_code": "run_no_tasks_selected", "fault": "user", "hint": "Check the task files and any task or tag filters, because none were selected."}
   ],
   "authoritative_emission": {
-    "direct_command": "Each fault is classified once, on the waza run or waza check command_completed event. waza run benchmark execution_completed events stay 1.0."
+    "direct_command": "Each fault is classified once, on the waza run command_completed event. waza run benchmark execution_completed events stay 1.0."
   },
   "grouping": {
     "tuple": ["taxonomy_version", "command", "error_code", "error_stage"],

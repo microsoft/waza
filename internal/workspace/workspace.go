@@ -300,17 +300,6 @@ func DetectContext(dir string, opts ...DetectOption) (*WorkspaceContext, error) 
 	}, errors.Join(discoveryErrors...)
 }
 
-// ErrSkillNotFound matches a skill name that names no skill in the workspace.
-var ErrSkillNotFound = errors.New("skill not found in workspace")
-
-type skillNotFoundError struct{ name string }
-
-func (e *skillNotFoundError) Error() string {
-	return fmt.Sprintf("skill %q not found in workspace", e.name)
-}
-
-func (e *skillNotFoundError) Is(target error) bool { return target == ErrSkillNotFound }
-
 // FindSkill locates a named skill in the workspace.
 func FindSkill(ctx *WorkspaceContext, name string) (*SkillInfo, error) {
 	for i := range ctx.Skills {
@@ -318,7 +307,7 @@ func FindSkill(ctx *WorkspaceContext, name string) (*SkillInfo, error) {
 			return &ctx.Skills[i], nil
 		}
 	}
-	return nil, &skillNotFoundError{name: name}
+	return nil, fmt.Errorf("skill %q not found in workspace", name)
 }
 
 // FindEval finds an eval file for a skill using priority order:
