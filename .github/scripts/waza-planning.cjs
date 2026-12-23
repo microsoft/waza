@@ -547,6 +547,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const plan = normalizePlan(proposal, focus !== null);
   validatePlan(plan, focus !== null);
+  // Gating reconciliation may rewrite readiness later, so keep the submitted rejections for verification.
+  const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready').map(item => item.number));
   // Every proposed mapping, including one later skipped as out of focus, needs a summary or an existing tracker.
   const mapped = plan.issues.map(item => item.release);
   const summarized = new Set(plan.releases.map(({ version }) => version));
@@ -806,9 +808,13 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   // agent:ready requests implementation, so work already merged to main must never receive it.
   const landedReady = await landedIssues(github, plan.issues.filter(item => item.readiness === 'ready').map(item => item.number));
   const prioritized = issue => enforced.has(issue.number) || labels(issue).some(l => /^priority:p[012]$/.test(l));
+  // A release tracker's recorded verification stays current while its member's updated_at is unchanged.
+  const recordedVerification = new Set(open.filter(issue => issue.title.startsWith('Release v') && labels(issue).includes('agent:tracking'))
+    .flatMap(issue => /<!-- waza-release-verified:(\S*) -->/.exec(issue.body ?? '')?.[1]?.split(',') ?? []));
   // Priority orders implementation work, so a current, verified member whose fix merged to main needs none.
   const settledKeep = await landedIssues(github, plan.issues.filter(({ number, readiness, verified, priority }) => readiness === 'keep' &&
-    verified === true && priority === null && fresh(byIssue.get(number)) && !prioritized(byIssue.get(number)) &&
+    ((verified === true && fresh(byIssue.get(number))) || recordedVerification.has(`${number}@${byIssue.get(number).updated_at}`)) &&
+    priority === null && !prioritized(byIssue.get(number)) &&
     VERSION.test(byIssue.get(number).milestone?.title ?? '')).map(item => item.number), true);
   // The post-write updated_at of each reviewed issue whose live state matches exactly this pass's writes.
   const validated = new Map();
@@ -874,7 +880,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const missing = [];
     if (!VERSION.test(version) || releases.get(version)?.state !== 'open') missing.push('no open release milestone');
     else if (!next.includes(`release:${version}`)) missing.push(`missing release:${version} label`);
-    if (!next.some(l => /^priority:p[012]$/.test(l)) && !(settledKeep.has(item.number) && fresh(issue))) missing.push('missing priority label');
+    if (!next.some(l => /^priority:p[012]$/.test(l)) &&
+        !(settledKeep.has(item.number) && issue.updated_at === byIssue.get(item.number).updated_at)) missing.push('missing priority label');
     if (!next.some(l => l.startsWith('type:'))) missing.push('missing type label');
     if (!next.some(l => AREAS.includes(l) || l.startsWith('epic:'))) missing.push('missing area or epic label');
     const prerequisites = !blockers.length && !missing.length;
@@ -894,15 +901,24 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
     // Only a new agent:ready waits for the recorded layer order; every other label change is applied first.
     const promotes = next.includes('agent:ready') && !labels(issue).includes('agent:ready');
+    const reviewed = item.verified === true && !rejected.has(item.number) && !changedDuringRun(issue);
+    const before = reviewed ? new Map((await commentsFor(github, item.number)).map(c => [c.id, c.updated_at])) : null;
     await setLabels(issue, promotes ? next.filter(label => label !== 'agent:ready') : next);
     const stackComment = item.size ? await recordStackPlan(github, context, item.number, item.size) : false;
     if (promotes) await api.addLabels({ ...REPO, issue_number: item.number, labels: ['agent:ready'] });
-    if (item.verified === true && item.readiness !== 'not-ready' && !changedDuringRun(issue)) {
+    if (reviewed) {
       // A review stays current only if the issue now holds exactly this pass's writes and nothing else.
       const { data: after } = await api.get({ ...REPO, issue_number: item.number });
       const expected = new Set(next);
       const milestone = item.release === null ? issue.milestone?.number : releases.get(version)?.number;
-      if (['title', 'body', 'state'].every(key => after[key] === issue[key]) && (after.comments ?? 0) === (issue.comments ?? 0) + (stackComment ? 1 : 0) &&
+      const ownStack = c => c.user?.login === 'github-actions[bot]' && c.body?.includes(STACK_PLAN);
+      const comments = await commentsFor(github, item.number);
+      const sameComments = comments.length === before.size + (stackComment ? 1 : 0) && comments.every(c => before.has(c.id) ?
+        before.get(c.id) === c.updated_at || (item.size && ownStack(c)) : stackComment && ownStack(c));
+      const noWrites = !item.size && (milestone ?? null) === (issue.milestone?.number ?? null) &&
+        expected.size === labels(issue).length && labels(issue).every(label => expected.has(label));
+      if (['title', 'body', 'state'].every(key => after[key] === issue[key]) && sameComments &&
+          (!noWrites || after.updated_at === issue.updated_at) &&
           (after.milestone?.number ?? null) === (milestone ?? null) && labels(after).length === expected.size &&
           labels(after).every(label => expected.has(label)) &&
           JSON.stringify((after.assignees ?? []).map(a => a.login)) === JSON.stringify((issue.assignees ?? []).map(a => a.login))) {
@@ -1032,7 +1048,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const priorVerified = new Set(/<!-- waza-release-verified:(\S*) -->/.exec(old?.body ?? '')?.[1]?.split(',') ?? []);
     // Verification is current when recorded at the live updated_at, or reviewed this pass with only its own writes since.
     // An explicit not-ready review withdraws any recorded verification until a later positive review.
-    const notReady = issue => plan.issues.some(item => item.number === issue.number && item.readiness === 'not-ready');
+    const notReady = issue => rejected.has(issue.number);
     const verified = members.filter(issue => !notReady(issue) && (priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
       (validated.has(issue.number) && validated.get(issue.number) === issue.updated_at)));
     const allReviewed = verified.length === members.length;

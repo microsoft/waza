@@ -171,7 +171,8 @@ pipes, redirects, command substitution, `mkdir`, `date` or `python3`. Read
 the files rather than querying GitHub issue by issue. In addition to the targeted reads
 above, use
 `gh issue view NUMBER --repo microsoft/waza --json body,comments` only when a
-truncated body is decisive for a `ready` proposal.
+truncated body is decisive for a `ready` proposal, or when omitted comments
+could hold evidence against verifying landed work (step 4).
 
 <!-- waza-planner-read-path:begin -->
 ```bash
@@ -251,7 +252,10 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    merged into `microsoft/waza:main` and no closing PR is still open; use
    `keep`, not `ready`, for landed work. Such a member needs no priority. If a
    reopen, comment, open PR or revert says a merged fix is incomplete, propose
-   `not-ready` instead.
+   `not-ready` instead. When the digest shows fewer comments than
+   `comment_count` for landed work you would keep, read the full history with
+   the `gh issue view` command above before verifying it; if that read is
+   unavailable, keep it with `verified: false`.
    The apply job checks this evidence and the same live labels and blockers
    for both paths. An open issue whose trusted body has a line starting `This is a release
    prerequisite` or `Release prerequisite:` (optionally quoted) keeps the
