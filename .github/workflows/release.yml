@@ -253,28 +253,10 @@ jobs:
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
 
-      # Target metadata must already belong to the validated commit.
-      - name: Sync Version Files
-        shell: bash
-        run: |
-          file_version="$(cat version.txt)"
-          extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"
-          case "$extension_version" in
-            "\"$VERSION\""|"'$VERSION'") extension_version="$VERSION" ;;
-          esac
-          if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then
-            echo "Commit version.txt and extension.yaml for $VERSION before tagging; publication does not repair validated source." >&2
-            exit 1
-          fi
-
-      # Bounded notes are prepared before the irreversible extension tag.
-      - name: Prepare extension release notes
-        run: bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "$RUNNER_TEMP/extension-release-notes.md"
-
       # The pinned Extensions Kit builds and packs the exact source before the
       # irreversible extension tag; extension_prepare.sh owns the Kit pin.
       - name: Prepare extension packages
-        run: bash .github/scripts/extension_prepare.sh "$SOURCE_SHA"
+        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
 
       - name: Record extension artifact provenance
         run: |

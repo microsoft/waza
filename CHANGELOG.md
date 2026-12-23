@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pack run from one script, `.github/scripts/extension_prepare.sh`, which owns
   the Kit pin, so Release Qualification can run the identical steps before a
   tag ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification runs that script, now including the metadata check and
+  bounded notes, without publishing, so those failures stop before any version
+  tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write

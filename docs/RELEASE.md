@@ -163,6 +163,13 @@ only to that workflow run. This candidate path has read-only repository
 permissions plus attestation permissions; it creates no version tag, GitHub
 Release assets, or public registry image.
 
+Qualification's `extension-dry-run` job also runs `.github/scripts/extension_prepare.sh`,
+the entry point `release.yml` uses, on the exact source without publishing. It
+checks committed `version.txt` and `extension.yaml`, writes the bounded notes,
+installs and checks the pinned Extensions Kit, and builds and packs the
+extension, so a notes, metadata or Kit failure fails before any tag exists.
+For a tag, the same job fails `release.yml` before the CLI release.
+
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
 profile is `major.minor.patch` (unsigned 64-bit components, no leading zeroes)
@@ -289,13 +296,14 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, verifies already-committed
+5. **release-extension** — After qualification and runner-image publication succeed, runs
+   `.github/scripts/extension_prepare.sh`, which verifies already-committed
    `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
    section to a temporary notes file with `.github/scripts/release_notes.sh`.
    `azd x release` passes the notes to `gh` as one argument, which Linux caps at
    131072 bytes, so the job fails before building or creating the extension tag
    when that section is missing, duplicated, empty, or over 65536 bytes. It then
-   runs `.github/scripts/extension_prepare.sh`, which installs and checks the
+   installs and checks the
    pinned Extensions Kit and builds and packs the azd extension. The job records the exact source
    SHA and package digests in `release-provenance.txt`, creates the **Extension
    GitHub Release** (`Waza azd Extension vX.Y.Z`) with those notes, publishes the package-only

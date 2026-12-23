@@ -417,14 +417,9 @@
       "complexity": 185
     },
     {
-      "file": ".github/scripts/release_metadata_test.go",
-      "function": "TestReleaseCommittedVersionAdmission",
-      "complexity": 17
-    },
-    {
       "file": ".github/scripts/release_publication_mutation_test.go",
       "function": "TestReleasePublicationMutations",
-      "complexity": 40
+      "complexity": 39
     },
     {
       "file": ".github/scripts/release_publication_test.go",
