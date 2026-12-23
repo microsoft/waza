@@ -618,7 +618,9 @@ pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
-source and snapshot change together. Local checks use `origin/main`;
+source and snapshot change together. Local checks compare against the merge base
+of `HEAD` and `origin/main`, so a branch cut before main lowered or removed an
+entry is not charged for functions it never touched;
 `WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
 CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
 for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
