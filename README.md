@@ -16,9 +16,9 @@ are built from the same content as the website; see the
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 10, 2026):** the latest published standalone CLI is
-`v0.42.5` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.5),
-tag `v0.42.5`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 19, 2026):** the latest published standalone CLI is
+`v0.42.9` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.9),
+tag `v0.42.9`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
@@ -147,26 +147,26 @@ Or browse the [GitHub Releases](https://github.com/microsoft/waza/releases) page
 
 ### Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires Go 1.27.5+, while the `v0.42.5` tag checked out below declares Go 1.26.4 and requires Go 1.26.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
+Prerequisites depend on the revision: current source/HEAD requires Go 1.27.5+, while the `v0.42.9` tag checked out below declares Go 1.27.4 and requires Go 1.27.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
 
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.5 https://github.com/microsoft/waza.git
+git clone --branch v0.42.9 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.5
+make build VERSION=0.42.9
 ./waza <waza command line>
 ```
 
-The `v0.42.5` tag carries `0.42.5` in `version.txt` and `extension.yaml`,
+The `v0.42.9` tag carries `0.42.9` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.5` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.9` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
