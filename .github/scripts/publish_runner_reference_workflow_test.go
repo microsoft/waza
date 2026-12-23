@@ -602,9 +602,12 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			t.Fatalf("missing %s in %s", name, file)
 		}
 		if file == "release.yml" {
-			actual := workflow.Jobs[job].Steps
-			if len(actual) != 2 || actual[0].Name != "Check out version admission" || actual[1].Name != "Determine Version" {
-				t.Fatal("version admission checkout must precede the shared validator")
+			var names []string
+			for _, actual := range workflow.Jobs[job].Steps {
+				names = append(names, actual.Name)
+			}
+			if strings.Join(names, "|") != "Check out version admission|Require candidate qualification|Determine Version" {
+				t.Fatal("version admission checkout and tag admission must precede the shared validator")
 			}
 		}
 		return *step

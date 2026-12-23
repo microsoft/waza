@@ -278,7 +278,8 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit first. Release
+successful candidate qualification for the exact release commit first;
+[tag admission](#tag-admission) refuses a tag without one. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
 repairs the tagged metadata. Create the tag on the qualified commit by its full
 SHA, not on local `HEAD`, which may be a newer `main` commit:
@@ -298,6 +299,35 @@ already resolves to the exact digest from qualification; it then skips the
 image copy and repeats provenance/inventory attestation and verification.
 Different or unprovable registry state fails closed.
 
+### Tag admission
+
+On a tag push, `setup-version` runs `.github/scripts/release_tag_admission.sh`
+before any validation. It refuses the tag unless all of the following hold:
+
+- the tag commit is still a release candidate on the fetched `main`, by the
+  same `release_candidate_check.sh` rule as
+  [candidate qualification](#candidate-qualification-without-publication), so
+  newer release metadata on `main` supersedes an older qualified commit;
+- its `version.txt` is the tag's version;
+- a `workflow_dispatch` run of `.github/workflows/release-qualification.yml` for
+  exactly that commit concluded `success`.
+
+It logs the newest such run, and an Actions API error fails closed. Without
+such a run, the refusal prints the dispatch command: qualify the commit as
+described in [candidate qualification](#candidate-qualification-without-publication),
+then re-run the failed jobs of that **Release** run. Do not move or re-push the
+tag. Qualification cannot fix the other refusals: a commit that is not, or is no
+longer, the release candidate, or whose `version.txt` differs from the tag, is
+never admitted under that tag; release the current candidate instead.
+
+Admission runs in the tagged commit's own `release.yml`, so it guards only tags
+on commits that contain it, which includes every release-metadata commit after
+it landed; a tag on an older commit would run that commit's workflow without
+admission. The **Release tag protection** repository ruleset therefore lets
+only repository admins and maintainers create, update or delete `refs/tags/v*`
+([#1704](https://github.com/microsoft/waza/issues/1704)). Tag only the
+qualified candidate.
+
 ## What the Workflow Does
 
 1. **qualification** — Calls the reusable release qualification workflow for the tag's
@@ -310,7 +340,8 @@ Different or unprovable registry state fails closed.
   Sigstore trusted root, and verifies the binaries, manifest, archive and SBOM
   offline. Missing, failed, cancelled,
    skipped, stale-SHA, or incomplete evidence fails qualification.
-2. **setup-version** — Extracts the version from the pushed tag (strips `v`) and validates semver format.
+2. **setup-version** — On a tag push, first requires [tag admission](#tag-admission).
+   Extracts the version from the pushed tag (strips `v`) and validates semver format.
    It also outputs `source_sha`, the commit that release-extension checks out and publishes.
    An [extension recovery dispatch](#extension-recovery-dispatch) gets all three values from
    `extension_recovery_admission.sh` instead.

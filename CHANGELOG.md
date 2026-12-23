@@ -101,6 +101,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
   races candidate qualification
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- A version tag push fails in `setup-version`, before any validation, unless
+  a successful `workflow_dispatch` Release Qualification run exists for exactly
+  the tag commit, which must still pass the candidate rule against `main` (so
+  newer release metadata supersedes it) and carry the tag's version in
+  `version.txt`. An Actions API error fails closed
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
 - A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
