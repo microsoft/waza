@@ -66,12 +66,27 @@ func finalizeLegacyJudge(judge *lazyGradeJudge, configs []models.GraderConfig, t
 func withdrawnVerdicts(runs []models.RunResult, err error) []models.RunResult {
 	withdrawn := make([]models.RunResult, len(runs))
 	for i, run := range runs {
-		run.PartialValidations = maps.Clone(run.Validations)
+		partial := maps.Clone(run.PartialValidations)
+		if partial == nil {
+			partial = map[string]models.GraderResults{}
+		}
+		maps.Copy(partial, run.Validations)
+		run.PartialValidations = partial
 		run.Validations = map[string]models.GraderResults{}
-		run.Status, run.ErrorMsg = models.StatusError, err.Error()
+		run.ErrorMsg = errors.Join(errorText(run.ErrorMsg), err).Error()
+		run.Status = models.StatusError
 		withdrawn[i] = run
 	}
 	return withdrawn
+}
+
+// errorText restores a recorded run error so it is kept, not replaced; an
+// empty message adds nothing.
+func errorText(msg string) error {
+	if msg == "" {
+		return nil
+	}
+	return errors.New(msg)
 }
 
 func newLazyGradeJudge(judgeModel, actorModel string) *lazyGradeJudge {

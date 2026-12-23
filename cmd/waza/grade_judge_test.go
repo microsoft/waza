@@ -190,3 +190,26 @@ func TestGradeLegacyRegradeUsageOnlyWhenJudged(t *testing.T) {
 		})
 	}
 }
+
+func TestWithdrawnVerdictsKeepsPriorDiagnostics(t *testing.T) {
+	shutdown := errors.New("injected stop failure")
+	runs := []models.RunResult{{
+		Status:             models.StatusError,
+		ErrorMsg:           "grader b failed",
+		PartialValidations: map[string]models.GraderResults{"a": {Name: "a", Passed: true}},
+	}, {
+		Status:      models.StatusPassed,
+		Validations: map[string]models.GraderResults{"judge": {Name: "judge", Passed: true}},
+	}}
+
+	got := withdrawnVerdicts(runs, shutdown)
+	require.Equal(t, "grader b failed\ninjected stop failure", got[0].ErrorMsg)
+	require.Contains(t, got[0].PartialValidations, "a")
+	require.Equal(t, "injected stop failure", got[1].ErrorMsg)
+	require.Contains(t, got[1].PartialValidations, "judge")
+	for _, run := range got {
+		require.Equal(t, models.StatusError, run.Status)
+		require.Empty(t, run.Validations)
+	}
+	require.Contains(t, runs[1].Validations, "judge", "the caller's runs must not be mutated")
+}
