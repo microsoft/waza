@@ -8,7 +8,7 @@ Waza is a Go CLI tool for running evaluations on AI agent skills. It's designed 
 
 ## Prerequisites
 
-- **Go 1.27.4+**: Required only if building waza from source
+- **Go 1.27.5+**: Required only if building waza from source
 - **Git**: For cloning repositories
 - **GitHub Actions** (for CI): Standard ubuntu-latest runner
 
@@ -449,7 +449,7 @@ Check:
 
 ### "Install script failed"
 
-Check that the runner can reach GitHub releases and that `curl`, `bash`, and `tar` are available. If you choose to build from source instead, install Go 1.27.4+ and Git LFS before running `go build`.
+Check that the runner can reach GitHub releases and that `curl`, `bash`, and `tar` are available. If you choose to build from source instead, install Go 1.27.5+ and Git LFS before running `go build`.
 
 ## Example Workflows
 

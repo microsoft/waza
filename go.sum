@@ -127,8 +127,8 @@ github.com/aymanbagabas/go-udiff v0.4.1 h1:OEIrQ8maEeDBXQDoGCbbTTXYJMYRCRO1fnodZ
 github.com/aymanbagabas/go-udiff v0.4.1/go.mod h1:0L9PGwj20lrtmEMeyw4WKJ/TMyDtvAoK9bf2u/mNo3w=
 github.com/aymerick/douceur v0.2.0 h1:Mv+mAeH1Q+n9Fr+oyamOlAkUNPWPlA8PPGR0QAaYuPk=
 github.com/aymerick/douceur v0.2.0/go.mod h1:wlT5vV2O3h55X9m7iVYN0TBM0NH/MmbLnd30/FjWUq4=
-github.com/azure/azure-dev/cli/azd v1.40.0 h1:sm+HeKKof3yLjbExgb4yKAXFG2ez1BqG3R5BZDi82yk=
-github.com/azure/azure-dev/cli/azd v1.40.0/go.mod h1:Gc40AGcPzN2DNDtWZzGd7YSv2J22IT2vmUCYbItAGx0=
+github.com/azure/azure-dev/cli/azd v1.41.0 h1:K77xMf2HSiKFfTYcMwEu+R2f8tU/6y96iARmWkrjXj4=
+github.com/azure/azure-dev/cli/azd v1.41.0/go.mod h1:9XSgUpkE1x+534ZmuzcBI1wJIITCbFxMaPzqMjCLvjw=
 github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
 github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
 github.com/benbjohnson/clock v1.3.5 h1:VvXlSJBzZpA/zum6Sj74hxwYI2DIxRWuNIoXAzHZz5o=
