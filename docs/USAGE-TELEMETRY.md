@@ -200,7 +200,7 @@ before ingestion (#1256). A sanitized example:
 
 **Coverage and privacy limits.** Only the typed boundaries above are
 classified. Everything else keeps the unclassified 1.0 event, including
-`waza run` Copilot start, authentication and session failures, `waza runner run`
+`waza run` Copilot session resume and send failures, `waza runner run`
 failures other than its Copilot diagnostics, and any untyped error. A panic or
 a killed process sends no event for that failure, and the [Delivery](#delivery)
 limits apply, so counts are a lower bound, not an inventory of every failure.

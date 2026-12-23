@@ -7,14 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `waza run` now sends usage error schema 1.4 events with the taxonomy 1.2
-  codes for Copilot provider, start, authentication and session-creation
-  failures, a failed `before_run` hook, and an empty task selection, because
-  the collector validates and stores schema 1.4. Output, exit status, consent
-  and opt-out rules are unchanged (#1256).
-
 ### Added
 
 - Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
@@ -34,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes for failures after the spec loads: Copilot provider, start,
   authentication and session-creation failures, a failed `before_run` hook,
   and an empty task selection. `waza run` classifies these causes from typed
-  errors, but emission stays off until the collector stores schema 1.4
-  (#1256).
+  errors and sends them as schema 1.4 events, which the collector validates and
+  stores (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
