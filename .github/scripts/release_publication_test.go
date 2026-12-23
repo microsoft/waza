@@ -13,26 +13,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const extensionsKitVersionEnv = "AZD_EXTENSIONS_KIT_VERSION"
+// extensionPrepareCommand is the one entry point to the pinned Extensions Kit build.
+const extensionPrepareCommand = `bash .github/scripts/extension_prepare.sh "$SOURCE_SHA"`
 
-var extensionsKitVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var extensionKitCommand = regexp.MustCompile(`azd (config set alpha\.extensions|extension install|x (build|pack|version))\b`)
 
-func validateExtensionsKitPin(job releaseJob, steps map[string]releaseStep) error {
-	const install = "Install azd Extensions Developer Kit"
-	const verify = "Verify selected Extensions Kit contract"
-	if err := orderedReleaseSteps(job, []string{install, verify, "Sync Version Files"}); err != nil {
-		return err
+func validateExtensionPrepare(job releaseJob, steps map[string]releaseStep) error {
+	if steps["Prepare extension packages"].Run != extensionPrepareCommand {
+		return fmt.Errorf("extension packages must come from the shared entry point %s", extensionPrepareCommand)
 	}
-	if !extensionsKitVersionPattern.MatchString(job.Env[extensionsKitVersionEnv]) {
-		return fmt.Errorf("Extensions Kit must have an exact job-level version pin")
-	}
-	for _, name := range []string{install, verify} {
-		if _, override := steps[name].Env[extensionsKitVersionEnv]; override {
-			return fmt.Errorf("%s must not override the job-level Extensions Kit version pin", name)
+	for _, step := range job.Steps {
+		if step.Name != "Prepare extension packages" && extensionKitCommand.MatchString(step.Run) {
+			return fmt.Errorf("%s must not bypass the shared extension prep entry point", step.Name)
 		}
-	}
-	if steps[install].Run != `azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"` {
-		return fmt.Errorf("Extensions Kit install must use the job-level version pin")
 	}
 	return nil
 }
@@ -149,18 +142,13 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 
 func validateExtensionTail(job releaseJob) error {
 	steps := releaseSteps(job)
-	if err := validateExtensionsKitPin(job, steps); err != nil {
+	if err := validateExtensionPrepare(job, steps); err != nil {
 		return err
 	}
 	if steps["Sync Version Files"].Shell != "bash" {
 		return fmt.Errorf("manifest admission must use explicit Bash pipefail semantics")
 	}
 	contracts := map[string][]string{
-		"Verify selected Extensions Kit contract": {
-			`kit_info="$(azd x version)" || {`,
-			`kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"`,
-			"\n" + `if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then` + "\n",
-		},
 		"Sync Version Files": {
 			`file_version="$(cat version.txt)"`,
 			`extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"`,
@@ -521,7 +509,7 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	}
 	job := workflow.Jobs["release-extension"]
 	steps := releaseSteps(job)
-	names := []string{"Verify selected Extensions Kit contract", "Create exact extension tag exclusively", "Release Extension",
+	names := []string{"Create exact extension tag exclusively", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance"}
 	var script strings.Builder
 	for _, name := range names {
@@ -529,7 +517,7 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 		script.WriteByte('\n')
 	}
 	for _, state := range []string{"valid", "existing", "existing-same", "concurrent", "tag-error", "tag-output-error",
-		"kit-unknown", "kit-output-error", "sidecar-before-publish", "empty-inventory", "inventory-output-error", "registry-error", "sidecar-error"} {
+		"sidecar-before-publish", "empty-inventory", "inventory-output-error", "registry-error", "sidecar-error"} {
 		t.Run(state, func(t *testing.T) {
 			dir, remote, source, other := publicationRepository(t)
 			ref := "refs/tags/azd-ext-microsoft-azd-waza_1.2.3"
@@ -572,10 +560,6 @@ gh() {
 azd() {
   test "$1" = x
   case "$2" in
-    version)
-      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: %s\nCommit: recorded\nBuild Date: recorded\n' "$AZD_EXTENSIONS_KIT_VERSION"; fi
-      if [ "$STATE" = kit-output-error ]; then return 73; fi
-      ;;
     release)
       test "$(git --git-dir="$REMOTE" rev-parse refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" = "$GITHUB_SHA"
       local previous='' notes=''
@@ -598,7 +582,7 @@ azd() {
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
 			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "RUNNER_TEMP="+t.TempDir(),
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state, extensionsKitVersionEnv+"="+job.Env[extensionsKitVersionEnv])
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state)
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != (state == "valid") {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)

@@ -394,7 +394,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "validateQualifiedTagRelease",
-      "complexity": 77
+      "complexity": 76
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -424,7 +424,7 @@
     {
       "file": ".github/scripts/release_publication_mutation_test.go",
       "function": "TestReleasePublicationMutations",
-      "complexity": 53
+      "complexity": 40
     },
     {
       "file": ".github/scripts/release_publication_test.go",
