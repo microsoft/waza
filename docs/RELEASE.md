@@ -286,6 +286,7 @@ Different or unprovable registry state fails closed.
   offline. Missing, failed, cancelled,
    skipped, stale-SHA, or incomplete evidence fails qualification.
 2. **setup-version** — Extracts the version from the pushed tag (strips `v`) and validates semver format.
+   It also outputs `source_sha`, the commit that release-extension checks out and publishes.
 3. **runner-reference** — After qualification succeeds, downloads the exact OCI
    image archive and inventory from that run, verifies the source-bound digest
    attestations offline, and copies that archive to GHCR with digest preservation.
@@ -296,8 +297,12 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, runs
-   `.github/scripts/extension_prepare.sh`, which verifies already-committed
+5. **release-extension** — After qualification and runner-image publication succeed, checks
+   out `source_sha` and copies the workflow commit's `.github/scripts` into the
+   runner's temporary directory with `git archive`. Publication runs those copies
+   (`RELEASE_LOGIC`), so it never changes the source checkout; on a tag push the
+   workflow commit and the source are the same commit. The job runs
+   `extension_prepare.sh`, which verifies already-committed
    `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
    section to a temporary notes file with `.github/scripts/release_notes.sh`.
    `azd x release` passes the notes to `gh` as one argument, which Linux caps at
@@ -634,7 +639,9 @@ attempt, with its own 40-minute job budget, a 35-minute step budget, and a
 30-minute polling deadline. Packaging retains its independent 45-minute budget,
 so slow packaging cannot consume the PR wait. Re-running only this verification
 job can reuse the recorded producer attempt; it never re-runs publication.
-Its checkout is the exact release source without persisted Git credentials.
+Its checkout is the workflow commit (the release source on a tag push) without
+persisted Git credentials, and `RELEASE_SOURCE_SHA` binds the handoff to the
+release source.
 
 The verifier first queries all PR pages. It accepts exactly one **open** PR with
 the expected same-repository head/base, immutable sync SHA, title and supplied

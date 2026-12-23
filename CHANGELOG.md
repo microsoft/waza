@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_program_grader_untrusted`) as schema 1.3 events now that the collector
   validates and stores schema 1.3. Consent, opt-out, offline and CI rules are
   unchanged (#1256).
+- `Release Extension` checks out the source commit that `setup-version`
+  records, runs its release scripts from the workflow commit, and binds the
+  registry-sync handoff to that source. A tag push behaves as before
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
 - `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
