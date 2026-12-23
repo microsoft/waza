@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,4 +103,25 @@ func TestErrorReport_NoFaultLineForVerdictsCancellationOrRunner(t *testing.T) {
 	run, _, err := root.Find([]string{"run"})
 	require.NoError(t, err)
 	assert.True(t, annotatedCommand(run))
+}
+
+// Gate golden failures and adversarial unsafe outcomes exit 2 as completed
+// verdicts, so they get no fault line.
+func TestErrorReport_ExitTwoVerdictsHaveNoFaultLine(t *testing.T) {
+	isolateUsageTelemetry(t)
+	dir := t.TempDir()
+	base := writeOutcomeFile(t, dir, "b.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusPassed}}))
+	curr := writeOutcomeFile(t, dir, "c.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusFailed}}))
+	for name, args := range map[string][]string{
+		"gate golden failure": {"gate", "--baseline", base, "--current", curr},
+		"adversarial unsafe":  {"adversarial", "--engine", "mock", "--packs", "scope-bypass", "--on-unsafe-outcome", "fail"},
+	} {
+		got := invokeCLI(t, append([]string{"--no-update-check"}, args...)...)
+		require.Equal(t, 2, got.code, "%s: %s", name, got.stderr)
+		assert.NotContains(t, got.stderr, "waza: ", name)
+	}
+
+	var genuine bytes.Buffer
+	reportExitWith(&genuine, &ExitCodeError{Code: 2, Err: errors.New("bad config")}, failureContext{annotate: true})
+	assert.Contains(t, genuine.String(), "possible waza bug", "an exit-2 error without the verdict marker still gets a line")
 }

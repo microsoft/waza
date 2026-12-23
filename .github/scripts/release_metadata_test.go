@@ -2,20 +2,12 @@ package scripts
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestReleaseCommittedVersionAdmission(t *testing.T) {
-	var workflow releaseWorkflow
-	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
-		t.Fatal(err)
-	}
-	step := releaseSteps(workflow.Jobs["release-extension"])["Sync Version Files"]
-	script := step.Run
+	kit := extensionKitVersion(t)
 	for _, tc := range []struct {
 		name, version, manifest string
 		ok                      bool
@@ -32,15 +24,13 @@ func TestReleaseCommittedVersionAdmission(t *testing.T) {
 		{"matching-manifest-read-error", "1.2.3\n", "version: 1.2.3\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeReleaseFile(t, filepath.Join(dir, "version.txt"), []byte(tc.version))
-			writeReleaseFile(t, filepath.Join(dir, "extension.yaml"), []byte(tc.manifest))
-			run := script + "\nprintf admitted > metadata-admitted\n"
+			run := validExtensionPrepare(kit)
+			run.version, run.manifest = tc.version, tc.manifest
 			if tc.name == "matching-output-error" {
-				run = failingReleaseCommand("cat", "version.txt") + run
+				run.inject = failingReleaseCommand("cat", "version.txt")
 			}
 			if tc.name == "matching-manifest-read-error" {
-				run = `
+				run.inject = `
 sed() {
   command sed "$@" || return
   for arg in "$@"; do
@@ -50,33 +40,26 @@ sed() {
     fi
   done
 }
-` + run
+`
 			}
-			shell := []string{"-e", "-c"}
-			if step.Shell == "bash" {
-				shell = []string{"--noprofile", "--norc", "-eo", "pipefail", "-c"}
-			}
-			cmd := exec.CommandContext(t.Context(), "bash", append(shell, run)...)
-			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3")
-			output, err := cmd.CombinedOutput()
-			if (err == nil) != tc.ok {
-				t.Fatalf("committed metadata %s: %v\n%s", tc.name, err, output)
+			result := runExtensionPrepare(t, run)
+			if (result.err == nil) != tc.ok {
+				t.Fatalf("committed metadata %s: %v\n%s", tc.name, result.err, result.output)
 			}
 			for path, expected := range map[string]string{"version.txt": tc.version, "extension.yaml": tc.manifest} {
-				content, err := os.ReadFile(filepath.Join(dir, path))
+				content, err := os.ReadFile(filepath.Join(result.dir, path))
 				if err != nil || string(content) != expected {
 					t.Fatalf("publication repaired source %s: %q, %v", path, content, err)
 				}
 			}
-			_, err = os.Stat(filepath.Join(dir, "metadata-admitted"))
-			if tc.ok && err != nil || !tc.ok && !os.IsNotExist(err) {
-				t.Fatalf("metadata failure reached later production steps: %v", err)
+			if !tc.ok && result.calls != "" {
+				t.Fatalf("metadata failure reached the Extensions Kit:\n%s", result.calls)
 			}
 			if tc.name == "matching-output-error" {
-				assertReleaseFailureObserved(t, dir)
+				assertReleaseFailureObserved(t, result.dir)
 			}
 			if tc.name == "matching-manifest-read-error" {
-				if _, err := os.Stat(filepath.Join(dir, "manifest-read-failed")); err != nil {
+				if _, err := os.Stat(filepath.Join(result.dir, "manifest-read-failed")); err != nil {
 					t.Fatalf("production manifest sed failure was not exercised: %v", err)
 				}
 			}

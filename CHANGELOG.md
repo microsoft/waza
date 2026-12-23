@@ -75,8 +75,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
+- Unknown nested commands and help topics now exit with an error instead of
+  exiting successfully with help. Flag-only commands reject stray positional
+  arguments, and a misspelled flag before a command is reported as a flag
+  error rather than blaming the command's operand (#1649, #1650, #1651).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
+- The azd extension's pinned Extensions Kit install, version check, build and
+  pack run from one script, `.github/scripts/extension_prepare.sh`, which owns
+  the Kit pin, so Release Qualification can run the identical steps before a
+  tag ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification runs that script, now including the metadata check and
+  bounded notes, without publishing, so those failures stop before any version
+  tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- A rerun of a failed `Release Extension` job reuses the extension tag that an
+  earlier attempt created at the same commit while no extension release
+  exists, instead of failing on the existing tag
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write
