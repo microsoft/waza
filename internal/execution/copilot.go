@@ -481,7 +481,7 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 		return e.initializeDiagnostic(ctx)
 	}
 	if e.provider.err != nil {
-		return fmt.Errorf("copilot failed to start: %w", e.provider.err)
+		return copilotFailure(ctx, CodeProvider, fmt.Errorf("copilot failed to start: %w", e.provider.err))
 	}
 	authenticated := e.authComplete.Load()
 	if authenticated && e.startErr != nil {
@@ -489,7 +489,7 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 	}
 	client := e.currentClient()
 	if err := client.Start(ctx); err != nil {
-		return fmt.Errorf("copilot failed to start: %w", err)
+		return copilotStartFailure(ctx, err)
 	}
 
 	if err := e.startMu.lock(ctx); err != nil {
@@ -515,9 +515,9 @@ func (e *CopilotEngine) Initialize(ctx context.Context) error {
 			return fmt.Errorf("copilot failed to start: %w", ctx.Err())
 		}
 		if err != nil {
-			e.startErr = fmt.Errorf("failed to get copilot authentication status. Use any installed instance of copilot CLI and run \"copilot login\" before using this command: %w", err)
+			e.startErr = copilotFailure(ctx, CodeAuth, fmt.Errorf("failed to get copilot authentication status. Use any installed instance of copilot CLI and run \"copilot login\" before using this command: %w", err))
 		} else if authStatusResp == nil || !authStatusResp.IsAuthenticated {
-			e.startErr = fmt.Errorf("copilot is not authenticated. Use any installed instance of copilot CLI and run \"copilot login\" before using this command")
+			e.startErr = copilotFailure(ctx, CodeAuth, fmt.Errorf("copilot is not authenticated. Use any installed instance of copilot CLI and run \"copilot login\" before using this command"))
 		}
 		if e.startErr != nil && e.ownsClient {
 			if err := client.Stop(); err != nil {
@@ -817,8 +817,8 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, shutdownCode(ctx, err, CodeCreate), "")
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to create session: %w",
-				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
+			return nil, copilotFailure(ctx, CodeCreate, fmt.Errorf("failed to create session: %w",
+				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled())))
 		}
 	} else {
 		session, err = client.ResumeSessionWithOptions(ctx, req.SessionID, &copilot.ResumeSessionOptions{

@@ -14,6 +14,10 @@ const ErrorTaxonomyVersion = "1.0"
 // (schemas/usage-error-taxonomy-1.1.json).
 const ErrorTaxonomy11Version = "1.1"
 
+// ErrorTaxonomy12Version is carried by schema 1.4 usage events
+// (schemas/usage-error-taxonomy-1.2.json).
+const ErrorTaxonomy12Version = "1.2"
+
 // ErrorCode is one typed cause from the closed 1.0 error taxonomy. Callers
 // select a code only from an errors.Is sentinel or exact typed diagnostic;
 // unknown causes use NoErrorCode and keep the unchanged 1.0 event.
@@ -34,6 +38,13 @@ const (
 	ErrorRunSpecInvalid            ErrorCode = "run_spec_invalid"
 	ErrorRunModuleOfflineMissing   ErrorCode = "run_module_offline_unavailable"
 	ErrorRunProgramGraderUntrusted ErrorCode = "run_program_grader_untrusted"
+
+	ErrorRunCopilotProviderFailed      ErrorCode = "run_copilot_provider_failed"
+	ErrorRunCopilotStartFailed         ErrorCode = "run_copilot_start_failed"
+	ErrorRunCopilotAuthFailed          ErrorCode = "run_copilot_auth_failed"
+	ErrorRunCopilotSessionCreateFailed ErrorCode = "run_copilot_session_create_failed"
+	ErrorRunSetupHookFailed            ErrorCode = "run_setup_hook_failed"
+	ErrorRunNoTasksSelected            ErrorCode = "run_no_tasks_selected"
 )
 
 type errorEntry struct{ stage, taxonomy, schema string }
@@ -50,6 +61,13 @@ var errorStages = map[ErrorCode]errorEntry{
 	ErrorRunSpecInvalid:             {"input", ErrorTaxonomy11Version, "1.3"},
 	ErrorRunModuleOfflineMissing:    {"input", ErrorTaxonomy11Version, "1.3"},
 	ErrorRunProgramGraderUntrusted:  {"input", ErrorTaxonomy11Version, "1.3"},
+
+	ErrorRunCopilotProviderFailed:      {"initialize", ErrorTaxonomy12Version, "1.4"},
+	ErrorRunCopilotStartFailed:         {"initialize", ErrorTaxonomy12Version, "1.4"},
+	ErrorRunCopilotAuthFailed:          {"initialize", ErrorTaxonomy12Version, "1.4"},
+	ErrorRunCopilotSessionCreateFailed: {"execute", ErrorTaxonomy12Version, "1.4"},
+	ErrorRunSetupHookFailed:            {"initialize", ErrorTaxonomy12Version, "1.4"},
+	ErrorRunNoTasksSelected:            {"input", ErrorTaxonomy12Version, "1.4"},
 }
 
 // ErrorSource is the typed CLI provenance of an execution. Only explicit CLI
@@ -68,6 +86,11 @@ var errorCollectionOn = true
 // stores schema 1.3 (#1256). With it off, taxonomy 1.1 causes keep the
 // unchanged 1.0 event.
 var errorTaxonomy11On = true
+
+// errorTaxonomy12On gates schema 1.4 emission. It stays off until the
+// collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2
+// causes keep the unchanged 1.0 event.
+var errorTaxonomy12On = false
 
 type errorSourceKey struct{}
 
@@ -113,7 +136,8 @@ func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time
 
 func errorFields(code ErrorCode, source ErrorSource) map[string]any {
 	entry, ok := errorStages[code]
-	if !ok || (entry.taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) {
+	if !ok || (entry.taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) ||
+		(entry.taxonomy == ErrorTaxonomy12Version && !errorTaxonomy12On) {
 		return nil
 	}
 	extra := map[string]any{"schema_version": entry.schema, "taxonomy_version": entry.taxonomy,

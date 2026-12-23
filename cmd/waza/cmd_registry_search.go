@@ -34,7 +34,8 @@ func newRegistrySearchCommand() *cobra.Command {
 		Short: "Search configured registry indexes",
 		Long: `Search configured registry indexes.
 
-This command currently returns bundled sample registry metadata while live
+This command currently returns bundled placeholder registry entries on the
+reserved example.com host. They are not published and will not resolve; live
 registry index integration is pending.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -67,13 +68,13 @@ func runRegistrySearch(cmd *cobra.Command, query string, opts registrySearchOpti
 	}
 
 	results := searchRegistryIndexes(query, opts.kind, registries)
+	fmt.Fprintln(cmd.ErrOrStderr(), registrySearchPlaceholderNote) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 	if opts.format == "json" {
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		enc.SetIndent("", "  ")
 		return enc.Encode(results)
 	}
 
-	fmt.Fprintln(cmd.ErrOrStderr(), "Note: registry search is using bundled sample results; live index integration is pending.") //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 	renderRegistrySearchTable(cmd, results)
 	return nil
 }
@@ -96,34 +97,19 @@ func selectRegistrySources(sources []wazaconfig.RegistrySource, name string) ([]
 	return nil, fmt.Errorf("registry %q is not configured", name)
 }
 
+const registrySearchPlaceholderNote = "Note: registry search returns bundled placeholder examples; their example.com refs are not published and will not resolve. Live index integration is pending (#1202)."
+
+// registrySampleCatalog holds placeholder entries on the reserved example.com
+// host until live registry index integration lands (#1202).
+var registrySampleCatalog = []registrySearchResult{
+	{Ref: "example.com/acme/fact#factuality@v1.0.0", Kind: "grader", Description: "Placeholder: prompt grader for factual grounding."},
+	{Ref: "example.com/acme/fact#closedqa@v1.0.0", Kind: "grader", Description: "Placeholder: closed-question answer evaluator."},
+	{Ref: "example.com/acme/agent-basics#repo-maintainer@v1.0.0", Kind: "eval", Description: "Placeholder: repository-maintainer eval bundle."},
+	{Ref: "example.com/acme/fact#factual-answering@v1.0.0", Kind: "dataset", Description: "Placeholder: factual answering dataset."},
+}
+
 func searchRegistryIndexes(query, kind string, registries []wazaconfig.RegistrySource) []registrySearchResult {
-	// Live registry index integration is tracked by #1202.
-	catalog := []registrySearchResult{
-		{
-			Ref:         "github.com/waza-evals/fact#factuality@v1.0.0",
-			Kind:        "grader",
-			Description: "Prompt grader for factual grounding.",
-			Stars:       128,
-		},
-		{
-			Ref:         "github.com/waza-evals/fact#closedqa@v1.0.0",
-			Kind:        "grader",
-			Description: "Closed-question answer evaluator.",
-			Stars:       96,
-		},
-		{
-			Ref:         "github.com/waza-evals/agent-basics#repo-maintainer@v1.0.0",
-			Kind:        "eval",
-			Description: "Reusable repository-maintainer eval bundle.",
-			Stars:       54,
-		},
-		{
-			Ref:         "github.com/waza-evals/fact#factual-answering@v1.0.0",
-			Kind:        "dataset",
-			Description: "Factual answering dataset.",
-			Stars:       38,
-		},
-	}
+	catalog := registrySampleCatalog
 
 	query = strings.ToLower(strings.TrimSpace(query))
 	var results []registrySearchResult

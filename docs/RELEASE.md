@@ -448,9 +448,13 @@ rerun the focused release workflow tests before publishing.
 That tagged contract consumes every GitHub release asset when publishing with
 `--repo`. Nonpackage assets therefore stop registry admission, and
 `release-provenance.txt` is uploaded only after successful registry publication.
-The workflow atomically creates the extension tag at the validated SHA through
-GitHub's create-ref endpoint before invoking Kit. Existing or concurrently
-created tags are rejected without replacement. CLI publication verifies its
+The workflow creates the extension tag at the validated SHA through GitHub's
+create-ref endpoint before invoking Kit, using
+[`extension_tag.sh`](../.github/scripts/extension_tag.sh). If an earlier attempt
+already created that tag at the same commit and no extension release exists,
+the script prints `extension_tag=reused` and publication resumes. A tag at
+another commit, an annotated tag, an existing extension release, or a failed
+lookup stops the job without replacing the tag. CLI publication verifies its
 existing remote tag (including annotated tags), passes the exact target SHA,
 and forbids default-branch tag creation.
 Target metadata admission explicitly selects Bash with pipeline failure
@@ -596,9 +600,14 @@ existing release/registry state. The workflow never treats a partially published
 release as proof that remaining publishers succeeded, and the registry-sync PR is
 still subject to normal review and CI.
 
-An existing extension tag, failed package publication, failed registry update,
-or failed provenance upload remains explicit partial state requiring inspection;
-rerunning cannot overwrite the reserved tag or existing provenance. Ref creation
+A failure after the extension tag is created but before `azd x release` creates
+the extension release is resumable: rerun the failed `Release Extension` job,
+and it reuses the tag at the same commit. A rerun uses the workflow file at the
+tag, so this applies only to tags whose `release.yml` includes
+`extension_tag.sh`. An existing extension release, failed package publication,
+failed registry update, or failed provenance upload remains explicit partial
+state requiring inspection; rerunning cannot overwrite the reserved tag or
+existing provenance. Ref creation
 and subsequent publication are not a transaction against other remote writers.
 The generated registry-sync branch uses an empty-expected-value ref lease:
 creation only, never force-update or deletion of an existing branch. A collision

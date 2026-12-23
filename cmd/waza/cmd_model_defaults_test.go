@@ -27,7 +27,7 @@ func TestCommandModelDefaultsResolvedAtExecution(t *testing.T) {
 				root := t.TempDir()
 				t.Chdir(root)
 				cmd := command.create()
-				args := []string{"unused-skill"}
+				args := []string{writeQualitySkill(t)}
 				expected := projectconfig.New().Defaults.Model
 				if control != "builtin" {
 					require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"),

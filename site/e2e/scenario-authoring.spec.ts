@@ -29,7 +29,7 @@ test('CLI reference distinguishes scenario outputs from legacy trigger tasks', a
   await expect(main).toContainText('refuses to overwrite any generated file');
   await expect(main).toContainText('The three trigger tasks above belong to the default skill flow.');
   await expect(main).toContainText('rejects symlinked parents in the selected output path');
-  await expect(main).toContainText('This parent policy applies to scenario generation, not legacy skill/eval scaffolding.');
+  await expect(main).toContainText('This parent policy applies to both scenario and skill eval scaffolding.');
   await expect(main).toContainText('CLI/MCP scenarios retain two graders.');
   await expect(main).toContainText('Metadata files are also protected against overwrite.');
   await expect(main).toContainText('fixtures/*.yaml is supported, but fixtures/* selects .gitkeep');
