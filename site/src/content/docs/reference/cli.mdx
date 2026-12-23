@@ -689,8 +689,8 @@ aliases are accepted only when their targets exactly match the expected
 parent path cannot redirect subsequent file creation. Moving an admitted
 directory can move its outputs; rollback removes only this attempt's owned
 files, not unrelated content or whole directories. This is not a filesystem
-sandbox. This parent policy applies to scenario generation, not legacy
-skill/eval scaffolding.
+sandbox. This parent policy applies to both scenario and skill eval
+scaffolding.
 
 Scenario templates honor configured task discovery, including literal custom
 directories such as `cases/*.task.yaml`. An incompatible glob/suffix, unsafe
