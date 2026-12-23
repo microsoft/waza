@@ -465,6 +465,8 @@ func ValidateEvent(body []byte) error {
 			return schemas.ValidateUsageErrorTelemetryEvent(body)
 		case "1.3":
 			return schemas.ValidateUsageErrorTelemetry13Event(body)
+		case "1.4":
+			return schemas.ValidateUsageErrorTelemetry14Event(body)
 		}
 	}
 	if err != nil {
