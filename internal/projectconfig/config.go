@@ -229,6 +229,9 @@ func Load(startDir string) (*ProjectConfig, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, nil // no file found → return defaults
 		}
+		if errors.Is(err, errNotRegularFile) {
+			return nil, &LoadError{detail: "must be a regular file", cause: err}
+		}
 		return nil, &LoadError{detail: "cannot read project configuration; check file access", cause: err}
 	}
 
@@ -279,7 +282,7 @@ func findConfigFile(dir string) (string, []byte, error) {
 
 	for i := 0; i < 10; i++ {
 		p := filepath.Join(dir, ".waza.yaml")
-		data, err := os.ReadFile(p)
+		data, err := readRegularFile(p)
 		if err == nil {
 			return p, data, nil
 		}

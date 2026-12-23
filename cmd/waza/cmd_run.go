@@ -342,16 +342,17 @@ config.executor: mock checks only the harness, not agent quality.`,
 }
 
 func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
-	cfg, err := loadProjectConfig(".")
-	if err != nil {
-		return err
-	}
+	// Runner compatibility rejects any ambient .waza.yaml before reading it.
 	handled, err := runCompatibilityIfRequested(cmd, args)
 	if err != nil {
 		return err
 	}
 	if handled {
 		return nil
+	}
+	cfg, err := loadProjectConfig(".")
+	if err != nil {
+		return err
 	}
 	resetInvocationReporter()
 	if err := validateReporters(); err != nil {

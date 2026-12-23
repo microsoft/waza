@@ -5,13 +5,14 @@ description: Complete reference for .waza.yaml project configuration.
 
 The `.waza.yaml` file configures project-level defaults for Waza. Place it in your project root — Waza searches up the directory tree (max 10 levels) to find it.
 
-Use a single YAML mapping (use `{}` for defaults). If no file is found, Waza
-uses defaults. `waza run`, `waza results list`,
+Use a single YAML mapping in a regular file (use `{}` for defaults). If no
+file is found, Waza uses defaults. `waza run`, `waza results list`,
 `waza results compare`, `waza check`, and `waza registry search` stop with
 exit code 2 if the config they load is invalid. `waza init` also stops if
 its target already contains an invalid config and leaves that file unchanged.
 `waza quality` and `waza adversarial` load project defaults only when no
-explicit `--model` is supplied. The diagnostic includes the source line and
+explicit `--model` is supplied. With `--runner-compat`, `waza run` rejects any
+ambient `.waza.yaml` before reading it. The diagnostic includes the source line and
 key when available, but does not print config values.
 
 ## Quick Start

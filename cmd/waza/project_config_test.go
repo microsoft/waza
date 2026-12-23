@@ -70,11 +70,16 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	for _, args := range [][]string{
 		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."},
 		{"registry", "search", "test"}, {"quality", "SKILL.md", "--format", "invalid"},
-		{"adversarial", "--list-packs"}, {"run", "--runner-compat", "eval.yaml"}, {"init", "--no-skill"},
+		{"adversarial", "--list-packs"}, {"init", "--no-skill"},
 	} {
 		assertProjectConfigCLIError(t, diagnostic, args...)
 	}
-	_, _, err := execute(&bytes.Buffer{}, []string{"--no-update-check", "quality", "SKILL.md", "--format", "invalid", "--model", "fixed"})
+	var compatErr bytes.Buffer
+	_, _, err := execute(&compatErr, []string{"--no-update-check", "--no-telemetry", "run", "--runner-compat", "./eval.yaml"})
+	require.Equal(t, ExitError, reportExit(&compatErr, err))
+	require.Contains(t, compatErr.String(), "cannot preserve ambient .waza.yaml")
+	require.NotContains(t, compatErr.String(), "secret-marker")
+	_, _, err = execute(&bytes.Buffer{}, []string{"--no-update-check", "quality", "SKILL.md", "--format", "invalid", "--model", "fixed"})
 	require.ErrorContains(t, err, `invalid format "invalid"`)
 	_, _, err = execute(&bytes.Buffer{}, []string{"--no-update-check", "adversarial", "--list-packs", "--model", "fixed"})
 	require.NoError(t, err)
