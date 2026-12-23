@@ -234,7 +234,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseQualificationCandidateVersionUsesExactSource",
-      "complexity": 18
+      "complexity": 17
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
@@ -244,7 +244,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseVersionAdmissionParity",
-      "complexity": 45
+      "complexity": 44
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
