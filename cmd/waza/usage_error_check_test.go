@@ -50,6 +50,9 @@ func TestCheckErrorCodes(t *testing.T) {
 			nil, usagetelemetry.ErrorCheckSkillInvalid, "closing frontmatter delimiter not found"},
 		"invalid yaml": {func(t *testing.T, dir string) { writeCheckSkill(t, dir, "---\nname: [alpha\n---\n# Body\n") },
 			nil, usagetelemetry.ErrorCheckSkillInvalid, "unmarshalling frontmatter"},
+		"invalid workspace skill": {func(t *testing.T, dir string) {
+			writeCheckSkill(t, filepath.Join(dir, "skills", "alpha"), "---\nname: [alpha\n---\n# Body\n")
+		}, nil, usagetelemetry.ErrorCheckSkillInvalid, "checking skill alpha: parsing SKILL.md"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
