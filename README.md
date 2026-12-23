@@ -368,6 +368,7 @@ waza suggest skills/my-skill --dry-run
 waza suggest skills/my-skill --apply
 
 # Discover shared registry graders and add one to an eval
+# (example.com/acme/fact is a placeholder: replace it with a published module's host/owner/repo)
 waza registry search factual --kind grader
 waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
 
