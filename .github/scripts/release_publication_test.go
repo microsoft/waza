@@ -13,8 +13,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// extensionPrepareCommand is the one entry point to the pinned Extensions Kit build.
-const extensionPrepareCommand = `bash .github/scripts/extension_prepare.sh "$SOURCE_SHA"`
+// extensionPrepareCommand is the one extension-prep entry point that release.yml
+// and Release Qualification share.
+const extensionPrepareCommand = `bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "` + extensionReleaseNotes + `"`
 
 var extensionKitCommand = regexp.MustCompile(`azd (config set alpha\.extensions|extension install|x (build|pack|version))\b`)
 
@@ -145,18 +146,7 @@ func validateExtensionTail(job releaseJob) error {
 	if err := validateExtensionPrepare(job, steps); err != nil {
 		return err
 	}
-	if steps["Sync Version Files"].Shell != "bash" {
-		return fmt.Errorf("manifest admission must use explicit Bash pipefail semantics")
-	}
 	contracts := map[string][]string{
-		"Sync Version Files": {
-			`file_version="$(cat version.txt)"`,
-			`extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"`,
-			`if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then`,
-		},
-		"Prepare extension release notes": {
-			`bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "` + extensionReleaseNotes + `"`,
-		},
 		"Create exact extension tag exclusively": {
 			`extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"`,
 			`created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs"`,
@@ -196,9 +186,7 @@ func validateExtensionTail(job releaseJob) error {
 			return fmt.Errorf("extension boundary %s must propagate failures", name)
 		}
 	}
-	if strings.Contains(steps["Sync Version Files"].Run, "> version.txt") ||
-		strings.Contains(steps["Sync Version Files"].Run, "sed -i") ||
-		strings.Contains(steps["Prepare registry-sync handoff"].Run, "--delete") ||
+	if strings.Contains(steps["Prepare registry-sync handoff"].Run, "--delete") ||
 		strings.Contains(steps["Publish Extension Provenance"].Run, "--clobber") {
 		return fmt.Errorf("publication must not repair source or replace existing refs/provenance")
 	}
