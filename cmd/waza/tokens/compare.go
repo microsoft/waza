@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/waza/cmd/waza/tokens/internal/git"
 	"github.com/microsoft/waza/internal/checks"
+	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/tokens"
 	"github.com/spf13/cobra"
@@ -238,7 +239,8 @@ func resolveSkillsBaseRef(rootDir string) string {
 	return "HEAD"
 }
 
-// buildFailureError produces a descriptive error message.
+// buildFailureError produces a descriptive exit-code-1 error: a budget breach
+// is a completed negative result, as with `tokens check --strict`.
 // LimitExceeded and ThresholdBreached are tracked independently so a file
 // that triggers both is correctly reported in both categories.
 func buildFailureError(summary comparisonSummary, threshold float64) error {
@@ -249,10 +251,11 @@ func buildFailureError(summary comparisonSummary, threshold float64) error {
 	if summary.LimitExceeded > 0 {
 		parts = append(parts, fmt.Sprintf("%d file(s) over absolute token limit", summary.LimitExceeded))
 	}
+	msg := strings.Join(parts, "; ")
 	if len(parts) == 0 {
-		return fmt.Errorf("%d file(s) exceed token limits after changes", summary.ExceededCount)
+		msg = fmt.Sprintf("%d file(s) exceed token limits after changes", summary.ExceededCount)
 	}
-	return fmt.Errorf("%s", strings.Join(parts, "; "))
+	return &clierrors.ExitCodeError{Code: 1, Err: errors.New(msg)}
 }
 
 // listRefFiles returns the set of markdown files present at a git ref.
