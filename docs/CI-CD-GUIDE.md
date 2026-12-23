@@ -2014,6 +2014,15 @@ waza run evals/my-skill/eval.yaml \
 
 ### Approval-Based Releases
 
+The [Release scope guard](../.github/workflows/release-scope-guard.yml)
+reopens issues closed as completed in a `vX.Y.Z` milestone until a non-draft
+GitHub release is published for that exact tag. A published prerelease for the
+exact tag counts; a tag alone or a draft does not. The guard leaves scope drops
+(`not_planned` and `duplicate`) and post-publication closeout untouched.
+Use `Refs #N` for release-milestone work until publication. The guard handles
+delivered issue-close events; GitHub does not start it for closures made with
+another workflow's default `GITHUB_TOKEN`.
+
 ```yaml
 - name: Check score before release
   run: |
