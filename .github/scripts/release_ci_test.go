@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,6 +20,54 @@ const releaseSourceCheck = "source_sha=\"$(git rev-parse HEAD)\"\ntest \"$source
 // extensionSourceCheck binds the extension checkout to setup-version's source, which a
 // recovery dispatch resolves from the tag instead of the workflow commit.
 const extensionSourceCheck = "source_sha=\"$(git rev-parse HEAD)\"\ntest \"$source_sha\" = \"$SOURCE_SHA\"\n"
+const releasePushOnly = "github.event_name == 'push'"
+
+// releaseJobConditions are release.yml's only job conditions: a recovery dispatch
+// skips qualification and the runner image, then publishes the extension alone.
+var releaseJobConditions = map[string]string{
+	"qualification": releasePushOnly,
+	"release-extension": "needs.setup-version.result == 'success' && !cancelled() && " + //nolint:misspell // GitHub's exact status function.
+		"((github.event_name == 'push' && needs.qualification.result == 'success' && needs.runner-reference.result == 'success') || " +
+		"(github.event_name == 'workflow_dispatch' && needs.qualification.result == 'skipped' && needs.runner-reference.result == 'skipped'))",
+}
+
+var releaseExtensionSteps = []string{
+	"Checkout Repository", "Require exact validated source", "Extract release logic", "Setup Go Environment", "Set up Node.js",
+	"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
+	"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
+	"Install Azure Developer CLI", "Prepare extension packages",
+	"Record extension artifact provenance", "Create or reuse exact extension tag", "Release Extension",
+	"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
+	"Prepare registry-sync handoff", "Upload registry-sync handoff",
+}
+
+// extensionStepConditions skip the qualification dashboard handoff on a recovery
+// dispatch, where build.sh builds the dashboard and runs the same checks.
+var extensionStepConditions = map[string]string{
+	"Set up Node.js":              "github.event_name == 'workflow_dispatch'",
+	"Set dashboard artifact path": releasePushOnly, "Download exact-source dashboard": releasePushOnly,
+	"Install exact-source dashboard": releasePushOnly, "Require built dashboard output": releasePushOnly,
+	"Require clean packaged source": releasePushOnly,
+}
+
+const extensionRecoveryDispatch = "set -euo pipefail\nif [ \"${GITHUB_EVENT_NAME:-}\" = workflow_dispatch ]; then\n" +
+	"  bash .github/scripts/extension_recovery_admission.sh \"$RECOVER_EXTENSION_TAG\" >> \"$GITHUB_OUTPUT\"\n  exit 0\nfi\n"
+
+// validateExtensionRecovery pins the main-only dispatch that republishes a
+// published release's extension: setup-version admits it, and the extension
+// job serializes publication per version.
+func validateExtensionRecovery(workflow releaseWorkflow) error {
+	version := releaseSteps(workflow.Jobs["setup-version"])["Determine Version"]
+	if !reflect.DeepEqual(workflow.Jobs["release-extension"].Concurrency, map[string]string{
+		"group": "release-extension-${{ needs.setup-version.outputs.version }}", "cancel-in-progress": "false",
+	}) || !reflect.DeepEqual(version.Env, map[string]string{
+		"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "RECOVER_EXTENSION_TAG": "${{ inputs.recover_extension_tag }}",
+	}) || !strings.HasPrefix(version.Run, extensionRecoveryDispatch) {
+		return fmt.Errorf("extension recovery must be admitted by setup-version and serialized per version")
+	}
+	return nil
+}
+
 const releaseDigestCheck = "recorded_digest=\"$(cat waza.sha256)\"\nactual_digest=\"$(sha256sum waza)\"\ntest \"$recorded_digest\" = \"$actual_digest\"\n"
 const releaseDashboardCheck = "GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check"
 
@@ -48,6 +97,7 @@ type releaseJob struct {
 	Permissions     map[string]string
 	ContinueOnError bool `yaml:"continue-on-error"`
 	TimeoutMinutes  int  `yaml:"timeout-minutes"`
+	Concurrency     map[string]string
 	Steps           []releaseStep
 }
 
@@ -1315,7 +1365,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		t.Fatal("release publication must remain tag-triggered only")
 	}
 	for name, job := range workflow.Jobs {
-		if job.If != "" || job.ContinueOnError {
+		if job.If != releaseJobConditions[name] || job.ContinueOnError {
 			t.Fatalf("release job %s must retain success-only dependency admission", name)
 		}
 	}
@@ -1378,15 +1428,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		extension.Env["RELEASE_DASHBOARD_MANIFEST_SHA256"] != dashboardManifestOutput {
 		t.Fatal("extension release must bind the detected version and exact-source dashboard manifest")
 	}
-	if err := orderedReleaseSteps(extension, []string{
-		"Checkout Repository", "Require exact validated source", "Extract release logic", "Setup Go Environment",
-		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
-		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
-		"Install Azure Developer CLI", "Prepare extension packages",
-		"Record extension artifact provenance", "Create or reuse exact extension tag", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
-		"Prepare registry-sync handoff", "Upload registry-sync handoff",
-	}); err != nil {
+	if err := orderedConditionalReleaseSteps(extension, releaseExtensionSteps, extensionStepConditions); err != nil {
 		t.Fatal(err)
 	}
 	if err := validateReleaseDashboard(extension); err != nil {
@@ -1625,7 +1667,8 @@ func TestReleaseWorkflowLineEndings(t *testing.T) {
 						t.Fatal("workflow reader changed more than line endings")
 					}
 					validate := validateTagRelease
-					mutated := strings.Replace(string(normalized), "  qualification:\n", "  qualification:\n    if: always()\n", 1)
+					mutated := strings.Replace(string(normalized), "    if: "+releasePushOnly+"\n    uses: ./.github/workflows/release-qualification.yml\n",
+						"    if: always()\n    uses: ./.github/workflows/release-qualification.yml\n", 1)
 					if file == "release-validation.yml" {
 						validate = validateReleaseValidation
 						mutated = strings.Replace(string(normalized), "  windows-test:\n", "  windows-test:\n    if: 'false'\n", 1)
@@ -1761,6 +1804,12 @@ func releaseSteps(job releaseJob) map[string]releaseStep {
 }
 
 func orderedReleaseSteps(job releaseJob, names []string) error {
+	return orderedConditionalReleaseSteps(job, names, nil)
+}
+
+// orderedConditionalReleaseSteps also requires each named step's exact condition;
+// steps absent from conditions must be unconditional.
+func orderedConditionalReleaseSteps(job releaseJob, names []string, conditions map[string]string) error {
 	previous := -1
 	for _, name := range names {
 		found := false
@@ -1768,7 +1817,7 @@ func orderedReleaseSteps(job releaseJob, names []string) error {
 			if step.Name != name {
 				continue
 			}
-			if found || i <= previous || step.If != "" || step.ContinueOnError {
+			if found || i <= previous || step.If != conditions[name] || step.ContinueOnError {
 				return fmt.Errorf("missing, skipped, tolerated, duplicated or out-of-order gate %q", name)
 			}
 			previous, found = i, true
@@ -2006,11 +2055,11 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 	}); err != nil {
 		return err
 	}
-	if !hasVersionTagPushTrigger(workflow.On) {
-		return fmt.Errorf("release publisher must be restricted to version-tag pushes")
+	if !releaseTriggersAdmitted(workflow.On) {
+		return fmt.Errorf("release publisher must be restricted to version-tag pushes and extension recovery")
 	}
 	for name, job := range workflow.Jobs {
-		if job.If != "" || job.ContinueOnError {
+		if job.If != releaseJobConditions[name] || job.ContinueOnError {
 			return fmt.Errorf("release job %s must retain success-only dependency admission", name)
 		}
 	}
@@ -2103,15 +2152,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 		extension.Env["RELEASE_DASHBOARD_MANIFEST_SHA256"] != dashboardManifestOutput {
 		return fmt.Errorf("extension release must wait for qualification and consume exact version and dashboard identities")
 	}
-	if err := orderedReleaseSteps(extension, []string{
-		"Checkout Repository", "Require exact validated source", "Extract release logic", "Setup Go Environment",
-		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
-		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
-		"Install Azure Developer CLI", "Prepare extension packages",
-		"Record extension artifact provenance", "Create or reuse exact extension tag", "Release Extension",
-		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
-		"Prepare registry-sync handoff", "Upload registry-sync handoff",
-	}); err != nil {
+	if err := orderedConditionalReleaseSteps(extension, releaseExtensionSteps, extensionStepConditions); err != nil {
 		return err
 	}
 	extensionSteps := releaseSteps(extension)
@@ -2121,7 +2162,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 	if err := validateExtensionTail(extension); err != nil {
 		return err
 	}
-	if err := validateRegistrySync(workflow); err != nil {
+	if err := errors.Join(validateRegistrySync(workflow), validateExtensionRecovery(workflow)); err != nil {
 		return err
 	}
 	if extensionSteps["Require exact validated source"].Run != extensionSourceCheck ||
@@ -2159,18 +2200,22 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 	return nil
 }
 
-func hasVersionTagPushTrigger(on yaml.Node) bool {
-	if on.Kind != yaml.MappingNode || len(on.Content) != 2 ||
-		on.Content[0].Value != "push" || on.Content[1].Kind != yaml.MappingNode {
+// releaseTriggersAdmitted reports whether release.yml runs only on version-tag
+// pushes and the extension recovery dispatch with its one required tag input.
+func releaseTriggersAdmitted(on yaml.Node) bool {
+	var triggers struct {
+		Push             map[string][]string
+		WorkflowDispatch struct {
+			Inputs map[string]map[string]any
+		} `yaml:"workflow_dispatch"`
+	}
+	if on.Kind != yaml.MappingNode || len(on.Content) != 4 || on.Content[0].Value != "push" ||
+		on.Content[2].Value != "workflow_dispatch" || on.Decode(&triggers) != nil {
 		return false
 	}
-	push := on.Content[1]
-	if push.Kind != yaml.MappingNode || len(push.Content) != 2 ||
-		push.Content[0].Value != "tags" || push.Content[1].Kind != yaml.SequenceNode ||
-		len(push.Content[1].Content) != 1 {
-		return false
-	}
-	return push.Content[1].Content[0].Value == "v*.*.*"
+	input := triggers.WorkflowDispatch.Inputs["recover_extension_tag"]
+	return reflect.DeepEqual(triggers.Push, map[string][]string{"tags": {"v*.*.*"}}) &&
+		len(triggers.WorkflowDispatch.Inputs) == 1 && input["required"] == true && input["type"] == "string"
 }
 
 func validateTagRelease(source []byte) error {

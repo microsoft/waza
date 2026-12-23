@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // fakeRecoveryAPI replaces gh for extension_recovery_admission.sh and the
@@ -187,4 +189,41 @@ func recoveryCalls(t *testing.T, log string) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n")
+}
+
+// fakeAdmission stands in for extension_recovery_admission.sh when the real
+// "Determine Version" step runs in dispatch mode.
+const fakeAdmission = `test "$#" -eq 1 && test "$1" = v1.2.3 || exit 9
+[ "$STATE" = admitted ] || exit 1
+printf 'version=1.2.3\ntag=%s\nsource_sha=%s\n' "$1" "$SOURCE"
+`
+
+func TestReleaseRecoveryDispatchRunsAdmission(t *testing.T) {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	run := releaseSteps(workflow.Jobs["setup-version"])["Determine Version"].Run
+	source := strings.Repeat("a", 40)
+	for state, want := range map[string]string{"admitted": "version=1.2.3\ntag=v1.2.3\nsource_sha=" + source + "\n", "refused": ""} {
+		t.Run(state, func(t *testing.T) {
+			dir := t.TempDir()
+			scripts := filepath.Join(dir, ".github", "scripts")
+			if err := os.MkdirAll(scripts, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeReleaseFile(t, filepath.Join(scripts, "extension_recovery_admission.sh"), []byte(fakeAdmission))
+			output := filepath.Join(dir, "github-output")
+			// A dispatch runs on main, so falling through to tag-push detection would fail.
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME=workflow_dispatch", "GITHUB_REF_NAME=main",
+				"RECOVER_EXTENSION_TAG=v1.2.3", "STATE="+state, "SOURCE="+source, "GITHUB_OUTPUT="+filepath.ToSlash(output))
+			stdout, err := cmd.CombinedOutput()
+			recorded, readErr := os.ReadFile(output)
+			if (err == nil) != (want != "") || readErr != nil || string(recorded) != want {
+				t.Fatalf("dispatch %s: %v, outputs %q, want %q: %v\n%s", state, err, recorded, want, readErr, stdout)
+			}
+		})
+	}
 }

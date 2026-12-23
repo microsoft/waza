@@ -287,6 +287,8 @@ Different or unprovable registry state fails closed.
    skipped, stale-SHA, or incomplete evidence fails qualification.
 2. **setup-version** — Extracts the version from the pushed tag (strips `v`) and validates semver format.
    It also outputs `source_sha`, the commit that release-extension checks out and publishes.
+   An [extension recovery dispatch](#extension-recovery-dispatch) gets all three values from
+   `extension_recovery_admission.sh` instead.
 3. **runner-reference** — After qualification succeeds, downloads the exact OCI
    image archive and inventory from that run, verifies the source-bound digest
    attestations offline, and copies that archive to GHCR with digest preservation.
@@ -297,8 +299,8 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, checks
-   out `source_sha` and copies the workflow commit's `.github/scripts` into the
+5. **release-extension** — After qualification and runner-image publication succeed (an
+   [extension recovery dispatch](#extension-recovery-dispatch) runs it without them), checks out `source_sha` and copies the workflow commit's `.github/scripts` into the
    runner's temporary directory with `git archive`. Publication runs those copies
    (`RELEASE_LOGIC`), so it never changes the source checkout; on a tag push the
    workflow commit and the source are the same commit. The job runs
@@ -609,7 +611,8 @@ A failure after the extension tag is created but before `azd x release` creates
 the extension release is resumable: rerun the failed `Release Extension` job,
 and it reuses the tag at the same commit. A rerun uses the workflow file at the
 tag, so this applies only to tags whose `release.yml` includes
-`extension_tag.sh`. An existing extension release, failed package publication,
+`extension_tag.sh`; otherwise use the
+[extension recovery dispatch](#extension-recovery-dispatch). An existing extension release, failed package publication,
 failed registry update, or failed provenance upload remains explicit partial
 state requiring inspection; rerunning cannot overwrite the reserved tag or
 existing provenance. Ref creation
@@ -631,6 +634,42 @@ sync commit, and the Copilot commit trailer. The publisher uploads a required
 `registry-sync-RUN_ID-PRODUCER_ATTEMPT` handoff artifact after exclusive branch
 admission. It contains `request.json`, `pr-body.md`, and operator instructions;
 it contains no credentials.
+
+### Extension recovery dispatch
+
+When a CLI release is published but its azd extension publication failed, recover the
+extension without a new tag by dispatching **Release** from `main`:
+
+```bash
+gh workflow run release.yml --repo microsoft/waza --ref main -f recover_extension_tag=vX.Y.Z
+```
+
+`setup-version` runs `.github/scripts/extension_recovery_admission.sh`, which refuses
+unless all of the following hold:
+
+- the dispatch ref is `main`;
+- `release_published.sh` confirms that the stable CLI release `vX.Y.Z` is published with every required asset;
+- the tag resolves to a commit, through a lightweight or an annotated tag;
+- every CLI binary's `.source-sha.txt` release asset records that commit, and the
+  release has no other `waza-*.source-sha.txt` asset.
+
+A failed lookup or download is not a refusal: admission exits 2, not 1, and the
+run fails without deciding whether the release qualifies.
+
+The run skips qualification, the runner image, the CLI release and native package
+smoke. `Release Extension` and `registry-sync` then publish the tag's commit with the
+release scripts from `main`. Limits:
+
+- No new qualification or native smoke runs. Instead of installing a qualification
+  dashboard artifact, the tag's `build.sh` rebuilds the dashboard with Node 22 and
+  requires the tracked `web/dist/index.html` and a clean source tree.
+- The tag's source must include the build helpers the job runs (`build.sh`,
+  `go_mod_download.sh`, `release_source_check.sh` and the dashboard check), and its
+  `version.txt` and `extension.yaml` must match the version.
+- An existing extension release still stops the job before `azd x release`;
+  recovery does not resume after that point.
+- The `release-extension-<version>` concurrency group serializes publication of
+  one version, and a newer pending run replaces an older pending one.
 
 ### Policy-restricted registry-sync handoff
 
