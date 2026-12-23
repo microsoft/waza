@@ -173,13 +173,21 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T)
 
 	err := ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks)
 	require.ErrorContains(t, err, "eval definition discovery directory")
-	alias := filepath.Join(t.TempDir(), "alias")
-	if os.Symlink(specDir, alias) == nil {
-		err = ValidateWorkspaceRootDiscoveryOverlap(alias, spec, specDir, tasks)
-		require.ErrorContains(t, err, "eval definition discovery directory")
+	child := filepath.Join(specDir, "workspaces")
+	for _, root := range []string{child, filepath.Join(specDir, "absent")} {
+		err = ValidateWorkspaceRootDiscoveryOverlap(root, spec, specDir, tasks)
+		require.ErrorContains(t, err, "eval definition discovery directory", root)
 	}
-	// Workspaces below a child of the eval directory are never read.
-	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(filepath.Join(specDir, "workspaces"), spec, specDir, tasks))
+	require.NoError(t, os.Mkdir(child, 0o755))
+	aliasDir := t.TempDir()
+	for target, alias := range map[string]string{specDir: filepath.Join(aliasDir, "eval"), child: filepath.Join(aliasDir, "child")} {
+		if os.Symlink(target, alias) == nil {
+			err = ValidateWorkspaceRootDiscoveryOverlap(alias, spec, specDir, tasks)
+			require.ErrorContains(t, err, "eval definition discovery directory", alias)
+		}
+	}
+	// Roots two levels below the eval directory are never read.
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(filepath.Join(child, "nested"), spec, specDir, tasks))
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(t.TempDir(), spec, specDir, tasks))
 	spec.Config.DisabledSkills = []string{"*"}
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks))
@@ -355,11 +363,12 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsRetargetedSkillSymlink(t *t
 	}
 	spec := &models.EvalSpec{Config: models.Config{SkillPaths: []string{skillRoot}}}
 	tasks := []*models.TestCase{{TestID: "task"}}
+	specDir := t.TempDir()
 
-	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, root, tasks))
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks))
 	require.NoError(t, os.Remove(link))
 	require.NoError(t, os.Symlink(workspaceRoot, link))
-	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, root, tasks)
+	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks)
 	require.ErrorContains(t, err, "discovery directory symlink")
 }
 

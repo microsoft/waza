@@ -357,9 +357,9 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 			}
 		}
 		// The eval directory is the fallback root for the target definition.
-		// Only it and its immediate children are read, so workspaces (one
-		// level below the root) are exposed only when the root is the eval
-		// directory itself, including through aliases.
+		// Only it and its immediate children are read, so a workspace root
+		// at either level (including aliases) is rejected; deeper roots are
+		// never read.
 		if specDir != "" {
 			if err := validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir); err != nil {
 				return err
@@ -388,16 +388,23 @@ func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolving %s %q: %w", description, specDir, err)
 	}
-	same := !pathsHaveDistinctVolumes(canonicalRoot, canonicalEval) && canonicalRoot == canonicalEval
-	if !same {
-		rootInfo, rootErr := os.Stat(canonicalRoot)
-		evalInfo, evalErr := os.Stat(canonicalEval)
-		same = rootErr == nil && evalErr == nil && os.SameFile(rootInfo, evalInfo)
-	}
-	if same {
-		return fmt.Errorf("workspace root %q cannot be the %s %q", workspaceRoot, description, specDir)
+	// Discovery reads the eval directory and its immediate children, so a
+	// workspace root at either level can supply the target definition.
+	for _, candidate := range []string{canonicalRoot, filepath.Dir(canonicalRoot)} {
+		if samePlacementDirectory(candidate, canonicalEval) {
+			return fmt.Errorf("workspace root %q cannot be or be directly inside the %s %q", workspaceRoot, description, specDir)
+		}
 	}
 	return nil
+}
+
+func samePlacementDirectory(a, b string) bool {
+	if !pathsHaveDistinctVolumes(a, b) && a == b {
+		return true
+	}
+	aInfo, aErr := os.Stat(a)
+	bInfo, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo)
 }
 
 // validateSkillWorkingDirectoryOverlap matches the SDK's use of cwd as one
