@@ -246,6 +246,13 @@ strings, so each code still names one group. Task admission, required skills,
 task loading, workspace checks, session resume or send failures, mixed causes,
 cancellation and deadlines stay unclassified. The CLI ships with 1.4 emission
 disabled until the collector validates and stores it (#1256).
+
+Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
+taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
+for external faults, and a one-sentence `hint`. Events carry no fault field;
+the collector maps it from `error_code`, and a failure with no code counts as
+`waza` (#1632).
+
 ### Error groups snapshot 1.0 (contract, not yet produced)
 
 [`schemas/usage-error-groups-1.0.schema.json`](../schemas/usage-error-groups-1.0.schema.json)

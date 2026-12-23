@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
