@@ -73,7 +73,7 @@ test('published v0.42.4 explains the hotfix and evidence boundary', async ({ pag
   await expect(referenceLinks).toHaveCount(2);
   await referenceLinks.first().click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
-  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.5');
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.9');
 });
 
 function htmlFiles(directory: string): string[] {
@@ -289,20 +289,22 @@ test('published release article distinguishes package publication from unverifie
   }
 });
 
-test('published v0.42.5 is current and verified historical downloads remain available', async ({ page }) => {
+test('published v0.42.9 is current and verified historical downloads remain available', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.5');
+  await expect(main).toContainText('Current published standalone release: v0.42.9');
   await expect(main).not.toContainText('{{');
+  await expect(main).toContainText('v0.42.5 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.4 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.3 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.2 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.1 Download Binaries (Historical)');
   await expect(main).toContainText('v0.42.0 Download Binaries (Historical)');
   await expect(main.getByRole('link', { name: 'standalone release', exact: true }).first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/v0.42.5');
-  await expect(main.locator('a[href="https://github.com/microsoft/waza/releases/download/v0.42.5/checksums.txt"]').first())
-    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.5/checksums.txt');
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/tag/v0.42.9');
+  await expect(main.locator('a[href="https://github.com/microsoft/waza/releases/download/v0.42.9/checksums.txt"]').first())
+    .toHaveAttribute('href', 'https://github.com/microsoft/waza/releases/download/v0.42.9/checksums.txt');
+  await expect(main.locator('a[href*="/releases/download/v0.42.9/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.5/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.4/waza-"]')).toHaveCount(6);
   await expect(main.locator('a[href*="/releases/download/v0.42.3/waza-"]')).toHaveCount(6);
@@ -318,13 +320,13 @@ test('published v0.42.5 is current and verified historical downloads remain avai
   await expect(page).toHaveURL(/\/waza\/releases\/v0-42-1\/$/);
   await page.locator('main').getByRole('link', { name: 'release and download reference', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/reference\/releases\/$/);
-  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.5');
+  await expect(page.locator('main')).toContainText('Current published standalone release: v0.42.9');
 });
 
 test('historical v0.42.0 downloads retain their published release article', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.5');
+  await expect(main).toContainText('Current published standalone release: v0.42.9');
   await main.getByRole('link', { name: 'Waza v0.42.0: verifiable production integration', exact: true }).click();
   await expect(page).toHaveURL(/\/waza\/releases\/v0-42-0\/$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Waza v0.42.0: verifiable production integration');
@@ -338,7 +340,7 @@ test('historical v0.42.0 downloads retain their published release article', asyn
 test('current downloads retain the historical v0.41.0 publication record', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');
-  await expect(main).toContainText('Current published standalone release: v0.42.5');
+  await expect(main).toContainText('Current published standalone release: v0.42.9');
   const downloads = main.locator('a[href*="/releases/download/v0.42.0/waza-"]');
   await expect(downloads).toHaveCount(6);
   await main.getByRole('link', { name: 'Waza v0.41.0: recover durable work, keep the evidence', exact: true }).click();
@@ -367,7 +369,7 @@ test('beginner learning order and published release availability are visible', a
   for (const name of ['Concepts and Learning Path', 'Project Configuration', 'Statistical Fields']) {
     await expect(navigation.getByRole('link', { name, exact: true })).toBeVisible();
   }
-  await expect(page.locator('main')).toContainText('Published standalone v0.42.5');
+  await expect(page.locator('main')).toContainText('Published standalone v0.42.9');
   await expect(page.locator('main')).toContainText('no source build is required');
   await expect(page.locator('main')).toContainText('If you prefer to build from source');
   await expect(page.locator('main')).toContainText('expect exit 1');
