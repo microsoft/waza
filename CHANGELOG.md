@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -20,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Usage error telemetry schema 1.4 and taxonomy 1.2 define six `waza run`
   codes for failures after the spec loads: Copilot provider, start,
   authentication and session-creation failures, a failed `before_run` hook,
-  and an empty task selection. The contract is published for the collector;
-  no CLI sends these codes yet (#1256).
+  and an empty task selection. `waza run` classifies these causes from typed
+  errors, but emission stays off until the collector stores schema 1.4
+  (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
@@ -86,6 +92,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release Qualification runs that script, now including the metadata check and
   bounded notes, without publishing, so those failures stop before any version
   tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- A rerun of a failed `Release Extension` job reuses the extension tag that an
+  earlier attempt created at the same commit while no extension release
+  exists, instead of failing on the existing tag
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write

@@ -2,6 +2,7 @@
   "cmd/waza/cmd_coverage.go": {"walkers": "a5e46486eada5398111b890c07045ccc83b86e77f409093f07808fe61b9ac171"},
   "cmd/waza/cmd_init.go": {"walkers": "43841aaee59068e1525514dbd9ceb50a5c40ef1085a002a0474b4446b1181ddc"},
   "cmd/waza/cmd_migrate_test.go": {"walkers": "448c1087135ccd4245fbe9359694350b3cd1677886ae013673c03716e8437cae"},
+  "cmd/waza/cmd_registry_test.go": {"walkers": "319d3a92606cb8b7a5b56af92653d0830d21e1d55cf009db9609a304f94e07fc"},
   "cmd/waza/cmd_run_cache_outputs_test.go": {"walkers": "80db8c52c4d8c2c4a38f010a45e543528f7a6db0e4468c7d84f5b27e7d3432ba"},
   "cmd/waza/cmd_run_partial_test.go": {"walkers": "547b59a90105b598f20bb55b868850e5f8c084ad68d4134219ae8a3294ea09d7"},
   "cmd/waza/cmd_run_suggest.go": {"walkers": "9ee1dba4820144ce4d9beaf8255a5b6f97ed2e7f3e638a66165a553fec8a4a09"},
