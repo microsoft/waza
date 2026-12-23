@@ -19,13 +19,21 @@ const issue = (number, tags = [], extra = {}) => ({ number, title: `Issue ${numb
 const bot = { login: 'github-actions[bot]' };
 const context = (eventName, payload) => ({ repo: { owner: 'microsoft', repo: 'waza' }, actor: 'spboyer', runId: 7, eventName, payload });
 
-function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [], published = [] }) {
+function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [], published = [], closingPulls = {} }) {
   const writes = [];
   const get = n => issues.find(item => item.number === n);
   const log = (verb, data) => writes.push([verb, data]);
   const github = {
     paginate: (fn, input) => fn(input),
     request: async () => ({ data: approvals }),
+    graphql: async (query, repo) => {
+      assert.deepEqual(repo, { owner: 'microsoft', repo: 'waza' });
+      assert.match(query, /nodes \{ number state baseRefName baseRepository \{ nameWithOwner \}/);
+      return { repository: Object.fromEntries([...query.matchAll(/i(\d+): issue\(number: \1\)/g)].map(([, n]) => {
+        const nodes = closingPulls[n] ?? [];
+        return [`i${n}`, { number: Number(n), closedByPullRequestsReferences: { totalCount: nodes.length, nodes } }];
+      })) };
+    },
     rest: {
       repos: { listReleases: async () => published },
       actions: {
@@ -702,6 +710,19 @@ test('planner reports proposals dropped by evidence deferral without applying th
   assert.deepEqual(f.writes.map(([verb]) => verb), ['tracker']);
 });
 
+test('planner never promotes work already merged to main as agent:ready', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const target = issue(42, [...readyTags, 'release:v0.42.7'], { milestone });
+  const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: { nameWithOwner: 'microsoft/waza' } };
+  const f = fake({ issues: [target], milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: [merged] } });
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const ready = { ...keep(42), readiness: 'ready', dependencies: [], evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } };
+  await planRelease(f.github, run, fullPlan([ready], { releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  assert(!target.labels.some(l => l.name === 'agent:ready'));
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  assert.match(tracker.body, /^- Ready proposal #42: a closing pull request already merged to main\.$/m);
+});
+
 test('focused planner clears an unapplied entry from the old release tracker after an external move', async () => {
   const from = { number: 1, title: 'v0.42.6', state: 'open' };
   const to = { number: 2, title: 'v0.42.7', state: 'open' };
@@ -1035,6 +1056,49 @@ test('an open release prerequisite without agent:ready keeps the release not rea
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
 });
 
+test('release readiness counts only currently verified closing PRs merged into this repository’s main', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const updated_at = '2026-12-10T00:00:00Z';
+  const main = { nameWithOwner: 'microsoft/waza' };
+  const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: main };
+  const run = context('schedule', {});
+  for (const [name, pulls, extraLabels, body, verified, count, ready] of [
+    ['landed', [merged], [], '', true, 2, true],
+    ['landed, repo case differs', [{ ...merged, baseRepository: { nameWithOwner: 'Microsoft/Waza' } }], [], '', true, 2, true],
+    ['no closing PR', [], [], '', true, 1, false],
+    ['open PR', [{ ...merged, state: 'OPEN' }], [], '', true, 1, false],
+    ['other branch', [{ ...merged, baseRefName: 'develop' }], [], '', true, 1, false],
+    ['other repo', [{ ...merged, baseRepository: { nameWithOwner: 'other/waza' } }], [], '', true, 1, false],
+    ['unknown repo', [{ ...merged, baseRepository: null }], [], '', true, 1, false],
+    ['unverified', [merged], [], '', false, 1, false],
+    ['decision blocker', [merged], ['agent:needs-decision'], '', true, 1, false],
+    ['open prerequisite', [merged], [], 'Release prerequisite: verify registry publication.', true, 2, false],
+  ]) {
+    const member = (n, tags, extra) => issue(n, [...readyTags, 'release:v0.42.6', ...tags], { milestone, updated_at, ...extra });
+    const landed = member(42, extraLabels, { body, user: { login: 'spboyer' }, author_association: 'MEMBER' });
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [landed, member(43, ['agent:ready'])],
+      closingPulls: { 42: pulls } });
+    const plan = fullPlan([{ ...keep(42), linked_pr: pulls.length > 0, verified }, keep(43)],
+      { releases: [{ version: milestone.title, summary: 'Patch.' }] });
+    await planRelease(f.github, run, plan, true);
+    const tracker = f.issues.find(item => item.title === `Release ${milestone.title}`);
+    assert(!tracker.labels.some(l => l.name === 'release:ready'), `${name}: initial scope must settle`);
+    await planRelease(f.github, run, plan, true);
+    assert(tracker.body.includes(`Implementation (${count}/2 ready)`), name);
+    assert.equal(tracker.labels.some(l => l.name === 'release:ready'), ready, name);
+    assert(!landed.labels.some(l => l.name === 'agent:ready'), name);
+    if (ready) {
+      const focus = context('workflow_dispatch', { inputs: { issue_number: '43' } });
+      await planRelease(f.github, focus, fullPlan([keep(43)]), true);
+      assert(tracker.labels.some(l => l.name === 'release:ready'), 'carry unchanged verification');
+      landed.updated_at = '2026-12-10T01:00:00Z';
+      await planRelease(f.github, focus, fullPlan([keep(43)]), true);
+      assert(tracker.body.includes('Implementation (1/2 ready)'), 'do not carry stale verification');
+      assert(!tracker.labels.some(l => l.name === 'release:ready'));
+    }
+  }
+});
+
 test('focused digest bounds deep work independently of backlog size and fails closed on an invalid target', async () => {
   const { buildDigest } = require('./waza-planning.cjs');
   const now = new Date('2026-12-11T00:00:00Z');
@@ -1156,7 +1220,10 @@ test('digest pages every list to an empty page and withholds untrusted text', as
       const numbers = [...query.matchAll(/issue\(number: (\d+)\)/g)].map(match => Number(match[1]));
       graphPages.push(numbers);
       return { repository: Object.fromEntries(numbers.map(number => {
-        const nodes = number === 1 ? [{ number: 998, state: 'MERGED' }, { number: 600, state: 'OPEN' }] : [];
+        const nodes = number === 1 ? [
+          { number: 998, state: 'MERGED', baseRefName: 'main', baseRepository: { nameWithOwner: 'microsoft/waza' } },
+          { number: 600, state: 'OPEN', baseRefName: 'main', baseRepository: { nameWithOwner: 'microsoft/waza' } },
+        ] : [];
         return [`i${number}`, { number, closedByPullRequestsReferences: { totalCount: nodes.length, nodes } }];
       })) };
     },
@@ -1164,7 +1231,9 @@ test('digest pages every list to an empty page and withholds untrusted text', as
   const { summary, chunks } = await buildDigest(github, new Date('2026-12-11T00:00:00Z'));
   const issues = chunks.flat();
   assert.deepEqual(graphPages, [[1, 2, 3, 4, 5, 6, 7, 8]]);
-  assert.deepEqual(issues[0].linked_prs, [{ number: 998, state: 'MERGED' }, { number: 600, state: 'OPEN' }]);
+  assert.deepEqual(issues[0].linked_prs, [
+    { number: 998, state: 'MERGED', merged_to_main: true }, { number: 600, state: 'OPEN', merged_to_main: false },
+  ]);
   assert.deepEqual(issues.at(-1).linked_prs, []);
   assert.deepEqual(issues[1].linked_prs, []);
   assert(requests.some(([route, page]) => route.endsWith('/tags') && page === 2));

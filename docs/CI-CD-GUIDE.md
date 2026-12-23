@@ -957,8 +957,11 @@ preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
 Unreviewed issues are not verified `keep` entries and cannot grant or keep
 `release:ready`. A release tracker records each verified member with its
-`updated_at`, so verification survives rotation only while that issue is unchanged;
-every member also needs its live readiness labels. Closure candidates outside the
+`updated_at`, so verification survives rotation only while that issue is unchanged.
+With the same required labels and no blockers, a currently verified member can
+count without `agent:ready` if GitHub shows a closing PR merged into
+`microsoft/waza:main`. This does not add `agent:ready` to the issue or bypass
+open release prerequisites, and apply rejects a `ready` proposal for such landed work. Closure candidates outside the
 cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
@@ -2013,6 +2016,18 @@ waza run evals/my-skill/eval.yaml \
 ## Advanced Workflows
 
 ### Approval-Based Releases
+
+The [Release scope guard](../.github/workflows/release-scope-guard.yml)
+reopens issues closed as completed in a `vX.Y.Z` milestone until a non-draft
+GitHub release is published for that exact tag. A published prerelease for the
+exact tag counts; a tag alone or a draft does not. The guard leaves scope drops
+(`not_planned` and `duplicate`) and post-publication closeout untouched.
+Fixing PRs keep `Closes #N`. The guard reopens the issue without removing the
+merged closing PR link, so the planner can count the fix toward `release:ready`
+when that PR merged into `microsoft/waza:main`. Use `Refs #N` for trackers and
+for issues the PR only partly fixes. The guard handles delivered issue-close
+events; GitHub does not start it for closures made with another workflow's
+default `GITHUB_TOKEN`.
 
 ```yaml
 - name: Check score before release

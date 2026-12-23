@@ -198,7 +198,7 @@ function applicability(paths) {
         '.github/scripts/testdata/runner-runtime', '.github/scripts/testdata/native-bundle-probe', '.github/scripts/go_mod_download.sh'),
     tools: all || matches('.squad', '.github/skills', '.github/agents', '.github/PR_REQUIREMENTS.md', '.gitattributes',
       '.github/pr-feedback-taxonomy.json', '.github/release-published-assets.txt', '.github/scripts/fixtures/release-published') ||
-      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof|release_published|preceding_published_release)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
+      paths.some((file) => /^\.github\/scripts\/(?:ralph|squad|waza-(?:planning|watchdog|ci-coach|automation-report)|pr-feedback-reflection|regression_proof|release-scope-guard|release_published|preceding_published_release)[^/]*\.(?:cjs|mjs|sh)$/.test(file)),
     runtime: all || modules || matches('.gitattributes', ...runtimeInputs),
   };
 }
