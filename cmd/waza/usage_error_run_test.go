@@ -65,9 +65,10 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("aggregate", missing, true))
 }
 
-// Taxonomy 1.1 stays off by default; with it on, a waza run spec failure is
-// sent as schema 1.3 without changing output or exit status.
-func TestUsageTelemetry_RunSpecErrorsUseSchema13OnlyWhenEnabled(t *testing.T) {
+// Taxonomy 1.1 ships on: a waza run spec failure is sent as schema 1.3
+// without changing output or exit status. With the gate off it keeps the
+// unchanged 1.0 event.
+func TestUsageTelemetry_RunSpecErrorsUseSchema13(t *testing.T) {
 	isolateUsageTelemetry(t)
 	collector := newUsageCollector(t)
 	dir := t.TempDir()
@@ -95,14 +96,16 @@ func TestUsageTelemetry_RunSpecErrorsUseSchema13OnlyWhenEnabled(t *testing.T) {
 			restore := usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)
 			defer restore()
 
-			shipped := invokeCLI(t, args...)
-			assert.Equal(t, off, shipped)
+			inert := func() invocation {
+				defer usagetelemetry.OverrideErrorTaxonomy11ForTesting(false)()
+				return invokeCLI(t, args...)
+			}()
+			assert.Equal(t, off, inert)
 			for _, event := range collector.take() {
-				assert.Equal(t, "1.0", event["schema_version"], "taxonomy 1.1 is inert by default")
+				assert.Equal(t, "1.0", event["schema_version"], "taxonomy 1.1 is inert when its gate is off")
 				assert.NotContains(t, event, "error_code")
 			}
 
-			defer usagetelemetry.OverrideErrorTaxonomy11ForTesting(true)()
 			on := invokeCLI(t, args...)
 			assert.Equal(t, off, on)
 			assert.NotEqual(t, ExitSuccess, on.code)

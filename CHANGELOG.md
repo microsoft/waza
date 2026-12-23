@@ -48,6 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
+### Changed
+
+- `waza run` sends its four taxonomy 1.1 input codes (`run_spec_not_found`,
+  `run_spec_invalid`, `run_module_offline_unavailable`,
+  `run_program_grader_untrusted`) as schema 1.3 events now that the collector
+  validates and stores schema 1.3. Consent, opt-out, offline and CI rules are
+  unchanged (#1256).
+
 ### Fixed
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).

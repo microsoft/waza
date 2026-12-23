@@ -82,10 +82,10 @@ const SourceRunnerRun ErrorSource = "runner run"
 // still decide whether any event is sent; this only adds the typed fields.
 var errorCollectionOn = true
 
-// errorTaxonomy11On gates schema 1.3 emission. It stays off until the
-// collector validates and stores schema 1.3 (#1256); until then taxonomy 1.1
-// causes keep the unchanged 1.0 event.
-var errorTaxonomy11On = false
+// errorTaxonomy11On gates schema 1.3 emission. The collector validates and
+// stores schema 1.3 (#1256). With it off, taxonomy 1.1 causes keep the
+// unchanged 1.0 event.
+var errorTaxonomy11On = true
 
 // errorTaxonomy12On gates schema 1.4 emission. It stays off until the
 // collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2

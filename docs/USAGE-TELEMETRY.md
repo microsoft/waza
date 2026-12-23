@@ -212,7 +212,7 @@ and project opt-outs stop sending but leave an existing ID in place;
 groups snapshot that triage reads (below) drops identifiers and omits groups
 with fewer than five occurrences.
 
-### Taxonomy 1.1 (accepted, not yet emitted)
+### Taxonomy 1.1
 
 Schema 1.3, [`schemas/usage-error-telemetry-1.3.schema.json`](../schemas/usage-error-telemetry-1.3.schema.json),
 defines four `waza run` input codes from
@@ -222,10 +222,10 @@ defines four `waza run` input codes from
 `command: "run"` and `taxonomy_version: "1.1"`; no spec path, module reference
 or message is sent. The taxonomy 1.0 codes stay on schema 1.2, so existing
 groups do not split. The CLI classifies these causes only from typed errors at
-the spec-load and registry boundaries, never from text, and ships with 1.3
-emission disabled. A spec whose referenced schema or file cannot be loaded is
-not counted as `run_spec_invalid`. The collector must validate
-and store it first ([#1256](https://github.com/microsoft/waza/issues/1256)).
+the spec-load and registry boundaries, never from text. A spec whose
+referenced schema or file cannot be loaded is not counted as
+`run_spec_invalid`. The collector validates and stores schema 1.3 before
+ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)).
 
 ### Taxonomy 1.2 (classified, not yet emitted)
 
