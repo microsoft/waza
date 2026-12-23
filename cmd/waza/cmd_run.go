@@ -777,7 +777,7 @@ func runCompatibilityIfRequested(cmd *cobra.Command, args []string) (bool, error
 		return false, validateIsolationReportDestinationBeforeSetup(args)
 	}
 	if resolvedWorkspaceRoot != "" && !cmd.Flags().Changed("workspace-root") {
-		return true, fmt.Errorf("runner compatibility cannot preserve %s; remove --runner-compat or unset %s", workspaceRootEnv, workspaceRootEnv)
+		return true, runOptionError(fmt.Errorf("runner compatibility cannot preserve %s; remove --runner-compat or unset %s", workspaceRootEnv, workspaceRootEnv))
 	}
 	return true, runLocalCompatibility(cmd, args, runnerunit.NewService(nil))
 }
@@ -986,7 +986,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 			// Use buildOutputPath for consistency (multiSkill=false for single-skill context)
 			perModelPath := buildOutputPath(base, ext, "", mr.modelID, false, true)
 			if err := saveRunOutcome(mr.outcome, perModelPath); err != nil {
-				abort := newRunAbortError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err),
+				abort := newRunAbortError(resultWriteError(fmt.Errorf("failed to save output for model %s: %w", mr.modelID, err)),
 					selectionEvalName, mr.modelID, nil)
 				abort.currentFinalized = true
 				recordRunAbort(abort)
@@ -1218,7 +1218,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	}
 	if partialPath != "" {
 		runnerOpts = append(runnerOpts, orchestration.WithPartialOutcomeWriter(func(outcome *models.EvaluationOutcome) error {
-			return saveRunOutcome(outcome, partialPath)
+			return resultWriteError(saveRunOutcome(outcome, partialPath))
 		}))
 	}
 	if resultCache != nil {
@@ -1546,7 +1546,7 @@ func composeBaselineRunError(ctx context.Context, outcome *models.EvaluationOutc
 		resultPath = buildOutputPath(strings.TrimSuffix(outputPath, ext), ext, "", modelID, false, true)
 	}
 	if saveErr := saveRunOutcome(outcome, resultPath); saveErr != nil {
-		saveFailure := fmt.Errorf("failed to save output: %w", saveErr)
+		saveFailure := resultWriteError(fmt.Errorf("failed to save output: %w", saveErr))
 		if baselineCompleted {
 			return &finalizedOutcomeError{err: errors.Join(benchmarkErr, saveFailure)}
 		}
@@ -2715,7 +2715,7 @@ func writeInvocationReports(stdout, stderr io.Writer, paths []string, report *re
 	for _, path := range uniqueStrings(paths) {
 		if err := reporting.WriteJUnitXMLReport(report, path); err != nil {
 			_, _ = fmt.Fprintf(stderr, "Warning: JUnit XML destination %s is unusable and may be stale or truncated after the failed write: %v\n", path, err)
-			writeErr = errors.Join(writeErr, fmt.Errorf("failed to write JUnit XML %s: %w", path, err))
+			writeErr = errors.Join(writeErr, resultWriteError(fmt.Errorf("failed to write JUnit XML %s: %w", path, err)))
 			continue
 		}
 		_, _ = fmt.Fprintf(stdout, "JUnit XML saved to: %s\n", path)
@@ -3058,7 +3058,7 @@ func initializeRunTelemetry(cmd *cobra.Command) (*telemetry.Provider, error) {
 	}
 	headers, err := telemetry.ParseHeaders(otelHeaders)
 	if err != nil {
-		return nil, fmt.Errorf("--otel-headers: %w", err)
+		return nil, runOptionError(fmt.Errorf("--otel-headers: %w", err))
 	}
 	provider, err := telemetry.New(cmd.Context(), telemetry.Config{
 		Exporter:        telemetry.ExporterKind(otelExporter),

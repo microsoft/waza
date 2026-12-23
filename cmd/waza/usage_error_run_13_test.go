@@ -24,11 +24,14 @@ func TestUsageTelemetry_RunInputErrorsUseSchema15OnlyWhenEnabled(t *testing.T) {
 		dir         string
 		code, stage string
 	}{
-		"duplicate model":   {[]string{spec, "--model", "m-secret", "--model", "m-secret"}, "", "run_duplicate_model", "input"},
-		"conflicting flags": {[]string{spec, "--output", "secret.json", "--output-dir", "secret"}, "", "run_invalid_options", "input"},
-		"bad reporter":      {[]string{spec, "--reporter", "secret"}, "", "run_invalid_options", "input"},
-		"empty discovery":   {[]string{"--discover", empty}, "", "run_discovery_empty", "input"},
-		"no workspace eval": {nil, empty, "run_workspace_no_eval", "input"},
+		"duplicate model":    {[]string{spec, "--model", "m-secret", "--model", "m-secret"}, "", "run_duplicate_model", "input"},
+		"conflicting flags":  {[]string{spec, "--output", "secret.json", "--output-dir", "secret"}, "", "run_invalid_options", "input"},
+		"bad reporter":       {[]string{spec, "--reporter", "secret"}, "", "run_invalid_options", "input"},
+		"empty discovery":    {[]string{"--discover", empty}, "", "run_discovery_empty", "input"},
+		"runner-compat flag": {[]string{"--runner-compat", "--trials", "2", spec}, "", "run_invalid_options", "input"},
+		"harbor-only flag":   {[]string{spec, "--agent", "secret-agent"}, "", "run_invalid_options", "input"},
+		"otel headers":       {[]string{spec, "--otel-exporter", "otlp", "--otel-headers", "secret"}, "", "run_invalid_options", "input"},
+		"no workspace eval":  {nil, empty, "run_workspace_no_eval", "input"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.dir != "" {

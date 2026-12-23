@@ -68,6 +68,7 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"output dir missing":       {resultWriteError(&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist}), usagetelemetry.ErrorRunOutputWriteFailed},
 		"output other io":          {resultWriteError(errors.New("no space left on device")), usagetelemetry.NoErrorCode},
 		"output denied canceled":   {errors.Join(resultWriteError(fs.ErrPermission), context.Canceled), usagetelemetry.NoErrorCode},
+		"partial write denied":     {&BenchmarkError{Message: "m", Cause: errors.Join(resultWriteError(fs.ErrPermission), resultWriteError(fs.ErrPermission))}, usagetelemetry.ErrorRunOutputWriteFailed},
 		"option and output":        {errors.Join(runOptionError(errors.New("x")), resultWriteError(fs.ErrPermission)), usagetelemetry.NoErrorCode}} {
 		assert.Equal(t, tc.want, classifyRunError(tc.err), name)
 	}
