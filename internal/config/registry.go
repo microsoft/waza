@@ -1,7 +1,8 @@
 package config
 
-// DefaultPublicRegistryURL is the built-in public registry index source.
-const DefaultPublicRegistryURL = "https://github.com/waza-evals"
+// DefaultPublicRegistryURL is a reserved, non-fetchable placeholder for the
+// built-in public registry index source until a real index is published (#1202).
+const DefaultPublicRegistryURL = "https://example.com/waza-registry"
 
 // RegistrySource describes one configured registry index source used for
 // discovery. Resolver/package content remains canonical outside the index.

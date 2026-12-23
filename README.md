@@ -368,8 +368,9 @@ waza suggest skills/my-skill --dry-run
 waza suggest skills/my-skill --apply
 
 # Discover shared registry graders and add one to an eval
+# (example.com/acme/fact is a placeholder: replace it with a published module's host/owner/repo)
 waza registry search factual --kind grader
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
+waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
 
 # Verify eval coverage against SKILL.md requirements
 waza spec verify skills/my-skill evals/my-skill/eval.yaml
@@ -1101,8 +1102,10 @@ Resolve remote grader refs and write `waza.lock`. When passed an eval file, `waz
 
 ```bash
 waza get eval.yaml
-waza get github.com/waza-evals/fact#factuality@v1.0.0
+waza get example.com/acme/fact#factuality@v1.0.0
 ```
+
+`example.com/acme/fact` is a placeholder used throughout these docs; replace it with the `host/owner/repo` of a published module that contains a `waza.registry.yaml`. If git reports that the repository does not exist, Waza fails with `registry module <host/owner/repo> was not found at <url>` and suggests `git ls-remote <url>` to check the ref and your access.
 
 **Exit Codes**
 
@@ -1457,9 +1460,9 @@ Clear cached evaluation results to force re-execution. `waza cache clear` valida
 
 ### `waza registry search <query>`
 
-Search configured registry indexes for reusable graders, eval bundles, and datasets. The default public registry source is `https://github.com/waza-evals`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
+Search configured registry indexes for reusable graders, eval bundles, and datasets. No public registry index is published yet (#1202), so the default `public` source is the reserved placeholder `https://example.com/waza-registry`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
 
-Registry search currently returns bundled sample metadata while live index integration is pending.
+Registry search currently returns bundled placeholder entries on the reserved `example.com` host, with zero stars. They are not published and will not resolve; the command prints a note to stderr in both table and JSON formats.
 
 | Flag | Description |
 |------|-------------|
@@ -2307,7 +2310,7 @@ mcp_mocks:
               issues: []
 
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     weight: 2.0
     config:
