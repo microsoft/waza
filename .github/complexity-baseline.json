@@ -424,7 +424,7 @@
     {
       "file": ".github/scripts/release_publication_test.go",
       "function": "TestReleaseExtensionPublicationBoundary",
-      "complexity": 28
+      "complexity": 24
     },
     {
       "file": ".github/scripts/release_publication_test.go",

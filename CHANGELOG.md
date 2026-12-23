@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release Qualification runs that script, now including the metadata check and
   bounded notes, without publishing, so those failures stop before any version
   tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- A rerun of a failed `Release Extension` job reuses the extension tag that an
+  earlier attempt created at the same commit while no extension release
+  exists, instead of failing on the existing tag
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write

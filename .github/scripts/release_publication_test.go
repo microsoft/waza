@@ -17,6 +17,9 @@ import (
 // and Release Qualification share.
 const extensionPrepareCommand = `bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "` + extensionReleaseNotes + `"`
 
+// extensionTagCommand creates the extension tag, or reuses an unreleased one at the same source.
+const extensionTagCommand = `bash .github/scripts/extension_tag.sh "$VERSION" "$SOURCE_SHA"`
+
 var extensionKitCommand = regexp.MustCompile(`azd (config set alpha\.extensions|extension install|x (build|pack|version))\b`)
 
 func validateExtensionPrepare(job releaseJob, steps map[string]releaseStep) error {
@@ -146,13 +149,10 @@ func validateExtensionTail(job releaseJob) error {
 	if err := validateExtensionPrepare(job, steps); err != nil {
 		return err
 	}
+	if steps["Create or reuse exact extension tag"].Run != extensionTagCommand {
+		return fmt.Errorf("the extension tag must come from %s", extensionTagCommand)
+	}
 	contracts := map[string][]string{
-		"Create exact extension tag exclusively": {
-			`extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"`,
-			`created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs"`,
-			`-f "ref=refs/tags/$extension_tag" -f "sha=$GITHUB_SHA" --jq '.object.sha')" || {`,
-			`test "$created_sha" = "$GITHUB_SHA"`,
-		},
 		"Require package-only extension release": {
 			`asset_names="$(gh release view "azd-ext-microsoft-azd-waza_${VERSION}"`,
 			`--repo "${{ github.repository }}" --json assets --jq '.assets[].name')"`,
@@ -497,27 +497,46 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	}
 	job := workflow.Jobs["release-extension"]
 	steps := releaseSteps(job)
-	names := []string{"Create exact extension tag exclusively", "Release Extension",
+	names := []string{"Create or reuse exact extension tag", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance"}
+	tagScript, err := filepath.Abs("extension_tag.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The quoted variable keeps checkout paths with spaces as one argument.
+	local := strings.NewReplacer("${{ github.repository }}", "microsoft/waza", ".github/scripts/extension_tag.sh", `"$EXTENSION_TAG_SCRIPT"`)
 	var script strings.Builder
 	for _, name := range names {
-		script.WriteString(strings.ReplaceAll(steps[name].Run, "${{ github.repository }}", "microsoft/waza"))
+		script.WriteString(local.Replace(steps[name].Run))
 		script.WriteByte('\n')
 	}
-	for _, state := range []string{"valid", "existing", "existing-same", "concurrent", "tag-error", "tag-output-error",
+	for _, state := range []string{"valid", "existing", "existing-same", "existing-same-released", "concurrent", "tag-error", "tag-output-error",
 		"sidecar-before-publish", "empty-inventory", "inventory-output-error", "registry-error", "sidecar-error"} {
 		t.Run(state, func(t *testing.T) {
 			dir, remote, source, other := publicationRepository(t)
 			ref := "refs/tags/azd-ext-microsoft-azd-waza_1.2.3"
-			if state == "existing" || state == "existing-same" {
-				target := other
-				if state == "existing-same" {
-					target = source
-				}
-				publicationGit(t, dir, "--git-dir="+remote, "update-ref", ref, target)
+			published := state == "valid" || state == "existing-same" || state == "tag-output-error"
+			tagTarget := map[string]string{"valid": source, "existing": other, "existing-same": source,
+				"existing-same-released": source, "concurrent": other, "tag-output-error": source}[state]
+			if strings.HasPrefix(state, "existing") {
+				publicationGit(t, dir, "--git-dir="+remote, "update-ref", ref, tagTarget)
 			}
 			wrappers := `
 gh() {
+  case "$1 $2" in
+    "api repos/microsoft/waza/git/ref/tags/azd-ext-microsoft-azd-waza_1.2.3")
+      local target
+      target="$(git --git-dir="$REMOTE" rev-parse -q --verify refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" ||
+        { echo 'gh: Not Found (HTTP 404)' >&2; return 1; }
+      printf 'commit %s\n' "$target"
+      return
+      ;;
+    "api repos/microsoft/waza/releases/tags/azd-ext-microsoft-azd-waza_1.2.3")
+      if [ "$STATE" = existing-same-released ]; then printf '{}\n'; return; fi
+      echo 'gh: Not Found (HTTP 404)' >&2
+      return 1
+      ;;
+  esac
   if [ "$1" = api ]; then
     local ref='' sha=''
     for arg in "$@"; do
@@ -545,6 +564,7 @@ gh() {
   if [ "$STATE" = sidecar-error ]; then return 73; fi
   printf sidecar > sidecar-published
 }
+export -f gh
 azd() {
   test "$1" = x
   case "$2" in
@@ -570,36 +590,31 @@ azd() {
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
 			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "RUNNER_TEMP="+t.TempDir(),
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state)
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state, "SOURCE_SHA="+source, "GITHUB_REPOSITORY=microsoft/waza",
+				"EXTENSION_TAG_SCRIPT="+filepath.ToSlash(tagScript))
 			output, err := cmd.CombinedOutput()
-			if (err == nil) != (state == "valid") {
+			if (err == nil) != published {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)
 			}
 			for _, marker := range []string{"package-released", "registry-published", "sidecar-published"} {
-				want := state == "valid"
+				want := published
 				switch marker {
 				case "package-released":
-					want = state == "valid" || state == "sidecar-before-publish" || state == "empty-inventory" ||
+					want = published || state == "sidecar-before-publish" || state == "empty-inventory" ||
 						state == "inventory-output-error" || state == "registry-error" || state == "sidecar-error"
 				case "registry-published":
-					want = state == "valid" || state == "sidecar-error"
+					want = published || state == "sidecar-error"
 				}
 				_, statErr := os.Stat(filepath.Join(dir, marker))
 				if want && statErr != nil || !want && !os.IsNotExist(statErr) {
 					t.Fatalf("%s reached incorrectly for %s: %v", marker, state, statErr)
 				}
 			}
-			if state == "existing" || state == "concurrent" || state == "existing-same" {
-				want := other
-				if state == "existing-same" {
-					want = source
-				}
-				if got := publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref); got != want {
-					t.Fatalf("competing tag changed: %s != %s", got, want)
-				}
+			if tagTarget == "" {
+				return
 			}
-			if state == "valid" && publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref) != source {
-				t.Fatal("extension tag followed moving default instead of validated source")
+			if got := publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref); got != tagTarget {
+				t.Fatalf("extension tag for %s is %s, want %s; tags are created only at the validated source and never replaced", state, got, tagTarget)
 			}
 		})
 	}
