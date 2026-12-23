@@ -7,19 +7,13 @@ import (
 	"strings"
 )
 
+const localComplexityBase = "refs/remotes/origin/main"
+
 func CheckBase(root string, baseline Baseline) error {
-	base := os.Getenv("WAZA_COMPLEXITY_BASE")
-	if base == "" {
-		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
-			return fmt.Errorf("CI complexity guard requires the authoritative WAZA_COMPLEXITY_BASE commit")
-		}
-		base = "refs/remotes/origin/main"
-	}
-	sha, err := gitOutput(root, "rev-parse", "--verify", base+"^{commit}")
+	sha, err := resolveBase(root)
 	if err != nil {
-		return fmt.Errorf("resolve expected complexity base %q: %w", base, err)
+		return err
 	}
-	sha = strings.TrimSpace(sha)
 	tree, err := gitOutput(root, "ls-tree", "--name-only", sha, "--", BaselinePath)
 	if err != nil {
 		return fmt.Errorf("inspect complexity base %s: %w", sha, err)
@@ -36,6 +30,26 @@ func CheckBase(root string, baseline Baseline) error {
 		return fmt.Errorf("invalid complexity baseline at base %s: %w", sha, err)
 	}
 	return CheckGrowth(baseline, previous)
+}
+
+func resolveBase(root string) (string, error) {
+	if base := os.Getenv("WAZA_COMPLEXITY_BASE"); base != "" {
+		sha, err := gitOutput(root, "rev-parse", "--verify", base+"^{commit}")
+		if err != nil {
+			return "", fmt.Errorf("resolve expected complexity base %q: %w", base, err)
+		}
+		return strings.TrimSpace(sha), nil
+	}
+	if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		return "", fmt.Errorf("CI complexity guard requires the authoritative WAZA_COMPLEXITY_BASE commit")
+	}
+	// The working tree carries the baseline from where the branch forked, so a
+	// later main shrink must not count as growth by an untouched branch.
+	sha, err := gitOutput(root, "merge-base", "HEAD", localComplexityBase)
+	if err != nil {
+		return "", fmt.Errorf("resolve local complexity base (merge base of HEAD and %s): %w", localComplexityBase, err)
+	}
+	return strings.TrimSpace(sha), nil
 }
 
 func checkBootstrap(sha string) error {

@@ -56,6 +56,71 @@ func TestGitBaseGuard(t *testing.T) {
 	}
 }
 
+func TestLocalBaseUsesMergeBase(t *testing.T) {
+	existing := Entry{"example.go", "Existing", 18}
+	for _, tc := range []struct {
+		name      string
+		mainLater []Entry
+	}{
+		{"main-lowered-entry", []Entry{{"example.go", "Existing", 16}}},
+		{"main-removed-entry", []Entry{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := branchBehindMain(t, []Entry{existing}, tc.mainLater)
+			if err := CheckBase(root, Snapshot([]Entry{existing})); err != nil {
+				t.Fatalf("untouched branch charged for main's later baseline change: %v", err)
+			}
+			if err := CheckBase(root, Snapshot([]Entry{{"example.go", "Existing", 19}})); err == nil {
+				t.Fatal("local baseline increase admitted")
+			}
+			if err := CheckBase(root, Snapshot([]Entry{existing, {"example.go", "New", 16}})); err == nil {
+				t.Fatal("local baseline addition admitted")
+			}
+			if _, err := gitOutput(root, "update-ref", "-d", "refs/remotes/origin/main"); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckBase(root, Snapshot([]Entry{existing})); err == nil {
+				t.Fatal("missing local origin/main admitted")
+			}
+		})
+	}
+}
+
+// branchBehindMain checks out a branch cut from a commit recording branchPoint,
+// while origin/main has a later commit recording mainLater.
+func branchBehindMain(t *testing.T, branchPoint, mainLater []Entry) string {
+	t.Helper()
+	root := fixtureDirectory(t)
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := gitOutput(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitBaseline := func(entries []Entry, message string) {
+		t.Helper()
+		data, err := json.Marshal(Snapshot(entries))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixture(t, root, filepath.FromSlash(BaselinePath), string(data))
+		git("add", "--", BaselinePath)
+		git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+	}
+	git("init", "--quiet", "--initial-branch=main")
+	git("config", "user.name", "Shayne Boyer")
+	git("config", "user.email", "7681382+spboyer@users.noreply.github.com")
+	commitBaseline(branchPoint, "test: baseline at branch point")
+	git("branch", "feature")
+	commitBaseline(mainLater, "test: main changes baseline after branch point")
+	git("update-ref", "refs/remotes/origin/main", "HEAD")
+	git("checkout", "--quiet", "feature")
+	t.Setenv("WAZA_COMPLEXITY_BASE", "")
+	t.Setenv("CI", "")
+	t.Setenv("GITHUB_ACTIONS", "")
+	return root
+}
+
 func TestExplicitBootstrap(t *testing.T) {
 	if err := checkBootstrap(BootstrapBase); err != nil {
 		t.Fatalf("explicit reviewed bootstrap: %v", err)
