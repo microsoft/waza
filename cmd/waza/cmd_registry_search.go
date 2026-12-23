@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	wazaconfig "github.com/microsoft/waza/internal/config"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/spf13/cobra"
 )
 
@@ -57,7 +58,7 @@ func runRegistrySearch(cmd *cobra.Command, query string, opts registrySearchOpti
 		return fmt.Errorf("invalid --format %q: expected table or json", opts.format)
 	}
 
-	cfg, err := loadProjectConfig(".")
+	cfg, err := projectconfig.Load(".")
 	if err != nil {
 		return err
 	}

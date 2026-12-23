@@ -236,6 +236,8 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 	isTTY := term.IsTerminal(int(os.Stdin.Fd()))
 	absDir := absOrDefault(dir)
 
+	fmt.Fprintf(out, "🔧 Initializing waza project: %s\n", projectName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+
 	wazaConfigPath := filepath.Join(absDir, ".waza.yaml")
 	_, wazaStatErr := os.Stat(wazaConfigPath)
 	if wazaStatErr != nil && !errors.Is(wazaStatErr, fs.ErrNotExist) {
@@ -259,21 +261,21 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 
 	// If .waza.yaml exists, read engine/model from it so scaffolded evals
 	// match the project's actual config instead of hardcoded defaults.
+	var configErr error
 	if !needConfigPrompt {
-		cfg, err := loadProjectConfig(absDir)
-		if err != nil {
-			return err
+		if cfg, err := projectconfig.Load(absDir); err == nil {
+			engine = cfg.Defaults.Engine
+			model = cfg.Defaults.Model
+			skillsPath = cfg.Paths.Skills
+			evalsPath = cfg.Paths.Evals
+			resultsPath = cfg.Paths.Results
+			files = cfg.Files
+			configuredSkills, configuredEvals = cfg.Paths.Skills, cfg.Paths.Evals
+			hasConfiguredPaths = true
+		} else {
+			configErr = err
 		}
-		engine = cfg.Defaults.Engine
-		model = cfg.Defaults.Model
-		skillsPath = cfg.Paths.Skills
-		evalsPath = cfg.Paths.Evals
-		resultsPath = cfg.Paths.Results
-		files = cfg.Files
-		configuredSkills, configuredEvals = cfg.Paths.Skills, cfg.Paths.Evals
-		hasConfiguredPaths = true
 	}
-	fmt.Fprintf(out, "🔧 Initializing waza project: %s\n", projectName) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
 
 	workflowPath := filepath.Join(absDir, ".github", "workflows", "eval.yml")
 	_, workflowStatErr := os.Lstat(workflowPath)
@@ -281,6 +283,9 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 		return fmt.Errorf("checking generated workflow %s: %w", workflowPath, workflowStatErr)
 	}
 	needWorkflow := errors.Is(workflowStatErr, fs.ErrNotExist)
+	if needWorkflow && configErr != nil {
+		return fmt.Errorf("loading existing project configuration: %w", configErr)
+	}
 	useConfiguredWorkflowPaths := needWorkflow && hasConfiguredPaths
 
 	// --- Path resolution: CLI flags > detected paths > config defaults ---

@@ -63,15 +63,8 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	t.Chdir(t.TempDir())
 	config := "defaults:\n  unexpected: secret-marker\n"
 	writeProjectConfigTestFile(t, ".waza.yaml", config)
-	writeProjectConfigTestFile(t, "SKILL.md", "# Test")
 	const diagnostic = `.waza.yaml line 2: unknown key "unexpected"`
-	workflow := filepath.Join(".github", "workflows", "eval.yml")
-	writeProjectConfigTestFile(t, workflow, "existing workflow")
-	for _, args := range [][]string{
-		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."},
-		{"registry", "search", "test"}, {"quality", "SKILL.md", "--format", "invalid"},
-		{"adversarial", "--list-packs"}, {"init", "--no-skill"},
-	} {
+	for _, args := range [][]string{{"results", "list"}, {"results", "compare", "first", "second"}} {
 		assertProjectConfigCLIError(t, diagnostic, args...)
 	}
 	var compatErr bytes.Buffer
@@ -79,15 +72,9 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	require.Equal(t, ExitError, reportExit(&compatErr, err))
 	require.Contains(t, compatErr.String(), "cannot preserve ambient .waza.yaml")
 	require.NotContains(t, compatErr.String(), "secret-marker")
-	_, _, err = execute(&bytes.Buffer{}, []string{"--no-update-check", "quality", "SKILL.md", "--format", "invalid", "--model", "fixed"})
-	require.ErrorContains(t, err, `invalid format "invalid"`)
-	_, _, err = execute(&bytes.Buffer{}, []string{"--no-update-check", "adversarial", "--list-packs", "--model", "fixed"})
+	got, err := os.ReadFile(".waza.yaml")
 	require.NoError(t, err)
-	for path, want := range map[string]string{".waza.yaml": config, workflow: "existing workflow"} {
-		got, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, want, string(got))
-	}
+	require.Equal(t, config, string(got))
 }
 
 func assertProjectConfigCLIError(t *testing.T, diagnostic string, args ...string) {

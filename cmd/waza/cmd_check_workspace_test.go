@@ -239,7 +239,7 @@ func TestCheckReadiness_InvalidTargetConfig(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: my-skill\ndescription: Target skill.\n---\n# Body\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("unknown_field: true\n"), 0o644))
 	_, err := checkReadiness(dir, nil)
-	require.ErrorContains(t, err, `.waza.yaml line 1: unknown key "unknown_field"`)
+	require.ErrorContains(t, err, "finding evaluation suite")
 }
 
 func TestCheckCommand_ExplicitCompiledSkillPath(t *testing.T) {

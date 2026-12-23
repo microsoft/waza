@@ -574,7 +574,7 @@
     {
       "file": "cmd/waza/cmd_init.go",
       "function": "initCommandE",
-      "complexity": 93
+      "complexity": 95
     },
     {
       "file": "cmd/waza/cmd_init_ci_test.go",

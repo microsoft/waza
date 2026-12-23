@@ -417,28 +417,32 @@ func padRight(s string, width int) string {
 }
 
 func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readinessReport, error) {
+	report := &readinessReport{}
+
+	// 1. Check for SKILL.md
 	skillPath := filepath.Join(skillDir, "SKILL.md")
-	data, err := os.ReadFile(skillPath)
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(skillPath); errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
+	} else if err != nil {
+		return nil, fmt.Errorf("checking SKILL.md: %w", err)
 	}
+	report.skillPath = skillPath
+
+	// 2. Load and parse SKILL.md
+	data, err := os.ReadFile(skillPath)
 	if err != nil {
 		return nil, fmt.Errorf("reading SKILL.md: %w", err)
-	}
-	cfg, err := loadProjectConfig(skillDir)
-	if err != nil {
-		return nil, err
 	}
 	var sk skill.Skill
 	if err := sk.UnmarshalText(data); err != nil {
 		return nil, fmt.Errorf("parsing SKILL.md: %w", err)
 	}
 	sk.Path = skillPath
-	report := &readinessReport{skillPath: skillPath, skillName: sk.Frontmatter.Name}
+	report.skillName = sk.Frontmatter.Name
 
 	// 3. Run compliance scoring
-	tokenLimit := resolveSkillTokenLimit(skillDir, cfg.Tokens)
-	warnThreshold := cfg.Tokens.WarningThreshold
+	tokenLimit := resolveSkillTokenLimit(skillDir)
+	warnThreshold := resolveWarningThreshold(skillDir)
 	complianceData, err := (&checks.ComplianceScoreChecker{TokenLimit: tokenLimit, WarningThreshold: warnThreshold}).Score(sk)
 	if err != nil {
 		return nil, err
@@ -526,14 +530,14 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 // (primary) or .token-limits.json (fallback) and returns the resolved
 // limit for SKILL.md.
 // Falls back to 0 (which lets TokenBudgetChecker use scoring.TokenSoftLimit).
-func resolveSkillTokenLimit(startDir string, tokens projectconfig.TokensConfig) int {
+func resolveSkillTokenLimit(startDir string) int {
 	// Try project config first (.waza.yaml tokens.limits section)
-	if tokens.Limits != nil {
-		defaults := tokens.Limits.Defaults
+	if cfg, err := projectconfig.Load(startDir); err == nil && cfg.Tokens.Limits != nil {
+		defaults := cfg.Tokens.Limits.Defaults
 		if defaults == nil {
 			defaults = make(map[string]int)
 		}
-		overrides := tokens.Limits.Overrides
+		overrides := cfg.Tokens.Limits.Overrides
 		if overrides == nil {
 			overrides = make(map[string]int)
 		}
@@ -563,6 +567,16 @@ func resolveSkillTokenLimit(startDir string, tokens projectconfig.TokensConfig) 
 	}
 
 	return 0 // fall back to TokenBudgetChecker default (scoring.TokenSoftLimit)
+}
+
+// resolveWarningThreshold returns the configured token warning threshold
+// from .waza.yaml. Returns 0 if not configured.
+func resolveWarningThreshold(startDir string) int {
+	cfg, err := projectconfig.Load(startDir)
+	if err != nil {
+		return 0
+	}
+	return cfg.Tokens.WarningThreshold
 }
 
 // outputCheckReport dispatches to text or JSON output.
