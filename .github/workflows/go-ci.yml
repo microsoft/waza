@@ -3,10 +3,11 @@ name: Go Build and Test
 on:
   push:
     branches: [ main, develop, dev, insider ]
-  # Base retargets rerun validation. Body and title edits skip validation and
-  # re-report the required checks of the latest validation run on the same head.
+  # Base retargets and adding ci:full-suite rerun validation. Body and title
+  # edits and other labels skip validation and re-report the required checks of
+  # the latest validation run on the same head.
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled]
   # Queued groups always run the full tier and report every required check.
   merge_group:
     types: [checks_requested]
@@ -23,13 +24,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') }}
 
 jobs:
   fixture-eol:
     name: Fixture checkout bytes
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,20 +43,20 @@ jobs:
       - run: python3 .github/scripts/check-fixture-eol-test.py
 
   pr-scope:
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     uses: ./.github/workflows/pr-completeness-plan.yml
     with:
       tier: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'fast' || 'full' }}
 
   native-test-shards:
-    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-native-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
       pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   linux-remaining-shards:
-    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-remaining-shards.yml
     with:
       cold_observation: ${{ github.event_name == 'workflow_dispatch' && inputs.cold_observation }}
@@ -63,14 +64,14 @@ jobs:
 
   windows-test-shards:
     needs: [fixture-eol]
-    if: (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))
     uses: ./.github/workflows/go-windows-shards.yml
     with:
       pr_completeness: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
 
   build-and-test:
     name: Linux build and support checks
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -274,7 +275,7 @@ jobs:
 
   build-and-test-windows:
     name: Windows build and support checks
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -291,7 +292,7 @@ jobs:
     name: Merge Linux remaining coverage
     runs-on: ubuntu-latest
     needs: [linux-remaining-shards]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every remaining-package shard
@@ -384,10 +385,10 @@ jobs:
           if-no-files-found: error
 
   linux-gate:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (ubuntu-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}
+    name: ${{ ((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite')) && 'PR metadata (ubuntu-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'ubuntu-latest (full suite at merge-lane admission)' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test, native-test-shards, linux-remaining-shards, linux-coverage-merge]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require every build and native test shard
@@ -462,10 +463,10 @@ jobs:
           if-no-files-found: error
 
   windows-gate:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (windows-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}
+    name: ${{ ((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite')) && 'PR metadata (windows-latest not selected)' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'windows-latest (full suite at merge-lane admission)' || 'windows-latest' }}
     runs-on: ubuntu-latest
     needs: [build-and-test-windows, windows-test-shards]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') && !(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) }}
     timeout-minutes: 10
     steps:
       - name: Require Windows support checks and every Windows test shard
@@ -543,7 +544,7 @@ jobs:
   affected-tests:
     name: Affected Go tests (${{ matrix.os }})
     needs: [pr-scope, fixture-eol]
-    if: (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -663,7 +664,7 @@ jobs:
     name: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && format('{0} (fast)', matrix.os) || format('{0} (fast tier not selected)', matrix.os) }}
     runs-on: ubuntu-latest
     needs: [build-and-test, build-and-test-windows, affected-tests]
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -721,7 +722,7 @@ jobs:
 
   lint-platform:
     name: Lint (${{ matrix.target }}/amd64)
-    if: (github.event.action != 'edited' || github.event.changes.base != null)
+    if: (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -790,9 +791,9 @@ jobs:
           echo "$LINT_TARGET=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   lint:
-    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (Lint not selected)' || 'Lint' }}
+    name: ${{ ((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite')) && 'PR metadata (Lint not selected)' || 'Lint' }}
     needs: [lint-platform]
-    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -935,7 +936,7 @@ jobs:
       native-test-shards, linux-remaining-shards, linux-coverage-merge, linux-gate,
       affected-tests, fast-gate,
       dashboard, documentation, assurance, container, tools, runtime]
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') }}
     permissions:
       actions: read
       contents: read
@@ -946,13 +947,14 @@ jobs:
       dependency_results: ${{ toJSON(needs) }}
       check_name: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite')) && 'PR completeness (fast)' || 'PR completeness' }}
 
-  # A body- or title-only edit still starts this workflow, and branch rules
-  # evaluate required checks from the newest run on the head. These jobs
+  # A body- or title-only edit or a label other than ci:full-suite still starts
+  # this workflow, and branch rules evaluate required checks from the newest run
+  # on the head. These jobs
   # re-report each required check from the latest validation run of the same
   # head, so missing, failed or unfinished validation stays a failure.
   metadata-validation-wait:
     name: PR metadata awaits validation
-    if: github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null
+    if: github.event_name == 'pull_request' && ((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite'))
     runs-on: ubuntu-latest
     timeout-minutes: 110
     outputs:
@@ -995,7 +997,7 @@ jobs:
   metadata-carry-forward:
     name: ${{ needs.metadata-validation-wait.outputs.tier == 'fast' && matrix.check != 'Lint' && format('{0} (fast)', matrix.check) || matrix.check }}
     needs: [metadata-validation-wait]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && ((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

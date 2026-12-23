@@ -9,14 +9,14 @@
 
 module github.com/microsoft/waza
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
 	github.com/Masterminds/semver/v3 v3.5.0
-	github.com/azure/azure-dev/cli/azd v1.40.0
+	github.com/azure/azure-dev/cli/azd v1.41.0
 	github.com/charmbracelet/huh v1.0.1
 	github.com/fzipp/gocyclo v0.6.0
 	github.com/go-viper/mapstructure/v2 v2.5.0

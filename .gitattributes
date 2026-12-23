@@ -16,6 +16,8 @@ internal/harbor/testdata/** text eol=lf
 .github/scripts/fixtures/release-published/gh text eol=lf
 .github/scripts/go_mod_download*.sh text eol=lf
 .github/scripts/release_notes.sh text eol=lf
+.github/scripts/extension_prepare.sh text eol=lf
+.github/scripts/extension_tag.sh text eol=lf
 # Squad commits hash these exact bytes; Windows checkout must retain LF.
 .squad/casting/registry.json text eol=lf
 .squad/casting/history.json text eol=lf
@@ -87,6 +89,9 @@ schemas/usage-error-groups-1.0.schema.json text eol=lf
 schemas/testdata/usage-error-groups-1.0/** text eol=lf
 internal/errortriage/testdata/** text eol=lf
 schemas/usage-error-triage-plan-1.0.schema.json text eol=lf
+schemas/usage-error-telemetry-1.4.schema.json text eol=lf
+schemas/usage-error-taxonomy-1.2.json text eol=lf
+schemas/testdata/usage-error-telemetry-1.4/** text eol=lf
 
 # Fixture paths must declare a checkout-byte policy (see docs/CI-CD-GUIDE.md).
 .github/scripts/native-package-smoke/testdata/** text eol=lf

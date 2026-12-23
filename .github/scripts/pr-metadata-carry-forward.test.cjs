@@ -180,6 +180,9 @@ test('only metadata-only edits and required checks may carry forward', () => {
   assert.throws(() => decide({ ...base, event: { ...event(), action: 'synchronize', changes: undefined } }));
   assert.throws(() => decide({ ...base, event: event({ base: { ref: { from: 'feature' }, sha: { from: BASE } } }) }));
   assert.throws(() => decide({ ...base, event: event({ labels: { from: [] } }) }));
+  const labeled = (name) => ({ ...event(), action: 'labeled', changes: undefined, label: { name } });
+  assert.equal(decide({ ...base, event: labeled('documentation') }).outcome, 'success');
+  assert.throws(() => decide({ ...base, event: labeled('ci:full-suite') }), /non-full-suite label/);
   assert.throws(() => attestation({ event: { ...event(), action: 'synchronize', changes: undefined } }));
 });
 

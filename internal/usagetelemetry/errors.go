@@ -2,7 +2,10 @@ package usagetelemetry
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -14,42 +17,86 @@ const ErrorTaxonomyVersion = "1.0"
 // (schemas/usage-error-taxonomy-1.1.json).
 const ErrorTaxonomy11Version = "1.1"
 
-// ErrorCode is one typed cause from the closed 1.0 error taxonomy. Callers
+// ErrorTaxonomy12Version is carried by schema 1.4 usage events
+// (schemas/usage-error-taxonomy-1.2.json).
+const ErrorTaxonomy12Version = "1.2"
+
+// ErrorCode is one typed cause from the closed error taxonomy. Callers
 // select a code only from an errors.Is sentinel or exact typed diagnostic;
 // unknown causes use NoErrorCode and keep the unchanged 1.0 event.
 type ErrorCode string
 
-// Approved error codes. Their stages are fixed by the taxonomy.
-const (
-	NoErrorCode                     ErrorCode = ""
-	ErrorAggregateInvalidInput      ErrorCode = "aggregate_invalid_input"
-	ErrorIsolationInvalidInput      ErrorCode = "isolation_invalid_input"
-	ErrorCopilotProviderFailed      ErrorCode = "copilot_provider_failed"
-	ErrorCopilotStartFailed         ErrorCode = "copilot_start_failed"
-	ErrorCopilotAuthFailed          ErrorCode = "copilot_auth_failed"
-	ErrorCopilotSessionCreateFailed ErrorCode = "copilot_session_create_failed"
-	ErrorCopilotSessionSendFailed   ErrorCode = "copilot_session_send_failed"
+// NoErrorCode marks an unclassified failure. It counts as FaultWaza.
+const NoErrorCode ErrorCode = ""
 
-	ErrorRunSpecNotFound           ErrorCode = "run_spec_not_found"
-	ErrorRunSpecInvalid            ErrorCode = "run_spec_invalid"
-	ErrorRunModuleOfflineMissing   ErrorCode = "run_module_offline_unavailable"
-	ErrorRunProgramGraderUntrusted ErrorCode = "run_program_grader_untrusted"
+// Fault says whose problem a failure is. It is published per code in
+// schemas/usage-error-taxonomy-1.2.json and is never an event field.
+type Fault string
+
+// Fault classes. Unclassified failures count as FaultWaza.
+const (
+	FaultUser     Fault = "user"
+	FaultExternal Fault = "external"
+	FaultWaza     Fault = "waza"
 )
 
-type errorEntry struct{ stage, taxonomy, schema string }
+// ErrorSpec registers one code. Hint is one static sentence and never
+// carries runtime values. Service names the outside service of an external
+// fault and is empty otherwise.
+type ErrorSpec struct {
+	Code     ErrorCode
+	Stage    string
+	Taxonomy string
+	Schema   string
+	Fault    Fault
+	Service  string
+	Hint     string
+}
 
-var errorStages = map[ErrorCode]errorEntry{
-	ErrorAggregateInvalidInput:      {"input", ErrorTaxonomyVersion, "1.2"},
-	ErrorIsolationInvalidInput:      {"input", ErrorTaxonomyVersion, "1.2"},
-	ErrorCopilotProviderFailed:      {"initialize", ErrorTaxonomyVersion, "1.2"},
-	ErrorCopilotStartFailed:         {"initialize", ErrorTaxonomyVersion, "1.2"},
-	ErrorCopilotAuthFailed:          {"initialize", ErrorTaxonomyVersion, "1.2"},
-	ErrorCopilotSessionCreateFailed: {"execute", ErrorTaxonomyVersion, "1.2"},
-	ErrorCopilotSessionSendFailed:   {"execute", ErrorTaxonomyVersion, "1.2"},
-	ErrorRunSpecNotFound:            {"input", ErrorTaxonomy11Version, "1.3"},
-	ErrorRunSpecInvalid:             {"input", ErrorTaxonomy11Version, "1.3"},
-	ErrorRunModuleOfflineMissing:    {"input", ErrorTaxonomy11Version, "1.3"},
-	ErrorRunProgramGraderUntrusted:  {"input", ErrorTaxonomy11Version, "1.3"},
+var errorRegistry = map[ErrorCode]ErrorSpec{}
+
+// registerErrors adds codes to the registry. Each area registers its codes
+// from its own file with `var _ = registerErrors(...)`, so adding codes never
+// edits a shared table. It panics on a duplicate or incomplete entry.
+func registerErrors(specs ...ErrorSpec) struct{} {
+	for _, spec := range specs {
+		if err := validateErrorSpec(spec); err != nil {
+			panic(err)
+		}
+		if _, dup := errorRegistry[spec.Code]; dup {
+			panic(fmt.Sprintf("usagetelemetry: error code %q registered twice", spec.Code))
+		}
+		errorRegistry[spec.Code] = spec
+	}
+	return struct{}{}
+}
+
+func validateErrorSpec(spec ErrorSpec) error {
+	switch {
+	case spec.Code == NoErrorCode || spec.Stage == "" || spec.Taxonomy == "" || spec.Schema == "":
+		return fmt.Errorf("usagetelemetry: error code %q has no code, stage, taxonomy or schema", spec.Code)
+	case spec.Fault != FaultUser && spec.Fault != FaultExternal && spec.Fault != FaultWaza:
+		return fmt.Errorf("usagetelemetry: error code %q has invalid fault %q", spec.Code, spec.Fault)
+	case (spec.Fault == FaultExternal) != (spec.Service != ""):
+		return fmt.Errorf("usagetelemetry: error code %q must name a service only for an external fault", spec.Code)
+	case !strings.HasSuffix(spec.Hint, ".") || strings.ContainsAny(spec.Hint, "\r\n") ||
+		strings.Contains(spec.Hint, ". ") || strings.Contains(spec.Hint, "? ") || strings.Contains(spec.Hint, "! "):
+		return fmt.Errorf("usagetelemetry: error code %q needs a one-sentence hint", spec.Code)
+	}
+	return nil
+}
+
+// LookupError returns the registered entry for a code.
+func LookupError(code ErrorCode) (ErrorSpec, bool) {
+	spec, ok := errorRegistry[code]
+	return spec, ok
+}
+
+// RegisteredErrors returns every registered entry sorted by code.
+func RegisteredErrors() []ErrorSpec {
+	specs := slices.Collect(maps.Values(errorRegistry))
+	slices.SortFunc(specs, func(a, b ErrorSpec) int { return strings.Compare(string(a.Code), string(b.Code)) })
+	return specs
 }
 
 // ErrorSource is the typed CLI provenance of an execution. Only explicit CLI
@@ -64,10 +111,15 @@ const SourceRunnerRun ErrorSource = "runner run"
 // still decide whether any event is sent; this only adds the typed fields.
 var errorCollectionOn = true
 
-// errorTaxonomy11On gates schema 1.3 emission. It stays off until the
-// collector validates and stores schema 1.3 (#1256); until then taxonomy 1.1
+// errorTaxonomy11On gates schema 1.3 emission. The collector validates and
+// stores schema 1.3 (#1256). With it off, taxonomy 1.1 causes keep the
+// unchanged 1.0 event.
+var errorTaxonomy11On = true
+
+// errorTaxonomy12On gates schema 1.4 emission. It stays off until the
+// collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2
 // causes keep the unchanged 1.0 event.
-var errorTaxonomy11On = false
+var errorTaxonomy12On = false
 
 type errorSourceKey struct{}
 
@@ -112,12 +164,13 @@ func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time
 }
 
 func errorFields(code ErrorCode, source ErrorSource) map[string]any {
-	entry, ok := errorStages[code]
-	if !ok || (entry.taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) {
+	entry, ok := errorRegistry[code]
+	if !ok || (entry.Taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) ||
+		(entry.Taxonomy == ErrorTaxonomy12Version && !errorTaxonomy12On) {
 		return nil
 	}
-	extra := map[string]any{"schema_version": entry.schema, "taxonomy_version": entry.taxonomy,
-		"error_code": string(code), "error_stage": entry.stage}
+	extra := map[string]any{"schema_version": entry.Schema, "taxonomy_version": entry.Taxonomy,
+		"error_code": string(code), "error_stage": entry.Stage}
 	if source != "" {
 		extra["command"] = string(source)
 	}

@@ -77,6 +77,7 @@ Examples:
   waza adversarial --skill code-review --engine mock # offline dev / CI smoke
 `,
 		SilenceUsage: true,
+		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
 				projectCfg, err := projectconfig.Load(".")

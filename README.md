@@ -16,9 +16,9 @@ are built from the same content as the website; see the
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 10, 2026):** the latest published standalone CLI is
-`v0.42.5` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.5),
-tag `v0.42.5`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 19, 2026):** the latest published standalone CLI is
+`v0.42.9` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.9),
+tag `v0.42.9`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
@@ -148,26 +148,26 @@ Or browse the [GitHub Releases](https://github.com/microsoft/waza/releases) page
 
 ### Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires Go 1.27.4+, while the `v0.42.5` tag checked out below declares Go 1.26.4 and requires Go 1.26.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
+Prerequisites depend on the revision: current source/HEAD requires Go 1.27.5+, while the `v0.42.9` tag checked out below declares Go 1.27.4 and requires Go 1.27.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
 
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.5 https://github.com/microsoft/waza.git
+git clone --branch v0.42.9 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.5
+make build VERSION=0.42.9
 ./waza <waza command line>
 ```
 
-The `v0.42.5` tag carries `0.42.5` in `version.txt` and `extension.yaml`,
+The `v0.42.9` tag carries `0.42.9` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.5` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.9` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -369,8 +369,9 @@ waza suggest skills/my-skill --dry-run
 waza suggest skills/my-skill --apply
 
 # Discover shared registry graders and add one to an eval
+# (example.com/acme/fact is a placeholder: replace it with a published module's host/owner/repo)
 waza registry search factual --kind grader
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
+waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
 
 # Verify eval coverage against SKILL.md requirements
 waza spec verify skills/my-skill evals/my-skill/eval.yaml
@@ -453,6 +454,9 @@ to create or update evals and guide eval-driven implementation. It provides the
 canonical workflow, target-specific validation steps, and a reusable delegation prompt.
 
 ## Commands
+
+Use `waza <command> --help` for supported flags and arguments. An unknown
+subcommand or help topic exits nonzero, as do stray arguments to flag-only commands.
 
 ### `waza aggregate` (v0.41.0+)
 
@@ -931,7 +935,7 @@ wildcard-directory globs; otherwise they use a matching literal directory.
 Incompatible or unsafe configurations fail before writing. The task glob must
 select only generated task files, not evals, fixtures or metadata. For example,
 `fixtures/*.yaml` works, while `fixtures/*` also selects `.gitkeep` and is rejected.
-Scenario scaffolding rejects symlinked parent directories in the selected
+Eval and scenario scaffolding reject symlinked parent directories in the selected
 output path, including the scaffold root and generated task/fixture parents.
 Use a physical output path instead. Relative paths start at the retained working
 directory; absolute paths are admitted from their filesystem root. Only the
@@ -989,7 +993,7 @@ waza new eval code-explainer --output evals/custom-code-explainer/eval.yaml
 
 ### `waza new task from-prompt <prompt> <task-path>`
 
-Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
+Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (a non-blank response, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root. The generated `check-response` `text` validator does not copy the recorded answer; its `regex_match` requires a non-blank response, so a reworded but equivalent rerun passes. Add `contains` phrases or a `prompt` grader to assert the answer's content.
 
 | Flag | Description |
 |------|-------------|
@@ -1099,8 +1103,10 @@ Resolve remote grader refs and write `waza.lock`. When passed an eval file, `waz
 
 ```bash
 waza get eval.yaml
-waza get github.com/waza-evals/fact#factuality@v1.0.0
+waza get example.com/acme/fact#factuality@v1.0.0
 ```
+
+`example.com/acme/fact` is a placeholder used throughout these docs; replace it with the `host/owner/repo` of a published module that contains a `waza.registry.yaml`. If git reports that the repository does not exist, Waza fails with `registry module <host/owner/repo> was not found at <url>` and suggests `git ls-remote <url>` to check the ref and your access.
 
 **Exit Codes**
 
@@ -1373,6 +1379,8 @@ Generate a skill-to-eval coverage grid showing which skills are fully covered, p
 | `--format <fmt>` | `-f` | Output format: `text`, `markdown`, or `json` (default: `text`) |
 | `--path <dir>` | | Additional directory to scan for skills/evals (repeatable) |
 
+Skills are also discovered from a `SKILL.md` at the root and the `.waza.yaml` `paths.skills` directory; evals from `paths.evals`.
+
 ### `waza spec verify [skill-path] [eval.yaml]`
 
 Verify that an eval suite exercises the promises made in `SKILL.md`. The command deterministically parses the description, `USE FOR` triggers, `DO NOT USE FOR` triggers, and parameter blocks into requirement IDs such as `req-use-001` and `req-dont-001`, then maps each requirement to matching task IDs.
@@ -1387,6 +1395,8 @@ Verify that an eval suite exercises the promises made in `SKILL.md`. The command
 | `--threshold <n>` | Uncovered requirement threshold for `--fail` (default: 1) |
 | `--semantic` | Opt in to LLM-assisted semantic matching after deterministic matching |
 | `--judge-model <model>` | Judge model for `--semantic` (defaults to `config.judge_model`, then `config.model`) |
+
+Without an eval path, the eval is found next to `SKILL.md` or in the workspace layout `evals/<skill-name>/eval.yaml` (honoring `.waza.yaml` `paths.evals`).
 
 **Example:**
 
@@ -1455,9 +1465,9 @@ Clear cached evaluation results to force re-execution. `waza cache clear` valida
 
 ### `waza registry search <query>`
 
-Search configured registry indexes for reusable graders, eval bundles, and datasets. The default public registry source is `https://github.com/waza-evals`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
+Search configured registry indexes for reusable graders, eval bundles, and datasets. No public registry index is published yet (#1202), so the default `public` source is the reserved placeholder `https://example.com/waza-registry`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
 
-Registry search currently returns bundled sample metadata while live index integration is pending.
+Registry search currently returns bundled placeholder entries on the reserved `example.com` host, with zero stars. They are not published and will not resolve; the command prints a note to stderr in both table and JSON formats.
 
 | Flag | Description |
 |------|-------------|
@@ -1708,7 +1718,7 @@ With two refs, compares the first ref to the second.
 | `--show-unchanged` | Include unchanged files in output |
 | `--strict` | Exit with code 1 if any file exceeds its absolute token limit |
 | `--skills` | Only compare SKILL.md files under configured skill roots |
-| `--threshold <n>` | Fail when any existing file increases by more than n percent (0 = disabled) |
+| `--threshold <n>` | Exit 1 when any existing file increases by more than n percent (0 = disabled) |
 
 Use `--skills` to restrict comparison to SKILL.md files under configured skill
 roots (`skills/`, `.github/skills/`, APM `.apm/skills/` outputs, and
@@ -2305,7 +2315,7 @@ mcp_mocks:
               issues: []
 
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     weight: 2.0
     config:
@@ -2986,7 +2996,7 @@ curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | ba
 
 **Option 2: Install from source**
 ```bash
-# Requires Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
+# Requires Go 1.27.5+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
 git clone https://github.com/microsoft/waza.git
 cd waza
 git lfs install
@@ -3023,7 +3033,7 @@ jobs:
 
 | Requirement | Details |
 |-------------|---------|
-| **Go Version** | 1.27.4 or higher |
+| **Go Version** | 1.27.5 or higher |
 | **Executor** | Use `mock` with local graders for a harness check; inspect hooks and dependencies separately |
 | **Copilot Auth** | Required for the default `copilot-sdk` route; set `GITHUB_TOKEN` in CI. Custom providers can be configured with `COPILOT_BASE_URL` or `COPILOT_PROVIDER_BASE_URL` instead. |
 | **Exit Codes** | 0=success, 1=test failure, 2=config error |

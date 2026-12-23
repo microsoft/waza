@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -17,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assessed** for results that lack it. Gates, statuses and exit codes
   are unchanged, and historical results are not backfilled (#1518).
 
+- Usage error telemetry schema 1.4 and taxonomy 1.2 define six `waza run`
+  codes for failures after the spec loads: Copilot provider, start,
+  authentication and session-creation failures, a failed `before_run` hook,
+  and an empty task selection. `waza run` classifies these causes from typed
+  errors, but emission stays off until the collector stores schema 1.4
+  (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
@@ -42,12 +53,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
 
+### Changed
+
+- `waza run` sends its four taxonomy 1.1 input codes (`run_spec_not_found`,
+  `run_spec_invalid`, `run_module_offline_unavailable`,
+  `run_program_grader_untrusted`) as schema 1.3 events now that the collector
+  validates and stores schema 1.3. Consent, opt-out, offline and CI rules are
+  unchanged (#1256).
+
 ### Fixed
 - `waza runner telemetry --otlp-header Host=...` sends that value as the HTTP
   request host. A collector reached by IP or a load balancer no longer sees
   the URL host instead.
+- `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
+  with `--strict`, its absolute limit, matching `waza tokens check --strict`
+  and the documented exit codes. CI steps that match exit code 2 exactly
+  should match nonzero or 1 instead
+  ([#1646](https://github.com/microsoft/waza/issues/1646)).
+- `waza coverage` finds a skill whose `SKILL.md` is at the scanned root and
+  scans the `.waza.yaml` `paths.skills` and `paths.evals` directories, as
+  `waza check` does. An invalid `.waza.yaml` is now reported instead of
+  ignored ([#1643](https://github.com/microsoft/waza/issues/1643)).
+- `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
+  `paths.evals` layout when no eval path is given, from the workspace root or
+  the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
+- Unknown nested commands and help topics now exit with an error instead of
+  exiting successfully with help. Flag-only commands reject stray positional
+  arguments, and a misspelled flag before a command is reported as a flag
+  error rather than blaming the command's operand (#1649, #1650, #1651).
+- Release CI reopens issues closed as completed before their milestone release
+  publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
+- The azd extension's pinned Extensions Kit install, version check, build and
+  pack run from one script, `.github/scripts/extension_prepare.sh`, which owns
+  the Kit pin, so Release Qualification can run the identical steps before a
+  tag ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification runs that script, now including the metadata check and
+  bounded notes, without publishing, so those failures stop before any version
+  tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- A rerun of a failed `Release Extension` job reuses the extension tag that an
+  earlier attempt created at the same commit while no extension release
+  exists, instead of failing on the existing tag
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
+- Lifecycle shutdown drains queued events within their individual write
+  bounds instead of dropping events when their combined writes exceed two
+  seconds. `waza serve` allows 35s for runtime cleanup, journal drain,
+  terminal publication and delivery. A stalled write still ends recording
+  without changing the execution outcome (#1528).
 - `waza replay --bisect` reports whether ordered tool names and arguments
   match, not whether entire snapshots match. JSON retains `match` and adds
   `comparison_scope` ([#1550](https://github.com/microsoft/waza/issues/1550)).

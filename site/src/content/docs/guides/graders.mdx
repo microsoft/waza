@@ -28,13 +28,13 @@ Global graders can also reference remote config-only presets:
 
 ```yaml
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     config:
       threshold: 0.9
 ```
 
-Run `waza get eval.yaml` after adding a `ref`; it writes `waza.lock` with the commit SHA and content digest. `waza run` expands locked refs from the local module cache and fails if the lock or digest is missing.
+`example.com/acme/fact` is a placeholder; replace it with the `host/owner/repo` of a published module. Run `waza get eval.yaml` after adding a `ref`; it writes `waza.lock` with the commit SHA and content digest. `waza run` expands locked refs from the local module cache and fails if the lock or digest is missing.
 
 ## Challenge the checks, not just the answer
 
