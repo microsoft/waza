@@ -105,6 +105,10 @@ type ExecutionRequest struct {
 
 	SourceDir  string   // used when looking for workspace items via relative path, like skills.
 	SkillPaths []string // Directories to search for skills
+	// EvalDir is the eval file's directory, searched last for the target
+	// skill or agent definition so it is found from any launch directory.
+	// It is not exposed to the SDK as a skill directory.
+	EvalDir string `json:"EvalDir,omitempty"`
 	// AgentPaths lists directories containing custom agent profiles exposed
 	// through Copilot SDK Agents.Directories. It remains nil for omission and
 	// uses a non-nil empty slice on resume to clear retained agent roots.

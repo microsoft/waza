@@ -2583,7 +2583,12 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 	if err != nil {
 		return nil, err
 	}
-
+	// The eval directory is only consulted for target definitions, which are
+	// not loaded when skills are disabled.
+	evalDir := ""
+	if !noSkills {
+		evalDir = r.cfg.SpecDir()
+	}
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
 		Context:           tc.Stimulus.Metadata,
@@ -2595,6 +2600,7 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		TaskName:          tc.DisplayName,
 		TaskDescription:   tc.Summary,
 		SkillPaths:        resolvedSkillPaths,
+		EvalDir:           evalDir,
 		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
@@ -2854,7 +2860,11 @@ func (r *EvalRunner) resolveTaskAgent(tc *models.TestCase) (string, *skill.Agent
 	if err != nil {
 		return "", nil, fmt.Errorf("resolving agent working directory: %w", err)
 	}
-	return execution.ResolveAgentDefinition(append([]string{cwd}, r.taskSkillPaths(tc)...), r.cfg.Spec().SkillName)
+	return execution.ResolveAgentDefinition(r.targetDefinitionDirs(tc, cwd), r.cfg.Spec().SkillName)
+}
+
+func (r *EvalRunner) targetDefinitionDirs(tc *models.TestCase, cwd string) []string {
+	return execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), r.cfg.SpecDir())
 }
 
 func (r *EvalRunner) executionTimeout(tc *models.TestCase) (time.Duration, error) {

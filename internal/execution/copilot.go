@@ -705,16 +705,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	var systemMessageParts []string
 	if !req.NoSkills {
 		skillDirs = e.getSkillDirs(sourceDir, req)
+		definitionDirs := TargetDefinitionDirs("", skillDirs, req.EvalDir)
 		var msg string
 		if e.diagnostics != nil {
-			msg, err = buildSkillSystemMessageChecked(skillDirs, req.SkillName, !req.SuppressSkillBody, false)
+			msg, err = buildSkillSystemMessageChecked(definitionDirs, req.SkillName, !req.SuppressSkillBody, false)
 			if err != nil {
 				op := operationFrom(ctx)
 				op.report(StageExecute, CodeExecute, "")
 				return nil, op.err()
 			}
 		} else {
-			msg = buildSkillSystemMessage(skillDirs, req.SkillName, !req.SuppressSkillBody)
+			msg = buildSkillSystemMessage(definitionDirs, req.SkillName, !req.SuppressSkillBody)
 		}
 		if msg != "" {
 			systemMessageParts = append(systemMessageParts, msg)
@@ -2292,6 +2293,36 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 		return skillContextBlock(sd), nil
 	}
 	return "", nil
+}
+
+// TargetDefinitionDirs returns the roots searched for the target SKILL.md or
+// .agent.md: cwd, then skill paths, then the eval directory as a fallback so
+// discovery does not depend on the launch directory (#1466). Entries are
+// deduplicated by cleaned absolute path, keeping the first occurrence.
+func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []string {
+	dirs := make([]string, 0, len(skillPaths)+2)
+	seen := make(map[string]bool, len(skillPaths)+2)
+	add := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		key := filepath.Clean(dir)
+		if abs, err := filepath.Abs(key); err == nil {
+			key = abs
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		dirs = append(dirs, dir)
+	}
+	add(cwd)
+	for _, dir := range skillPaths {
+		add(dir)
+	}
+	add(evalDir)
+	return dirs
 }
 
 // ResolveAgentDefinition uses the same selection and SKILL.md precedence as

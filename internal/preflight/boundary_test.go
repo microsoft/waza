@@ -13,19 +13,25 @@ func TestInspectRequestedBoundaryAndDiscoveryPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name, tools, mode string
 		cwdAgent, skill   bool
+		evalDirAgent      bool
 	}{
-		{"allowlist", "tools: [read]\n", "requested-allowlist", false, false},
-		{"deny all", "tools: []\n", "requested-deny-all", false, false},
-		{"absent tools", "", "", false, false},
-		{"skill takes precedence", "tools: []\n", "", false, true},
-		{"cwd takes precedence", "tools: [write]\n", "requested-deny-all", true, false},
+		{"allowlist", "tools: [read]\n", "requested-allowlist", false, false, false},
+		{"deny all", "tools: []\n", "requested-deny-all", false, false, false},
+		{"absent tools", "", "", false, false, false},
+		{"skill takes precedence", "tools: []\n", "", false, true, false},
+		{"cwd takes precedence", "tools: [write]\n", "requested-deny-all", true, false, false},
+		{"eval dir from unrelated cwd", "tools: [read]\n", "requested-allowlist", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path, dir := writeSuite(t, validEval, validTask)
 			cwd := t.TempDir()
 			t.Chdir(cwd)
 			agents := filepath.Join(dir, "agents")
-			require.NoError(t, os.Mkdir(agents, 0700))
+			if tc.evalDirAgent {
+				agents = dir
+			} else {
+				require.NoError(t, os.Mkdir(agents, 0700))
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(agents, "example.agent.md"),
 				[]byte("---\nname: example\ndescription: Local agent\n"+tc.tools+"---\nBody\n"), 0600))
 			if tc.skill {
@@ -37,6 +43,9 @@ func TestInspectRequestedBoundaryAndDiscoveryPrecedence(t *testing.T) {
 					[]byte("---\nname: example\ndescription: First agent\ntools: []\n---\nBody\n"), 0600))
 			}
 			eval := strings.ReplaceAll(validEval, "  model: harness", "  model: harness\n  skill_directories: [agents]")
+			if tc.evalDirAgent {
+				eval = validEval
+			}
 			require.NoError(t, os.WriteFile(path, []byte(eval), 0600))
 			r := Inspect(path, Options{})
 			require.False(t, r.Failed(false), "%+v", r.Diagnostics)

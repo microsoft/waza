@@ -418,7 +418,7 @@ config:
 **Key differences:**
 
 - Use `skill: <name>` to target either a skill or a custom agent
-- Waza discovers `.agent.md` files the same way as `SKILL.md` — in the current directory or `agents/` subdirectories
+- Waza discovers `.agent.md` files the same way as `SKILL.md` — in the current directory, configured `skill_directories`, and the eval file's directory, each including one level of subdirectories such as `agents/`
 - If both `SKILL.md` and `.agent.md` exist in the same directory, `SKILL.md` takes priority
 - Custom agents can declare a `tools:` field in frontmatter, which auto-injects a `tool_constraint` grader
 

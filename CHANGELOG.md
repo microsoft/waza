@@ -51,6 +51,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged (#1256).
 
 ### Fixed
+- A custom agent's `.agent.md` `tools:` policy, implicit `agent_tools_implicit`
+  grader and agent body now apply from any launch directory. The eval file's
+  directory is searched after the working directory and skill paths, so
+  `waza run examples/custom-agent/eval.yaml` from a repository root is no
+  longer unrestricted ([#1466](https://github.com/microsoft/waza/issues/1466)).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - Windows telemetry settings updates wait when another process is releasing
