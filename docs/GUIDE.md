@@ -769,7 +769,7 @@ home-directory session `events.jsonl` is not required. Recording needs Copilot
 authentication and can incur model charges.
 
 The generated task includes inferred validators based on:
-- Assistant response content
+- Whether the assistant responded (a non-blank answer)
 - Tool usage sequence
 - Skill invocation events
 
