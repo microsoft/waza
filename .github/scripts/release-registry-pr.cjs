@@ -27,12 +27,12 @@ async function main(args, env = process.env, dependencies = {}) {
   const [mode, syncSHA, bodyFile] = args;
   if (!['prepare', 'wait'].includes(mode)) throw new Error('Expected prepare or wait');
   if (mode === 'wait' && !env.GITHUB_OUTPUT) throw new Error('Missing GITHUB_OUTPUT');
-  for (const key of ['GITHUB_REPOSITORY', 'GITHUB_SERVER_URL', 'GITHUB_SHA', 'GITHUB_RUN_ID',
+  for (const key of ['GITHUB_REPOSITORY', 'GITHUB_SERVER_URL', 'RELEASE_SOURCE_SHA', 'GITHUB_RUN_ID',
     'GITHUB_RUN_ATTEMPT', 'VERSION', 'RUNNER_TEMP', 'GITHUB_STEP_SUMMARY']) {
     if (!env[key]) throw new Error(`Missing ${key}`);
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(env.GITHUB_REPOSITORY) ||
-      !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA) ||
+      !/^[0-9a-f]{40}$/.test(env.RELEASE_SOURCE_SHA) ||
       !/^[1-9]\d*$/.test(env.GITHUB_RUN_ID) || !/^[1-9]\d*$/.test(env.GITHUB_RUN_ATTEMPT) ||
       !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?$/.test(env.VERSION)) {
     throw new Error('Invalid release identity');
@@ -44,7 +44,7 @@ async function main(args, env = process.env, dependencies = {}) {
   const identity = {
     repository: env.GITHUB_REPOSITORY,
     server_url: server.origin,
-    source_sha: env.GITHUB_SHA,
+    source_sha: env.RELEASE_SOURCE_SHA,
     run_id: env.GITHUB_RUN_ID,
     run_attempt: mode === 'wait' ? env.REGISTRY_HANDOFF_RUN_ATTEMPT : env.GITHUB_RUN_ATTEMPT,
     version: env.VERSION,
