@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
+  codes, each with a fault class and a one-sentence hint: Copilot send, resume
+  and first-event failures, task timeouts, tool-policy denials, duplicate models,
+  invalid run options, empty discovery, no workspace eval, and result write
+  failures. The contract is published for the collector; no CLI sends these
+  codes yet (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
