@@ -1,0 +1,74 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Taxonomy 1.3 stays off by default; with it on, a waza run input failure is
+// sent as schema 1.5 without changing output or exit status.
+func TestUsageTelemetry_RunInputErrorsUseSchema15OnlyWhenEnabled(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	spec := writePostStartSpec(t, "")
+	empty := filepath.Join(t.TempDir(), "secret-empty")
+	require.NoError(t, os.MkdirAll(empty, 0o755))
+	for name, tc := range map[string]struct {
+		args        []string
+		dir         string
+		code, stage string
+	}{
+		"duplicate model":   {[]string{spec, "--model", "m-secret", "--model", "m-secret"}, "", "run_duplicate_model", "input"},
+		"conflicting flags": {[]string{spec, "--output", "secret.json", "--output-dir", "secret"}, "", "run_invalid_options", "input"},
+		"bad reporter":      {[]string{spec, "--reporter", "secret"}, "", "run_invalid_options", "input"},
+		"empty discovery":   {[]string{"--discover", empty}, "", "run_discovery_empty", "input"},
+		"no workspace eval": {nil, empty, "run_workspace_no_eval", "input"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.dir != "" {
+				t.Chdir(tc.dir)
+			}
+			args := append([]string{"--no-update-check", "run"}, tc.args...)
+			off := invokeCLI(t, args...)
+			restore := usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)
+			defer restore()
+
+			shipped := invokeCLI(t, args...)
+			assert.Equal(t, off, shipped)
+			command := commandCompletedEvent(t, collector.take())
+			assert.Equal(t, "1.0", command["schema_version"], "taxonomy 1.3 is inert by default")
+			assert.NotContains(t, command, "error_code")
+
+			defer usagetelemetry.OverrideErrorTaxonomy13ForTesting(true)()
+			on := invokeCLI(t, args...)
+			assert.Equal(t, off, on)
+			assert.NotEqual(t, ExitSuccess, on.code)
+			command = commandCompletedEvent(t, collector.take())
+			assert.Equal(t, "1.5", command["schema_version"])
+			assert.Equal(t, "1.3", command["taxonomy_version"])
+			assert.Equal(t, tc.code, command["error_code"])
+			assert.Equal(t, tc.stage, command["error_stage"])
+			body, err := json.Marshal(command)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), "secret")
+		})
+	}
+}
+
+func commandCompletedEvent(t *testing.T, events []map[string]any) map[string]any {
+	t.Helper()
+	var command map[string]any
+	for _, event := range events {
+		if event["event"] == "command_completed" {
+			command = event
+		}
+	}
+	require.NotNil(t, command)
+	return command
+}

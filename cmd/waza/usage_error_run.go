@@ -22,6 +22,42 @@ type runSpecLoadError struct {
 func (e *runSpecLoadError) Error() string { return e.err.Error() }
 func (e *runSpecLoadError) Unwrap() error { return e.err }
 
+// runCodedError marks a waza run failure at a typed option, input or output
+// boundary with the code it is constructed for. It never changes the
+// diagnostic text.
+type runCodedError struct {
+	code usagetelemetry.ErrorCode
+	err  error
+}
+
+func (e *runCodedError) Error() string { return e.err.Error() }
+func (e *runCodedError) Unwrap() error { return e.err }
+
+func runOptionError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunInvalidOptions, err: err}
+}
+
+func duplicateModelError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDuplicateModel, err: err}
+}
+
+func workspaceNoEvalError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunWorkspaceNoEval, err: err}
+}
+
+func discoveryEmptyError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryEmpty, err: err}
+}
+
+// resultWriteError codes a results write only when its location was denied
+// or missing; a full disk and other I/O failures stay unclassified.
+func resultWriteError(err error) error {
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+		return &runCodedError{code: usagetelemetry.ErrorRunOutputWriteFailed, err: err}
+	}
+	return err
+}
+
 // classifyRunError returns a code only when the error tree holds exactly one
 // distinct admitted cause and no unrecognized cause, so a mixed failure never
 // joins a group it only partly explains. It never reads text.
@@ -69,6 +105,8 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 			return usagetelemetry.ErrorRunSpecInvalid, true
 		}
 		return usagetelemetry.NoErrorCode, true
+	case *runCodedError:
+		return node.code, true
 	case *registry.OfflineCacheUnavailableError:
 		return usagetelemetry.ErrorRunModuleOfflineMissing, true
 	case *registry.ProgramGraderTrustError:

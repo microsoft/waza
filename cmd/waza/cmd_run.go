@@ -351,7 +351,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	resetInvocationReporter()
 	if err := validateReporters(); err != nil {
-		return err
+		return runOptionError(err)
 	}
 	defer func() {
 		retErr = withIsolationEvidence(retErr)
@@ -360,16 +360,16 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 		retErr = errors.Join(retErr, finalizeInvocationReporters(cmd))
 	}()
 	if len(snapshotFiles) > 0 && snapshotDir == "" {
-		return fmt.Errorf("--snapshot-file requires --snapshot")
+		return runOptionError(fmt.Errorf("--snapshot-file requires --snapshot"))
 	}
 	if len(snapshotEvaluatorOnly) > 0 && snapshotDir == "" {
-		return fmt.Errorf("--snapshot-evaluator-only requires --snapshot")
+		return runOptionError(fmt.Errorf("--snapshot-evaluator-only requires --snapshot"))
 	}
 	if len(snapshotEvaluatorOnly) > 0 && len(snapshotFiles) == 0 {
-		return fmt.Errorf("--snapshot-evaluator-only requires --snapshot-file")
+		return runOptionError(fmt.Errorf("--snapshot-evaluator-only requires --snapshot-file"))
 	}
 	if len(snapshotFiles) > 0 && (snapshotMaxFileBytes <= 0 || snapshotMaxTotalBytes <= 0) {
-		return fmt.Errorf("workspace snapshot byte limits must be positive")
+		return runOptionError(fmt.Errorf("workspace snapshot byte limits must be positive"))
 	}
 	parentCtx := cmd.Context()
 	if parentCtx == nil {
@@ -423,10 +423,10 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 
 	// Validate mutual exclusion
 	if outputPath != "" && outputDir != "" {
-		return fmt.Errorf("--output and --output-dir are mutually exclusive")
+		return runOptionError(fmt.Errorf("--output and --output-dir are mutually exclusive"))
 	}
 	if cmd.Flags().Changed("trials") && trials < 1 {
-		return fmt.Errorf("--trials must be at least 1")
+		return runOptionError(fmt.Errorf("--trials must be at least 1"))
 	}
 
 	// Apply config defaults for output-dir when not explicitly set
@@ -559,7 +559,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 			summaryPath := fmt.Sprintf("%s_summary%s", base, ext)
 
 			if err := saveSummary(summary, summaryPath); err != nil {
-				return fmt.Errorf("failed to save summary: %w", err)
+				return resultWriteError(fmt.Errorf("failed to save summary: %w", err))
 			}
 			fmt.Printf("Combined summary saved to: %s\n", summaryPath)
 		}
@@ -580,7 +580,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 				}
 				perSkillPath := buildOutputPath(base, ext, skillResult.skillName, mr.modelID, true, multiModel)
 				if err := saveRunOutcome(mr.outcome, perSkillPath); err != nil {
-					return fmt.Errorf("failed to save output for skill %s, model %s: %w", skillResult.skillName, mr.modelID, err)
+					return resultWriteError(fmt.Errorf("failed to save output for skill %s, model %s: %w", skillResult.skillName, mr.modelID, err))
 				}
 				fmt.Printf("Results saved to: %s\n", perSkillPath)
 			}
@@ -590,7 +590,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	// Write structured directory output when --output-dir is specified
 	if outputDir != "" {
 		if err := writeOutputDir(outputDir, allSkillResults); err != nil {
-			return fmt.Errorf("failed to write output directory: %w", err)
+			return resultWriteError(fmt.Errorf("failed to write output directory: %w", err))
 		}
 		for _, result := range allSkillResults {
 			if err := removePartialOutcomes(result.outcomes); err != nil {
@@ -612,7 +612,7 @@ func finishSingleSpecOutput(skillName string, results []modelResult) error {
 	if err := writeOutputDir(outputDir, []skillRunResult{
 		{skillName: skillName, outcomes: results},
 	}); err != nil {
-		return fmt.Errorf("failed to write output directory: %w", err)
+		return resultWriteError(fmt.Errorf("failed to write output directory: %w", err))
 	}
 	return removePartialOutcomes(results)
 }
@@ -659,7 +659,11 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 	// No args — workspace detection
 	wsCtx, err := resolveWorkspace(nil)
 	if err != nil {
-		return nil, fmt.Errorf("no eval.yaml specified and workspace detection failed: %w", err)
+		err = fmt.Errorf("no eval.yaml specified and workspace detection failed: %w", err)
+		if errors.Is(err, errNoSkillsDetected) {
+			err = workspaceNoEvalError(err)
+		}
+		return nil, err
 	}
 
 	var paths []skillSpecPath
@@ -676,7 +680,7 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 	}
 
 	if len(paths) == 0 {
-		return nil, fmt.Errorf("no eval.yaml found for any detected skills")
+		return nil, workspaceNoEvalError(errors.New("no eval.yaml found for any detected skills"))
 	}
 
 	return paths, nil
@@ -878,8 +882,7 @@ func runCommandForSpec(cmd *cobra.Command, sp skillSpecPath, defaultSkills []str
 		seen := make(map[string]bool, len(modelsToRun))
 		for _, m := range modelsToRun {
 			if seen[m] {
-				return nil, recordPreModelRunAbort(
-					fmt.Errorf("duplicate --model value: %q (each model must be unique)", m), sp, spec)
+				return nil, recordPreModelRunAbort(duplicateModelError(fmt.Errorf("duplicate --model value: %q (each model must be unique)", m)), sp, spec)
 			}
 			seen[m] = true
 		}
@@ -1164,7 +1167,7 @@ func runSingleModelWithPartialPath(cmd *cobra.Command, spec *models.EvalSpec, sp
 	))
 	usesEvalMCP := triggerErr != nil || trigger.UsesEvalMCP(triggerSpec, spec.Config.EngineType)
 	if spec.Config.WorkspaceCapture == "none" && len(snapshotFiles) > 0 {
-		return nil, fmt.Errorf("workspace_capture none cannot be used with --snapshot-file")
+		return nil, runOptionError(fmt.Errorf("workspace_capture none cannot be used with --snapshot-file"))
 	}
 	admissionErr := orchestration.AdmitEvalMCPMocksForPhases(cfg, taskFilters, tagFilters, usesEvalMCP, skipGradersFlag)
 	if err := errors.Join(triggerErr, admissionErr); err != nil {
@@ -1590,7 +1593,7 @@ func finishRunOutcome(cmd *cobra.Command, spec *models.EvalSpec, outcome *models
 	// Save output for single-model runs (multi-model saves are handled by the caller)
 	if outputPath != "" && len(modelOverrides) <= 1 {
 		if err := saveRunOutcome(outcome, outputPath); err != nil {
-			return outcome, &finalizedOutcomeError{err: fmt.Errorf("failed to save output: %w", err)}
+			return outcome, &finalizedOutcomeError{err: resultWriteError(fmt.Errorf("failed to save output: %w", err))}
 		}
 		fmt.Printf("\nResults saved to: %s\n", outputPath)
 	}
@@ -3109,7 +3112,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 	}
 
 	if len(skills) == 0 {
-		return fmt.Errorf("no skills found in %s", root)
+		return discoveryEmptyError(fmt.Errorf("no skills found in %s", root))
 	}
 
 	// Print discovery summary
@@ -3132,11 +3135,11 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 		for i, s := range withoutEval {
 			names[i] = s.Name
 		}
-		return fmt.Errorf("--strict: %d skills lack eval files: %s", len(withoutEval), strings.Join(names, ", "))
+		return discoveryEmptyError(fmt.Errorf("--strict: %d skills lack eval files: %s", len(withoutEval), strings.Join(names, ", ")))
 	}
 
 	if len(withEval) == 0 {
-		return fmt.Errorf("no skills with eval files found in %s", root)
+		return discoveryEmptyError(fmt.Errorf("no skills with eval files found in %s", root))
 	}
 
 	var skillDirs []string
@@ -3197,7 +3200,7 @@ func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfi
 
 	if outputDir != "" {
 		if err := writeOutputDir(outputDir, allSkillResults); err != nil {
-			return fmt.Errorf("failed to write output directory: %w", err)
+			return resultWriteError(fmt.Errorf("failed to write output directory: %w", err))
 		}
 		for _, result := range allSkillResults {
 			if err := removePartialOutcomes(result.outcomes); err != nil {

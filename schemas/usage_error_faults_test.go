@@ -33,34 +33,38 @@ func taxonomyCodes(t *testing.T, raw string) []string {
 	return codes
 }
 
+// publishedFaults merges the faults lists of taxonomy 1.2 (codes 1.0 through
+// 1.2) and taxonomy 1.3 (its own codes).
 func publishedFaults(t *testing.T) map[string]faultEntry {
 	t.Helper()
-	var doc struct {
-		FaultClasses map[string]string `json:"fault_classes"`
-		Faults       []faultEntry      `json:"faults"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(schemas.UsageErrorTelemetryTaxonomy12JSON), &doc))
-	for _, class := range []string{"user", "external", "waza"} {
-		require.Contains(t, doc.FaultClasses, class)
-	}
 	published := map[string]faultEntry{}
-	for _, f := range doc.Faults {
-		require.NotContains(t, published, f.ErrorCode, "one faults item per code")
-		published[f.ErrorCode] = f
+	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomy12JSON, schemas.UsageErrorTelemetryTaxonomy13JSON} {
+		var doc struct {
+			FaultClasses map[string]string `json:"fault_classes"`
+			Faults       []faultEntry      `json:"faults"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &doc))
+		for _, class := range []string{"user", "external", "waza"} {
+			require.Contains(t, doc.FaultClasses, class)
+		}
+		for _, f := range doc.Faults {
+			require.NotContains(t, published, f.ErrorCode, "one faults item per code")
+			published[f.ErrorCode] = f
+		}
 	}
 	return published
 }
 
-// Every code in taxonomies 1.0 through 1.2 has exactly one faults item, and
+// Every code in taxonomies 1.0 through 1.3 has exactly one faults item, and
 // every published code is registered with the same fault, service and hint.
 func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	published := publishedFaults(t)
 	var taxonomy []string
-	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON} {
+	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON,
+		schemas.UsageErrorTelemetryTaxonomy12JSON, schemas.UsageErrorTelemetryTaxonomy13JSON} {
 		taxonomy = append(taxonomy, taxonomyCodes(t, raw)...)
 	}
-	taxonomy12 := taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON)
-	require.ElementsMatch(t, append(slices.Clone(taxonomy), taxonomy12...), slices.Collect(maps.Keys(published)),
+	require.ElementsMatch(t, taxonomy, slices.Collect(maps.Keys(published)),
 		"every taxonomy code has a fault, and no fault names an unknown code")
 
 	registered := map[string]bool{}

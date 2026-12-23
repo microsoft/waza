@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,9 @@ import (
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 )
+
+// errNoSkillsDetected marks workspace detection that found no skill.
+var errNoSkillsDetected = errors.New("no skills detected in workspace; provide a path or skill name")
 
 type projectWorkspaceDetectPaths struct {
 	configDir string
@@ -102,7 +106,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 	case workspace.ContextSingleSkill, workspace.ContextMultiSkill:
 		return ctx, nil
 	default:
-		return nil, fmt.Errorf("no skills detected in workspace; provide a path or skill name")
+		return nil, errNoSkillsDetected
 	}
 }
 
