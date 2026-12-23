@@ -10,16 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testConfigReference = "https://microsoft.github.io/waza/reference/waza-yaml/"
-
 func TestRunProjectConfigAdmission(t *testing.T) {
 	const results = "paths:\n  results: custom-results\n"
 	for _, tc := range []struct {
 		name, config, diagnostic string
-		customResults            bool
+		customResults            int
 	}{
 		{name: "missing"},
-		{name: "valid", config: results, customResults: true},
+		{name: "valid", config: results, customResults: 1},
 		{name: "unknown", config: results + "defaults:\n  unexpected: secret-marker\n",
 			diagnostic: `.waza.yaml line 4: unknown key "unexpected"`},
 		{name: "syntax", config: results + "defaults:\n  @secret-marker: true\n",
@@ -30,19 +28,16 @@ func TestRunProjectConfigAdmission(t *testing.T) {
 			diagnostic: ".waza.yaml line 4: files.evalFile must be a filename"},
 		{name: "trailing document", config: results + "---\nsecret-marker: true\n",
 			diagnostic: ".waza.yaml line 3: expected a single YAML document"},
+		{name: "null document", config: "null\n", diagnostic: ".waza.yaml line 1: expected a YAML mapping"},
+		{name: "empty document", config: "---\n", diagnostic: ".waza.yaml line 2: expected a YAML mapping"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			writeProjectConfigTestFile(t, "eval.yaml", `name: config-test
 skill: config-test
 version: "1.0"
-config:
-  trials_per_task: 1
-  timeout_seconds: 10
-  executor: mock
-  model: config-test-model
-tasks:
-  - task.yaml
+config: {trials_per_task: 1, timeout_seconds: 10, executor: mock, model: config-test-model}
+tasks: [task.yaml]
 `)
 			writeProjectConfigTestFile(t, "task.yaml", "id: config-test\nname: Config test\ninputs:\n  prompt: Hello\n")
 			if tc.config != "" {
@@ -54,11 +49,7 @@ tasks:
 				require.Equal(t, ExitSuccess, reportExit(&stderr, err), stderr.String())
 				matches, err := filepath.Glob(filepath.Join("custom-results", "*", "config-test-model.json"))
 				require.NoError(t, err)
-				if tc.customResults {
-					require.Len(t, matches, 1)
-				} else {
-					require.Empty(t, matches)
-				}
+				require.Len(t, matches, tc.customResults)
 				return
 			}
 			assertProjectConfigCLIError(t, tc.diagnostic, "run", "eval.yaml")
@@ -72,13 +63,21 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	t.Chdir(t.TempDir())
 	config := "defaults:\n  unexpected: secret-marker\n"
 	writeProjectConfigTestFile(t, ".waza.yaml", config)
+	writeProjectConfigTestFile(t, "SKILL.md", "# Test")
 	const diagnostic = `.waza.yaml line 2: unknown key "unexpected"`
-	assertProjectConfigCLIError(t, diagnostic, "results", "list")
-	assertProjectConfigCLIError(t, diagnostic, "run", "--runner-compat", "eval.yaml")
-
 	workflow := filepath.Join(".github", "workflows", "eval.yml")
 	writeProjectConfigTestFile(t, workflow, "existing workflow")
-	assertProjectConfigCLIError(t, diagnostic, "init", "--no-skill")
+	for _, args := range [][]string{
+		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."},
+		{"registry", "search", "test"}, {"quality", "SKILL.md", "--format", "invalid"},
+		{"adversarial", "--list-packs"}, {"run", "--runner-compat", "eval.yaml"}, {"init", "--no-skill"},
+	} {
+		assertProjectConfigCLIError(t, diagnostic, args...)
+	}
+	_, _, err := execute(&bytes.Buffer{}, []string{"--no-update-check", "quality", "SKILL.md", "--format", "invalid", "--model", "fixed"})
+	require.ErrorContains(t, err, `invalid format "invalid"`)
+	_, _, err = execute(&bytes.Buffer{}, []string{"--no-update-check", "adversarial", "--list-packs", "--model", "fixed"})
+	require.NoError(t, err)
 	for path, want := range map[string]string{".waza.yaml": config, workflow: "existing workflow"} {
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
@@ -94,7 +93,7 @@ func assertProjectConfigCLIError(t *testing.T, diagnostic string, args ...string
 	code := reportExit(&stderr, err)
 	require.Equal(t, ExitError, code)
 	require.Contains(t, stderr.String(), diagnostic)
-	require.Contains(t, stderr.String(), testConfigReference)
+	require.Contains(t, stderr.String(), "https://microsoft.github.io/waza/reference/waza-yaml/")
 	require.NotContains(t, stderr.String(), "secret-marker")
 	require.Equal(t, usagetelemetry.CommandSetupError, commandOutcome(err, code, entered))
 	require.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode(commandName(cmd), err, entered))

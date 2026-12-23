@@ -251,12 +251,16 @@ func Load(startDir string) (*ProjectConfig, error) {
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return nil, parseLoadError(err)
 	}
+	root := document.Content[0] // Successful Decode guarantees a document.
+	if root.Kind != yaml.MappingNode {
+		return nil, &LoadError{line: strconv.Itoa(root.Line), detail: "expected a YAML mapping"}
+	}
 	fileCfg.Defaults.modelPresent = projectModelPresent(&document)
 
 	// Merge file values onto defaults.
 	mergeConfig(cfg, &fileCfg)
 	if err := validateConfig(cfg); err != nil {
-		return nil, &LoadError{line: fieldLine(&document, err.key), detail: err.Error(), cause: err}
+		return nil, &LoadError{line: fieldLine(&document, err.key), detail: err.key + " " + err.reason}
 	}
 
 	return cfg, nil

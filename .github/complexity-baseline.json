@@ -579,7 +579,7 @@
     {
       "file": "cmd/waza/cmd_init.go",
       "function": "initCommandE",
-      "complexity": 95
+      "complexity": 93
     },
     {
       "file": "cmd/waza/cmd_init_ci_test.go",
@@ -669,7 +669,7 @@
     {
       "file": "cmd/waza/cmd_results.go",
       "function": "newResultsListCommand",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -694,7 +694,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 76
+      "complexity": 73
     },
     {
       "file": "cmd/waza/cmd_run.go",

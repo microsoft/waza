@@ -14,9 +14,8 @@ const configReference = "https://microsoft.github.io/waza/reference/waza-yaml/"
 
 // LoadError reports only structural information about an invalid project file.
 type LoadError struct {
-	line   string
-	detail string
-	cause  error
+	line, detail string
+	cause        error
 }
 
 func (e *LoadError) Error() string {
@@ -50,11 +49,7 @@ func parseLoadError(err error) *LoadError {
 	return diagnostic
 }
 
-type invalidField struct {
-	key, reason string
-}
-
-func (e *invalidField) Error() string { return e.key + " " + e.reason }
+type invalidField struct{ key, reason string }
 
 func fieldLine(document *yaml.Node, field string) string {
 	node := document
