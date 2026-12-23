@@ -14,12 +14,16 @@ import (
 const (
 	reportIssueURL   = "https://github.com/microsoft/waza/issues/new"
 	unclassifiedHint = "If the error message does not point to your input or setup, report it at " + reportIssueURL
+	commandLineHint  = "Check the command, its arguments and its flags with waza help <command>."
 )
 
 // failureContext carries what runMain knows about a failure beyond the error.
 type failureContext struct {
 	code     usagetelemetry.ErrorCode
 	annotate bool
+	// commandLine marks failures before the command ran: unknown commands,
+	// flags, arguments or help topics. They are the user's input.
+	commandLine bool
 }
 
 // annotatedCommand reports whether a command's failures get a fault line.
@@ -51,6 +55,14 @@ func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
 	return code != usagetelemetry.NoErrorCode || exit != ExitTestFailed
 }
 
+// failureLine reports an unclassified command-line failure as a setup problem.
+func failureLine(fc failureContext) string {
+	if fc.commandLine && fc.code == usagetelemetry.NoErrorCode {
+		return "waza: command-line problem, not a waza bug. " + commandLineHint
+	}
+	return faultLine(fc.code)
+}
+
 // faultLine is the one line printed after the error message.
 func faultLine(code usagetelemetry.ErrorCode) string {
 	spec, ok := usagetelemetry.LookupError(code)
@@ -72,6 +84,6 @@ func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc
 	applies := fc.annotate && faultApplies(err, exit, fc.code)
 	_, _ = fmt.Fprintln(diagnostics, message)
 	if applies {
-		_, _ = fmt.Fprintln(diagnostics, faultLine(fc.code))
+		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))
 	}
 }

@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counts as `waza` (#1632).
 - After a failed command, waza prints one line saying whether the failure is
   your setup (`user`), an outside service (`external`, naming it) or a likely
-  waza bug (`waza`), with the code's fix hint. Unclassified errors count as
-  possible waza bugs and link to the issue tracker; completed verdicts,
+  waza bug (`waza`), with the code's fix hint. Unknown commands, flags,
+  arguments and help topics are reported as command-line problems. Other
+  unclassified errors count as possible waza bugs and link to the issue
+  tracker; completed verdicts,
   cancellations, deadlines and the `waza runner` protocol print no line. Exit
   codes and telemetry events are unchanged (#1632).
 

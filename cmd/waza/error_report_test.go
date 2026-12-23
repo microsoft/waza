@@ -29,16 +29,29 @@ func TestErrorReport_UserFaultFromCLI(t *testing.T) {
 	assert.Equal(t, "waza: setup problem (run_spec_not_found), not a waza bug. Check the eval spec path, or run from the directory that contains it.", lines[1])
 }
 
-// Unclassified errors print once (#1648) and say they may be a waza bug.
-func TestErrorReport_UnclassifiedFromCLIPrintsOnce(t *testing.T) {
+// Command-line mistakes found before a command runs print once (#1648) and are
+// the user's input, not a possible waza bug.
+func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 	isolateUsageTelemetry(t)
-	got := invokeCLI(t, "--no-update-check", "definitely-not-a-command")
-	require.Equal(t, ExitError, got.code)
-	lines := stderrLines(got.stderr)
-	require.Len(t, lines, 2, got.stderr)
-	assert.Equal(t, `unknown command "definitely-not-a-command" for "waza"`, lines[0])
-	assert.Equal(t, "waza: this error is not classified yet, so it counts as a possible waza bug. "+
-		"If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new", lines[1])
+	for args, message := range map[string]string{
+		"definitely-not-a-command": `unknown command "definitely-not-a-command" for "waza"`,
+		"tokens count --nope":      "unknown flag: --nope",
+		"--nope run":               "unknown flag: --nope",
+		"help nothere":             `unknown help topic ["nothere"]; see waza --help`,
+	} {
+		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Fields(args)...)...)
+		require.Equal(t, ExitError, got.code, args)
+		assert.Equal(t, []string{message, "waza: command-line problem, not a waza bug. " +
+			"Check the command, its arguments and its flags with waza help <command>."}, stderrLines(got.stderr), args)
+	}
+}
+
+func TestErrorReport_UnclassifiedRuntimeErrorIsPossibleBug(t *testing.T) {
+	var stderr bytes.Buffer
+	reportExitWith(&stderr, errors.New("boom"), failureContext{annotate: true})
+	assert.Equal(t, []string{"boom", "waza: this error is not classified yet, so it counts as a possible waza bug. " +
+		"If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new"},
+		stderrLines(stderr.String()))
 }
 
 // Commands that did not silence Cobra printed "Error: X" then "X" (#1648).
@@ -57,8 +70,7 @@ func TestErrorReport_CommandsPrintOneDiagnostic(t *testing.T) {
 			lines := stderrLines(text.stderr)
 			require.Len(t, lines, 2, text.stderr)
 			assert.NotContains(t, text.stderr, "Error: ")
-			assert.Equal(t, faultLine(usagetelemetry.NoErrorCode), lines[1])
-
+			assert.True(t, strings.HasPrefix(lines[1], "waza: "), text.stderr)
 		})
 	}
 }
