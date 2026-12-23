@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before starting Windows Go tests (#1541).
 
 ### Fixed
+- Release CI reopens issues closed as completed before their milestone release
+  publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write
