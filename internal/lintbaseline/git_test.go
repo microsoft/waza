@@ -87,7 +87,8 @@ func TestLocalBaseUsesMergeBase(t *testing.T) {
 }
 
 // branchBehindMain checks out a branch cut from a commit recording branchPoint,
-// while origin/main has a later commit recording mainLater.
+// while origin/main has a later commit recording mainLater. A nil branchPoint
+// forks the branch before any baseline file existed.
 func branchBehindMain(t *testing.T, branchPoint, mainLater []Entry) string {
 	t.Helper()
 	root := fixtureDirectory(t)
@@ -97,22 +98,31 @@ func branchBehindMain(t *testing.T, branchPoint, mainLater []Entry) string {
 			t.Fatal(err)
 		}
 	}
-	commitBaseline := func(entries []Entry, message string) {
+	commit := func(name, content, message string) {
+		t.Helper()
+		writeFixture(t, root, filepath.FromSlash(name), content)
+		git("add", "--", name)
+		git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+	}
+	baselineJSON := func(entries []Entry) string {
 		t.Helper()
 		data, err := json.Marshal(Snapshot(entries))
 		if err != nil {
 			t.Fatal(err)
 		}
-		writeFixture(t, root, filepath.FromSlash(BaselinePath), string(data))
-		git("add", "--", BaselinePath)
-		git("-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+		return string(data)
 	}
 	git("init", "--quiet", "--initial-branch=main")
 	git("config", "user.name", "Shayne Boyer")
 	git("config", "user.email", "7681382+spboyer@users.noreply.github.com")
-	commitBaseline(branchPoint, "test: baseline at branch point")
+	git("config", "core.autocrlf", "false")
+	if branchPoint == nil {
+		commit("README.md", "history before the complexity baseline\n", "test: history before baseline")
+	} else {
+		commit(BaselinePath, baselineJSON(branchPoint), "test: baseline at branch point")
+	}
 	git("branch", "feature")
-	commitBaseline(mainLater, "test: main changes baseline after branch point")
+	commit(BaselinePath, baselineJSON(mainLater), "test: main changes baseline after branch point")
 	git("update-ref", "refs/remotes/origin/main", "HEAD")
 	git("checkout", "--quiet", "feature")
 	t.Setenv("WAZA_COMPLEXITY_BASE", "")
@@ -121,11 +131,30 @@ func branchBehindMain(t *testing.T, branchPoint, mainLater []Entry) string {
 	return root
 }
 
+func TestLocalBaseNeverBootstraps(t *testing.T) {
+	existing := Entry{"example.go", "Existing", 18}
+	root := branchBehindMain(t, nil, []Entry{existing})
+	output, err := gitOutput(root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergeBase := strings.TrimSpace(output)
+	additions := Snapshot([]Entry{existing, {"example.go", "New", 16}})
+	err = checkBase(root, additions, mergeBase)
+	if err == nil || !strings.Contains(err.Error(), "merge "+localComplexityBase) {
+		t.Fatalf("pre-baseline merge base reactivated bootstrap locally: %v", err)
+	}
+	t.Setenv("WAZA_COMPLEXITY_BASE", mergeBase)
+	if err := checkBase(root, additions, mergeBase); err != nil {
+		t.Fatalf("explicit reviewed bootstrap base rejected: %v", err)
+	}
+}
+
 func TestExplicitBootstrap(t *testing.T) {
-	if err := checkBootstrap(BootstrapBase); err != nil {
+	if err := checkBootstrap(BootstrapBase, BootstrapBase); err != nil {
 		t.Fatalf("explicit reviewed bootstrap: %v", err)
 	}
-	if err := checkBootstrap("1111111111111111111111111111111111111111"); err == nil {
+	if err := checkBootstrap("1111111111111111111111111111111111111111", BootstrapBase); err == nil {
 		t.Fatal("a later missing baseline reactivated bootstrap")
 	}
 }

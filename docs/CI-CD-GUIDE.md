@@ -625,7 +625,9 @@ entry is not charged for functions it never touched;
 CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
 for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
 evidence fails. The initial reviewed bootstrap is allowed only against
-`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7` selected through `WAZA_COMPLEXITY_BASE`;
+a later deletion cannot reactivate it, and a local merge base without the
+baseline fails until the branch merges `origin/main`.
 Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
 ratchet and this base guard. Release checks compare the already-landed source
 baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
