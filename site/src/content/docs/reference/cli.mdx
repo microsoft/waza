@@ -2164,6 +2164,11 @@ file and never invokes an agent or judge model.
 Re-grade previous evaluation results without re-executing the agent.
 
 File-based graders require the actual preserved agent workspace via `--workspace`. Snapshot hashes and tool events cannot reconstruct those files. Prompt graders may contact the configured judge model.
+Legacy prompt graders (without `config.evidence_context`) judge each run's saved
+final output with the grader's own `model`, then `--judge-model`, then
+`config.judge_model`, then `config.model`.
+`grade` starts this judge only when such a grader runs, so deterministic regrades
+never start Copilot; its new sessions are recorded in `regrade_usage`.
 
 Final prompt graders with `config.evidence_context` instead verify the persisted
 `judge_evidence` bundle and create fresh isolated judge sessions, never resuming

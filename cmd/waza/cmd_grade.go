@@ -145,7 +145,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		}
 	}
 	var regradeScope *execution.UsageScope
-	if evidenceRequested {
+	if recordsRegradeUsage(evidenceRequested, spec.Graders, allTasks) {
 		ctx, regradeScope = execution.NewUsageScope(ctx)
 	}
 
@@ -188,6 +188,8 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		effectiveJudgeModel = spec.Config.JudgeModel
 	}
 	judgeReasoningEffort := spec.Config.JudgeReasoningEffort
+	legacyJudge := newLazyGradeJudge(effectiveJudgeModel, spec.Config.ModelID)
+	defer func() { resultErr = errors.Join(resultErr, legacyJudge.Close()) }()
 
 	taskResults := make(map[string]models.GradeOutcome)
 	gradedOutcomes := make([]models.TestOutcome, 0, len(allTasks))
@@ -243,7 +245,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
 		evidenceAttempted = evidenceAttempted || usesEvidence
 		result, gradedRuns, gradeErr := gradeTaskRunsWithJudge(ctx, spec, tc, runs, workspace, effectiveJudgeModel, errW, verbose,
-			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor})
+			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor, LegacyExecutor: legacyJudge})
 		if gradeErr != nil {
 			if !evidenceAttempted {
 				return fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr)
@@ -413,6 +415,8 @@ type evidenceGradeSource struct {
 	EvalID   string
 	Cached   bool
 	Executor graders.Executor
+	// LegacyExecutor judges prompt graders without evidence_context.
+	LegacyExecutor graders.Executor
 }
 
 func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, runs []models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (models.GradeOutcome, []models.RunResult, error) {
@@ -564,6 +568,10 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		Outcome:            make(map[string]any),
 		Metadata:           make(map[string]any),
 		JudgeModelFallback: spec.Config.ModelID,
+		// Error-status runs returned above, so a non-evidence run's saved
+		// output is the candidate for legacy prompt graders.
+		OutputPresent: !usesEvidence,
+		Executor:      legacyGradeExecutor(source, usesEvidence),
 	}
 	if usesEvidence {
 		origin, err := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: source.EvalID, Task: tc, Run: run})
