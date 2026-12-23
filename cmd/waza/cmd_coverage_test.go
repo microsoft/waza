@@ -180,6 +180,37 @@ func TestBuildCoverageReport_ConfiguredPaths(t *testing.T) {
 	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
 }
 
+// Configured eval directories are not scanned for skills, so an eval fixture's
+// SKILL.md doesn't become a project skill.
+func TestBuildCoverageReport_ConfiguredEvalsNotScannedForSkills(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: skills/\n  evals: evals/\n")
+	writeSkill(t, root, filepath.Join("skills", "alpha"), "alpha")
+	writeSkill(t, root, filepath.Join("evals", "alpha", "context", "fixture"), "fixture")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "alpha", report.Skills[0].Skill)
+}
+
+// Configured hidden roots are scanned; hidden descendants stay skipped.
+func TestBuildCoverageReport_ConfiguredHiddenRoots(t *testing.T) {
+	root := t.TempDir()
+	writeEval(t, root, ".waza.yaml", "paths:\n  skills: .skills/\n  evals: .evals/\n")
+	writeSkill(t, root, filepath.Join(".skills", "alpha"), "alpha")
+	writeSkill(t, root, filepath.Join(".skills", ".hidden", "ghost"), "ghost")
+	writeEval(t, root, filepath.Join(".evals", "alpha", "eval.yaml"), "skill: alpha\ntasks:\n  - tasks/*.yaml\ngraders:\n  - type: prompt\n    name: judge\n")
+	writeTask(t, root, filepath.Join(".evals", "alpha", "tasks", "a.yaml"), "alpha-a")
+
+	report, err := buildCoverageReport(root, nil)
+	require.NoError(t, err)
+	require.Len(t, report.Skills, 1)
+	assert.Equal(t, "alpha", report.Skills[0].Skill)
+	assert.Equal(t, 1, report.Skills[0].Tasks)
+	assert.Equal(t, "⚠️ Partial", report.Skills[0].Coverage)
+}
+
 func TestBuildCoverageReport_InvalidConfigIsReported(t *testing.T) {
 	root := t.TempDir()
 	writeEval(t, root, ".waza.yaml", "paths:\n  skils: agents/\n")

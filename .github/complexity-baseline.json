@@ -544,7 +544,7 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "discoverEvalFiles",
-      "complexity": 18
+      "complexity": 16
     },
     {
       "file": "cmd/waza/cmd_gate.go",
