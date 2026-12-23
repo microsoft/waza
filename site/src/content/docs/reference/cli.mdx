@@ -726,6 +726,10 @@ Generated `tool_constraint` validators normalize recorded paths inside the
 temporary recording workspace to relative `path_pattern` regexes that match whole
 path components with portable `[/\\]` separators, and omit `path_pattern`
 when a tool targets the workspace root.
+The generated `check-response` `text` validator does not copy the recorded
+answer: its `regex_match` requires only a non-blank response, so a reworded but
+equivalent rerun passes. Recording writes no task when the response is empty or
+whitespace only. Add `contains` phrases or a `prompt` grader to assert content.
 
 ```bash
 waza new task from-prompt <prompt> <task-path>
