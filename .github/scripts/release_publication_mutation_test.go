@@ -80,11 +80,11 @@ func TestReleaseCLITagGateMutations(t *testing.T) {
 
 func TestReleasePublicationMutations(t *testing.T) {
 	source := readReleaseWorkflow(t, "release.yml")
-	for _, stepName := range []string{"Sync Version Files", "Prepare extension release notes", "Prepare extension packages", "Create exact extension tag exclusively",
+	for _, stepName := range []string{"Prepare extension packages", "Create or reuse exact extension tag",
 		"Require package-only extension release", "Publish Extension Provenance", "Update registry guidance", "Prepare registry-sync handoff",
 		"Upload registry-sync handoff", "Create Release PR", "Upload verified registry-sync receipt"} {
 		for _, field := range []string{"if", "continue-on-error", "run", "shell"} {
-			if field == "shell" && stepName != "Sync Version Files" && stepName != "Create Release PR" {
+			if field == "shell" && stepName != "Create Release PR" {
 				continue
 			}
 			t.Run(stepName+"/"+field, func(t *testing.T) {

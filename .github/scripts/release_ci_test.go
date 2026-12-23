@@ -1385,8 +1385,8 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		"Checkout Repository", "Require exact validated source", "Setup Go Environment",
 		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
-		"Install Azure Developer CLI", "Sync Version Files", "Prepare extension release notes", "Prepare extension packages",
-		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
+		"Install Azure Developer CLI", "Prepare extension packages",
+		"Record extension artifact provenance", "Create or reuse exact extension tag", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {
@@ -2096,8 +2096,8 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 		"Checkout Repository", "Require exact validated source", "Setup Go Environment",
 		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
-		"Install Azure Developer CLI", "Sync Version Files", "Prepare extension release notes", "Prepare extension packages",
-		"Record extension artifact provenance", "Create exact extension tag exclusively", "Release Extension",
+		"Install Azure Developer CLI", "Prepare extension packages",
+		"Record extension artifact provenance", "Create or reuse exact extension tag", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance", "Update registry guidance",
 		"Prepare registry-sync handoff", "Upload registry-sync handoff",
 	}); err != nil {

@@ -163,6 +163,13 @@ only to that workflow run. This candidate path has read-only repository
 permissions plus attestation permissions; it creates no version tag, GitHub
 Release assets, or public registry image.
 
+Qualification's `extension-dry-run` job also runs `.github/scripts/extension_prepare.sh`,
+the entry point `release.yml` uses, on the exact source without publishing. It
+checks committed `version.txt` and `extension.yaml`, writes the bounded notes,
+installs and checks the pinned Extensions Kit, and builds and packs the
+extension, so a notes, metadata or Kit failure fails before any tag exists.
+For a tag, the same job fails `release.yml` before the CLI release.
+
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
 profile is `major.minor.patch` (unsigned 64-bit components, no leading zeroes)
@@ -289,13 +296,14 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, verifies already-committed
+5. **release-extension** — After qualification and runner-image publication succeed, runs
+   `.github/scripts/extension_prepare.sh`, which verifies already-committed
    `version.txt` and `extension.yaml`, then writes this version's `CHANGELOG.md`
    section to a temporary notes file with `.github/scripts/release_notes.sh`.
    `azd x release` passes the notes to `gh` as one argument, which Linux caps at
    131072 bytes, so the job fails before building or creating the extension tag
    when that section is missing, duplicated, empty, or over 65536 bytes. It then
-   runs `.github/scripts/extension_prepare.sh`, which installs and checks the
+   installs and checks the
    pinned Extensions Kit and builds and packs the azd extension. The job records the exact source
    SHA and package digests in `release-provenance.txt`, creates the **Extension
    GitHub Release** (`Waza azd Extension vX.Y.Z`) with those notes, publishes the package-only
@@ -440,9 +448,13 @@ rerun the focused release workflow tests before publishing.
 That tagged contract consumes every GitHub release asset when publishing with
 `--repo`. Nonpackage assets therefore stop registry admission, and
 `release-provenance.txt` is uploaded only after successful registry publication.
-The workflow atomically creates the extension tag at the validated SHA through
-GitHub's create-ref endpoint before invoking Kit. Existing or concurrently
-created tags are rejected without replacement. CLI publication verifies its
+The workflow creates the extension tag at the validated SHA through GitHub's
+create-ref endpoint before invoking Kit, using
+[`extension_tag.sh`](../.github/scripts/extension_tag.sh). If an earlier attempt
+already created that tag at the same commit and no extension release exists,
+the script prints `extension_tag=reused` and publication resumes. A tag at
+another commit, an annotated tag, an existing extension release, or a failed
+lookup stops the job without replacing the tag. CLI publication verifies its
 existing remote tag (including annotated tags), passes the exact target SHA,
 and forbids default-branch tag creation.
 Target metadata admission explicitly selects Bash with pipeline failure
@@ -588,9 +600,14 @@ existing release/registry state. The workflow never treats a partially published
 release as proof that remaining publishers succeeded, and the registry-sync PR is
 still subject to normal review and CI.
 
-An existing extension tag, failed package publication, failed registry update,
-or failed provenance upload remains explicit partial state requiring inspection;
-rerunning cannot overwrite the reserved tag or existing provenance. Ref creation
+A failure after the extension tag is created but before `azd x release` creates
+the extension release is resumable: rerun the failed `Release Extension` job,
+and it reuses the tag at the same commit. A rerun uses the workflow file at the
+tag, so this applies only to tags whose `release.yml` includes
+`extension_tag.sh`. An existing extension release, failed package publication,
+failed registry update, or failed provenance upload remains explicit partial
+state requiring inspection; rerunning cannot overwrite the reserved tag or
+existing provenance. Ref creation
 and subsequent publication are not a transaction against other remote writers.
 The generated registry-sync branch uses an empty-expected-value ref lease:
 creation only, never force-update or deletion of an existing branch. A collision

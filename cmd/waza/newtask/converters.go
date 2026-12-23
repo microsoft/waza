@@ -15,6 +15,11 @@ import (
 	"github.com/microsoft/waza/internal/utils"
 )
 
+// nonBlankResponsePattern matches any rune outside Unicode White_Space, the set
+// strings.TrimSpace removes. Generated response checks assert only that an
+// answer exists: a recorded transcript's wording is not stable across reruns.
+const nonBlankResponsePattern = `[^\s\v\p{Z}\x{85}]`
+
 type toolType string
 
 const (
@@ -175,7 +180,7 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 		}
 	}
 
-	if responses.Len() == 0 {
+	if strings.TrimSpace(responses.String()) == "" {
 		return nil, errors.New("no assistant response was captured; refusing to generate an always-passing response check")
 	}
 
@@ -225,9 +230,7 @@ func createTestCaseFromCopilotEvents(events iter.Seq2[copilot.SessionEvent, erro
 		Identifier: "check-response",
 		Kind:       models.GraderKindText,
 		Parameters: models.TextGraderParameters{
-			ContainsCS: []string{
-				responses.String(),
-			},
+			RegexMatch: []string{nonBlankResponsePattern},
 		},
 	})
 
