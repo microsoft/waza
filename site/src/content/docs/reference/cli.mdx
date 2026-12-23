@@ -652,7 +652,8 @@ Creates:
 The generated eval filename, task glob, and task filename suffix come from `.waza.yaml` `files` settings when configured.
 The skill flow creates each file exclusively: it refuses to overwrite any
 existing file or link, including one created by another process during
-scaffolding, and on failure removes only files it created and still owns.
+scaffolding, and on failure removes only files it created and still owns. A
+file another process puts at a generated path is kept, and rollback reports it.
 Like scenario mode, it rejects symlinked parent directories in the output path.
 Scenario mode creates one `workflow<files.taskFileSuffix>` task under `tasks/`
 when selected by `files.taskGlob`, otherwise in its matching literal directory,

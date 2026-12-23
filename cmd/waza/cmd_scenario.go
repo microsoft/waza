@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -136,19 +137,8 @@ func writeScenarioFiles(paths []string, parents map[string]*os.Root, base string
 					err = errors.Join(err, fmt.Errorf("inspecting scaffold rollback ownership %s: %w", path, originalErr))
 					continue
 				}
-				parent, name := parents[path], filepath.Base(path)
-				current, statErr := parent.Lstat(name)
-				switch {
-				case errors.Is(statErr, os.ErrNotExist):
-					continue
-				case statErr != nil:
-					err = errors.Join(err, fmt.Errorf("checking scaffold rollback %s: %w", path, statErr))
-				case !os.SameFile(original, current):
-					err = errors.Join(err, fmt.Errorf("refusing scaffold rollback of replaced file %s; inspect retained output", path))
-				default:
-					if removeErr := parent.Remove(name); removeErr != nil {
-						err = errors.Join(err, fmt.Errorf("rolling back scaffold output %s: %w", path, removeErr))
-					}
+				if rollbackErr := rollbackScaffoldFile(parents[path], filepath.Base(path), path, original); rollbackErr != nil {
+					err = errors.Join(err, rollbackErr)
 				}
 			}
 		}
@@ -170,6 +160,42 @@ func writeScenarioFiles(paths []string, parents map[string]*os.Root, base string
 		}
 	}
 	return nil
+}
+
+// afterScaffoldRollbackCapture lets tests act between capturing a leaf and
+// checking its identity.
+var afterScaffoldRollbackCapture = func(*os.Root, string) {}
+
+// rollbackScaffoldFile removes name only if it is still the file this call
+// created. It first renames the entry to an unguessable sibling, so a
+// replacement made at name at any point remains there or is restored there; a
+// competing scaffold file is never deleted. A process that deliberately swaps
+// the private quarantine entry between the identity check and removal is out
+// of scope: deletion is by path, and no portable handle-based unlink exists.
+func rollbackScaffoldFile(parent *os.Root, name, path string, original os.FileInfo) error {
+	quarantine := "." + name + ".waza-rollback-" + rand.Text()
+	if err := parent.Rename(name, quarantine); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("checking scaffold rollback %s: %w", path, err)
+	}
+	afterScaffoldRollbackCapture(parent, name)
+	captured, err := parent.Lstat(quarantine)
+	if err == nil && os.SameFile(original, captured) {
+		if removeErr := parent.Remove(quarantine); removeErr != nil {
+			return fmt.Errorf("rolling back scaffold output %s (retained as %s): %w", path, quarantine, removeErr)
+		}
+		return nil
+	}
+	// Link never replaces an entry that appeared at name meanwhile.
+	if linkErr := parent.Link(quarantine, name); linkErr != nil {
+		return errors.Join(err, fmt.Errorf("refusing scaffold rollback of replaced file %s; it was retained as %s: %w",
+			path, filepath.Join(filepath.Dir(path), quarantine), linkErr))
+	}
+	if removeErr := parent.Remove(quarantine); removeErr != nil {
+		return fmt.Errorf("refusing scaffold rollback of replaced file %s; remove its extra link %s: %w", path, quarantine, removeErr)
+	}
+	return fmt.Errorf("refusing scaffold rollback of replaced file %s; inspect retained output", path)
 }
 
 func writeScenarioFileAt(parent *os.Root, name, path, contents string) (*os.File, error) {
