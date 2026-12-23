@@ -15,7 +15,8 @@ says whose problem the failure is and what to do next. Exit codes are unchanged.
 | `waza` | A defect in waza. | `waza: this looks like a waza bug (<code>). <hint> Report it at https://github.com/microsoft/waza/issues/new` |
 | unclassified | waza has no code for this failure yet. It counts as `waza`. | `waza: this error is not classified yet, so it counts as a possible waza bug. If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new` |
 
-No fault line is printed for a completed negative verdict (failed tests, or an
+No fault line is printed for a completed negative verdict (failed tests, a
+`waza gate` golden failure, an unsafe `waza adversarial` outcome, or an
 unclassified failure that exits with code 1), for a cancellation or deadline, or for the
 `waza runner` protocol commands, whose stderr is part of the runner contract.
 Hints are fixed sentences and never repeat paths, secrets or values from your
