@@ -52,17 +52,15 @@ func publishedFaults(t *testing.T) map[string]faultEntry {
 }
 
 // Every code in taxonomies 1.0 through 1.2 has exactly one faults item, and
-// every registered code is published with the same fault, service and hint.
-// A published code may be unregistered only while its taxonomy 1.2 emission
-// is pending.
+// every published code is registered with the same fault, service and hint.
 func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	published := publishedFaults(t)
 	var taxonomy []string
 	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON} {
 		taxonomy = append(taxonomy, taxonomyCodes(t, raw)...)
 	}
-	pending := taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON)
-	require.ElementsMatch(t, append(slices.Clone(taxonomy), pending...), slices.Collect(maps.Keys(published)),
+	taxonomy12 := taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON)
+	require.ElementsMatch(t, append(slices.Clone(taxonomy), taxonomy12...), slices.Collect(maps.Keys(published)),
 		"every taxonomy code has a fault, and no fault names an unknown code")
 
 	registered := map[string]bool{}
@@ -72,7 +70,7 @@ func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 		require.True(t, ok, "registered code %s is not published", spec.Code)
 		require.Equal(t, faultEntry{string(spec.Code), string(spec.Fault), spec.Service, spec.Hint}, f)
 	}
-	for _, code := range taxonomy {
-		require.True(t, registered[code], "released code %s is not registered", code)
+	for code := range published {
+		require.True(t, registered[code], "published code %s is not registered", code)
 	}
 }

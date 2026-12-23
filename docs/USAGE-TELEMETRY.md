@@ -227,7 +227,7 @@ referenced schema or file cannot be loaded is not counted as
 `run_spec_invalid`. The collector validates and stores schema 1.3 before
 ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)).
 
-### Taxonomy 1.2 (contract, not yet emitted)
+### Taxonomy 1.2 (classified, not yet emitted)
 
 Schema 1.4, [`schemas/usage-error-telemetry-1.4.schema.json`](../schemas/usage-error-telemetry-1.4.schema.json),
 defines six `waza run` codes for failures after the spec loads, from
@@ -244,8 +244,9 @@ It is the 1.3 command shape with `taxonomy_version: "1.2"`; no model name,
 hook command, path or message is sent. The codes do not reuse earlier code
 strings, so each code still names one group. Task admission, required skills,
 task loading, workspace checks, session resume or send failures, mixed causes,
-cancellation and deadlines stay unclassified. The CLI ships with 1.4 emission
-disabled until the collector validates and stores it (#1256).
+cancellation and deadlines stay unclassified. The CLI classifies these causes
+but ships with 1.4 emission disabled until the collector validates and stores
+it (#1256).
 
 Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
 taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
