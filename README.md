@@ -934,7 +934,7 @@ wildcard-directory globs; otherwise they use a matching literal directory.
 Incompatible or unsafe configurations fail before writing. The task glob must
 select only generated task files, not evals, fixtures or metadata. For example,
 `fixtures/*.yaml` works, while `fixtures/*` also selects `.gitkeep` and is rejected.
-Scenario scaffolding rejects symlinked parent directories in the selected
+Eval and scenario scaffolding reject symlinked parent directories in the selected
 output path, including the scaffold root and generated task/fixture parents.
 Use a physical output path instead. Relative paths start at the retained working
 directory; absolute paths are admitted from their filesystem root. Only the

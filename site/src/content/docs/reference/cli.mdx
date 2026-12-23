@@ -655,6 +655,11 @@ Creates:
 | `--template` | Scenario template: `repository` (default), `cli`, or `mcp`; requires `--scenario`. |
 
 The generated eval filename, task glob, and task filename suffix come from `.waza.yaml` `files` settings when configured.
+The skill flow creates each file exclusively: it refuses to overwrite any
+existing file or link, including one created by another process during
+scaffolding, and on failure removes only files it created and still owns. A
+file another process puts at a generated path is kept, and rollback reports it.
+Like scenario mode, it rejects symlinked parent directories in the output path.
 Scenario mode creates one `workflow<files.taskFileSuffix>` task under `tasks/`
 when selected by `files.taskGlob`, otherwise in its matching literal directory,
 and a `fixtures/` directory beside the eval file; the repository template includes
@@ -690,8 +695,8 @@ aliases are accepted only when their targets exactly match the expected
 parent path cannot redirect subsequent file creation. Moving an admitted
 directory can move its outputs; rollback removes only this attempt's owned
 files, not unrelated content or whole directories. This is not a filesystem
-sandbox. This parent policy applies to scenario generation, not legacy
-skill/eval scaffolding.
+sandbox. This parent policy applies to both scenario and skill eval
+scaffolding.
 
 Scenario templates honor configured task discovery, including literal custom
 directories such as `cases/*.task.yaml`. An incompatible glob/suffix, unsafe
@@ -2860,7 +2865,9 @@ waza run eval.yaml --baseline -o results.json
 ## waza quality
 
 Evaluate skill content quality using an LLM-as-Judge. Scores the skill across five dimensions: clarity, completeness, trigger precision, scope coverage, and anti-patterns.
-This makes model calls and may incur charges.
+This makes model calls and may incur charges. A missing, empty or unparsable
+`SKILL.md` is reported before waza starts Copilot, so fix local input errors
+without authenticating first.
 
 ```bash
 waza quality <skill-path>
