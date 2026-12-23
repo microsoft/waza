@@ -3704,7 +3704,7 @@
     {
       "file": "internal/runnerunit/submit.go",
       "function": "(*Service).Submit",
-      "complexity": 76
+      "complexity": 74
     },
     {
       "file": "internal/runnerunit/submit.go",
