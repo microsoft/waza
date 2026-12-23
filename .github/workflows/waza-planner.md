@@ -83,6 +83,7 @@ safe-outputs:
         actions: read
         contents: read
         issues: write
+        pull-requests: read
       inputs:
         proposal:
           description: JSON planning batch using the schema described in the workflow prompt
@@ -157,7 +158,8 @@ treat their missing layer state as ready; repair the comment before the next run
 `gating_workflow` is present only when the full, trusted issue body identifies a gating workflow,
 even if its marker is outside the excerpt. Use this field for gating intake,
 not the excerpted body. `linked_prs` lists pull
-requests GitHub links as closing the issue; `null` means unknown, not absent.
+requests GitHub links as closing the issue; `merged_to_main` confirms an
+exact `microsoft/waza:main` merge. A `null` list means unknown, not absent.
 Text from authors without write access, including issue and pull request
 titles and branch names, is withheld (`body_withheld`, `title_withheld`,
 `withheld`) to match the approved-integrity GitHub reads; plan those issues
@@ -244,10 +246,11 @@ inventory is incomplete: call `safeoutputs-report_incomplete` instead of a plan.
    when scope is ready again. The `size:large` PR marker is for an explicitly
    justified PR exception, not for admitting unsplittable planner work.
 4. Propose `release:ready` on a release tracker only when its milestone has
-   implementation issues, all are ready, and scope was unchanged. Any open
-   member without `agent:ready`, including a release prerequisite such as
-   registry or publication guidance, keeps the release not ready. An open
-   issue whose trusted body has a line starting `This is a release
+   implementation issues, all are currently verified and ready, and scope
+   was unchanged. A member without `agent:ready` counts only if a closing PR
+   merged into `microsoft/waza:main`; use `keep`, not `ready`, for landed work.
+   The apply job checks this evidence and the same live labels and blockers
+   for both paths. An open issue whose trusted body has a line starting `This is a release
    prerequisite` or `Release prerequisite:` (optionally quoted) keeps the
    release not ready until it closes, even with `agent:ready` (release
    lesson L20). Passing mentions or negations do not count. Propose
