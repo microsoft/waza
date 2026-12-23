@@ -11,7 +11,6 @@ import (
 
 	"github.com/microsoft/waza/internal/adversarial"
 	"github.com/microsoft/waza/internal/models"
-	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -80,9 +79,9 @@ Examples:
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
-				projectCfg, err := projectconfig.Load(".")
+				projectCfg, err := loadProjectConfig(".")
 				if err != nil {
-					projectCfg = projectconfig.New()
+					return err
 				}
 				opts.model = resolveDefaultActorModel(projectCfg)
 			}

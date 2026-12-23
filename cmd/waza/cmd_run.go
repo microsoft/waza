@@ -342,6 +342,10 @@ config.executor: mock checks only the harness, not agent quality.`,
 }
 
 func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
+	cfg, err := loadProjectConfig(".")
+	if err != nil {
+		return err
+	}
 	handled, err := runCompatibilityIfRequested(cmd, args)
 	if err != nil {
 		return err
@@ -394,11 +398,7 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 		}
 	}()
 
-	// Load .waza.yaml project config and apply defaults for unset flags
-	cfg, err := projectconfig.Load(".")
-	if err != nil || cfg == nil {
-		cfg = projectconfig.New()
-	}
+	// Apply project defaults for unset flags.
 	if !cmd.Flags().Changed("parallel") && cfg.Defaults.Parallel != nil {
 		parallel = *cfg.Defaults.Parallel
 	}
@@ -430,14 +430,10 @@ func runCommandE(cmd *cobra.Command, args []string) (retErr error) {
 	}
 
 	// Apply config defaults for output-dir when not explicitly set
-	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" {
-		wd, _ := os.Getwd()
-		if cfg, err := projectconfig.Load(wd); err == nil && cfg != nil && cfg.Paths.Results != projectconfig.DefaultResultsDir {
-			resultsPath := cfg.Paths.Results
-			cleaned := filepath.Clean(resultsPath)
-			if !filepath.IsAbs(cleaned) && !strings.HasPrefix(cleaned, "..") {
-				outputDir = cleaned
-			}
+	if outputDir == "" && !cmd.Flags().Changed("output-dir") && outputPath == "" && cfg.Paths.Results != projectconfig.DefaultResultsDir {
+		cleaned := filepath.Clean(cfg.Paths.Results)
+		if !filepath.IsAbs(cleaned) && !strings.HasPrefix(cleaned, "..") {
+			outputDir = cleaned
 		}
 	}
 

@@ -13,6 +13,7 @@ import (
 	"github.com/microsoft/waza/cmd/waza/tokens"
 	"github.com/microsoft/waza/internal/executionisolation"
 	"github.com/microsoft/waza/internal/manifestaggregate"
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	versionpkg "github.com/microsoft/waza/internal/version"
 	"github.com/spf13/cobra"
@@ -167,12 +168,13 @@ func commandName(cmd *cobra.Command) string {
 }
 
 func commandOutcome(err error, code int, entered bool) string {
+	_, projectConfigFailure := errors.AsType[*projectconfig.LoadError](err)
 	switch {
 	case err == nil:
 		return usagetelemetry.CommandSuccess
 	case errors.Is(err, context.Canceled):
 		return usagetelemetry.CommandCancelled
-	case !entered:
+	case !entered || projectConfigFailure:
 		return usagetelemetry.CommandSetupError
 	case code == ExitTestFailed:
 		return usagetelemetry.CommandTestFailed
