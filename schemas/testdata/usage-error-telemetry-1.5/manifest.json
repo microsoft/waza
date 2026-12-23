@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "3233859026feec2ab9157bdf26d47e2d21c0cfd4b76f8fc134e5969a35ac29cd"
+      "sha256": "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "9b8df5f34aea6e8266b9bd858091d2cc3c4beb5d5d7d0d6e117757c8de695501"
+      "sha256": "b3248a545e8c8a47b6ac75e57f74d2bc1e2051ab7d2db2a966efed1ba945c12c"
     }
   ],
   "fixtures": [
@@ -113,6 +113,11 @@
       "path": "invalid-mismatch-run-output-write-failed.json",
       "expected": "invalid",
       "sha256": "7f8326bbd13e9160c4618235473479ab64adf247a49560b7d01eb3082c3bb09d"
+    },
+    {
+      "path": "invalid-mismatch-run-skill-not-found.json",
+      "expected": "invalid",
+      "sha256": "ea0708b6dcb0c0acf5445e246a051b144a6b808ca6e39d4f914dc76208eaf3e7"
     },
     {
       "path": "invalid-mismatch-run-task-timed-out.json",
@@ -238,6 +243,11 @@
       "path": "valid-run-output-write-failed.json",
       "expected": "valid",
       "sha256": "b99bacabcf4c1f0bc0c9adad158b91eeebb316985d672cf97429de323bead319"
+    },
+    {
+      "path": "valid-run-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "7f7f8ffe3cc15493d0fd85df0e0d824694226cf39d3b44c69cc37afa482f88b0"
     },
     {
       "path": "valid-run-task-timed-out.json",

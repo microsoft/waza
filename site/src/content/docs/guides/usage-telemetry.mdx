@@ -268,6 +268,7 @@ in the taxonomy's `faults` list; neither is an event field.
 | `run_duplicate_model`, `run_invalid_options` | `input` | `user` | Repeated `--model` values, or conflicting or invalid run options |
 | `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
 | `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
+| `run_skill_not_found` | `input` | `user` | A skill name argument that matches no skill |
 | `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 

@@ -46,7 +46,7 @@
     "outcome": {"enum": ["runtime_error", "setup_error"]},
     "duration_bucket": {"enum": ["lt_1s", "1s_10s", "10s_1m", "1m_10m", "10m_1h", "ge_1h"]},
     "taxonomy_version": {"const": "1.3"},
-    "error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval", "run_output_write_failed", "cli_unknown_command", "cli_unknown_flag", "cli_invalid_flag_value", "cli_invalid_arguments", "cli_missing_required_flag", "cli_invalid_flag_combination", "assure_calibrate_output_unsupported", "compare_policy_with_result_files"]},
+    "error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval", "run_output_write_failed", "run_skill_not_found", "cli_unknown_command", "cli_unknown_flag", "cli_invalid_flag_value", "cli_invalid_arguments", "cli_missing_required_flag", "cli_invalid_flag_combination", "assure_calibrate_output_unsupported", "compare_policy_with_result_files"]},
     "error_stage": {"enum": ["execute", "input"]}
   },
   "oneOf": [
@@ -60,6 +60,7 @@
     {"properties": {"error_code": {"const": "run_discovery_empty"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "run_workspace_no_eval"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "run_output_write_failed"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "execute"}}},
+    {"properties": {"error_code": {"const": "run_skill_not_found"}, "command": {"const": "run"}, "outcome": {"const": "runtime_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "cli_unknown_command"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "cli_unknown_flag"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},
     {"properties": {"error_code": {"const": "cli_invalid_flag_value"}, "command": {"$ref": "#/$defs/command"}, "outcome": {"const": "setup_error"}, "error_stage": {"const": "input"}}},

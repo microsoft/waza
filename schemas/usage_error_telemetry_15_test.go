@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "3233859026feec2ab9157bdf26d47e2d21c0cfd4b76f8fc134e5969a35ac29cd"
-	usageError13TaxonomySHA256 = "9b8df5f34aea6e8266b9bd858091d2cc3c4beb5d5d7d0d6e117757c8de695501"
-	usageError15ManifestSHA256 = "903f7a6ab02b9dbf36a4b8652a565c4f314710a2758d331df1c34865eb86ed3e"
+	usageError15SchemaSHA256   = "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
+	usageError13TaxonomySHA256 = "b3248a545e8c8a47b6ac75e57f74d2bc1e2051ab7d2db2a966efed1ba945c12c"
+	usageError15ManifestSHA256 = "b385596ce9cf4eb65d98e79ac7f399351a649011f35367b2cb093d95b68bdcc9"
 )
 
 type taxonomy13 struct {
@@ -63,35 +63,7 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 	require.Equal(t, "1.3", taxonomy.TaxonomyVersion)
 	require.Equal(t, []string{"taxonomy_version", "command", "error_code", "error_stage"}, taxonomy.Grouping.Tuple)
 	branches := schema15Branches(t, schemaBytes)
-	enum10 := usageTelemetry10Commands(t)
-	codes := make([]string, 0, len(taxonomy.Entries))
-	for _, e := range taxonomy.Entries {
-		require.Equal(t, "1.3", e.TaxonomyVersion)
-		require.NotEmpty(t, e.Coordinates)
-		var commands []string
-		for _, c := range e.Coordinates {
-			require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
-				[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
-			require.Equal(t, branches[e.ErrorCode].outcome, c.Outcome, e.ErrorCode)
-			if c.Command == "*" {
-				require.Len(t, e.Coordinates, 1, "a wildcard is the code's only coordinate")
-				commands = slices.Clone(enum10)
-				continue
-			}
-			require.Contains(t, enum10, c.Command, "%s names a usage-telemetry 1.0 command", e.ErrorCode)
-			commands = append(commands, c.Command)
-		}
-		if len(commands) > 1 && len(commands) < len(enum10) {
-			parent := strings.Fields(commands[0])[0]
-			for _, command := range commands {
-				require.Equal(t, parent, strings.Fields(command)[0], "a family list of %s shares one parent", e.ErrorCode)
-			}
-		}
-		b := branches[e.ErrorCode]
-		require.ElementsMatch(t, commands, b.commands, "schema 1.5 ties %s to its commands", e.ErrorCode)
-		require.Equal(t, e.ErrorStage, b.stage, e.ErrorCode)
-		codes = append(codes, e.ErrorCode)
-	}
+	codes := assertTaxonomy13Entries(t, taxonomy, branches)
 	require.ElementsMatch(t, slices.Collect(maps.Keys(branches)), codes, "taxonomy and schema must admit the same codes")
 	// Triage labels name only the code, so no code may name two groups.
 	for _, code := range codes {
@@ -119,6 +91,7 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"run_discovery_empty":             {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
 		"run_workspace_no_eval":           {"user", "", "Run from a skill workspace, or pass the eval spec path."},
 		"run_output_write_failed":         {"user", "", "Make the output directory writable and rerun."},
+		"run_skill_not_found":             {"user", "", "Check the skill name, or pass the path to its eval spec."},
 		"cli_unknown_command":             {"user", "", "Check the command name; run `waza --help` to list the available commands."},
 		"cli_unknown_flag":                {"user", "", "Check the flag spelling; run the command with --help to list its flags."},
 		"cli_invalid_flag_value":          {"user", "", "Give the flag a valid value; run the command with --help to see what it accepts."},
@@ -200,6 +173,42 @@ func TestUsageErrorTelemetry15RejectsWithoutEchoingInput(t *testing.T) {
 	unknown := schemas.ValidateUsageErrorTelemetry15Event([]byte(`{"tool":"sensitive-canary"}`))
 	require.EqualError(t, unknown, "usage error event contains unknown field")
 	require.NotContains(t, unknown.Error(), "sensitive-canary")
+}
+
+// assertTaxonomy13Entries checks each entry's coordinates against its schema
+// 1.5 branch and returns the codes in taxonomy order.
+func assertTaxonomy13Entries(t *testing.T, taxonomy taxonomy13, branches map[string]schema15Branch) []string {
+	t.Helper()
+	enum10 := usageTelemetry10Commands(t)
+	codes := make([]string, 0, len(taxonomy.Entries))
+	for _, e := range taxonomy.Entries {
+		require.Equal(t, "1.3", e.TaxonomyVersion)
+		require.NotEmpty(t, e.Coordinates)
+		var commands []string
+		for _, c := range e.Coordinates {
+			require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
+				[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
+			require.Equal(t, branches[e.ErrorCode].outcome, c.Outcome, e.ErrorCode)
+			if c.Command == "*" {
+				require.Len(t, e.Coordinates, 1, "a wildcard is the code's only coordinate")
+				commands = slices.Clone(enum10)
+				continue
+			}
+			require.Contains(t, enum10, c.Command, "%s names a usage-telemetry 1.0 command", e.ErrorCode)
+			commands = append(commands, c.Command)
+		}
+		if len(commands) > 1 && len(commands) < len(enum10) {
+			parent := strings.Fields(commands[0])[0]
+			for _, command := range commands {
+				require.Equal(t, parent, strings.Fields(command)[0], "a family list of %s shares one parent", e.ErrorCode)
+			}
+		}
+		b := branches[e.ErrorCode]
+		require.ElementsMatch(t, commands, b.commands, "schema 1.5 ties %s to its commands", e.ErrorCode)
+		require.Equal(t, e.ErrorStage, b.stage, e.ErrorCode)
+		codes = append(codes, e.ErrorCode)
+	}
+	return codes
 }
 
 type schema15Branch struct {
