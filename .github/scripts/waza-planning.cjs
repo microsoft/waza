@@ -788,6 +788,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       changedScope.add(version);
     }
   }
+  // agent:ready requests implementation, so work already merged to main must never receive it.
+  const landedReady = await landedIssues(github, plan.issues.filter(item => item.readiness === 'ready').map(item => item.number));
   for (const item of plan.issues) {
     if (!cohort.has(item.number) && item.release === null) continue;
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
@@ -851,6 +853,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     if (!next.some(l => AREAS.includes(l) || l.startsWith('epic:'))) missing.push('missing area or epic label');
     const prerequisites = !blockers.length && !missing.length;
     if (item.verified !== true) readinessProblems.push('verification is missing');
+    if (landedReady.has(item.number)) readinessProblems.push('a closing pull request already merged to main');
     if (blockers.length) readinessProblems.push(`blocked by ${blockers.join(', ')}`);
     if (!enforced.has(item.number)) readinessProblems.push(...missing);
     const ready = item.readiness === 'ready' && !readinessProblems.length;
@@ -994,14 +997,8 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       plan.issues.some(item => item.number === issue.number && item.verified === true));
     const allReviewed = verified.length === members.length;
     const verifiedNumbers = new Set(verified.map(issue => issue.number));
-    const needsLanding = candidates.filter(issue => !labels(issue).includes('agent:ready') && verifiedNumbers.has(issue.number));
-    const landed = new Set();
-    for (let offset = 0; offset < needsLanding.length; offset += SWEEP_LIMIT) {
-      const links = await linkedPullRequests(github, needsLanding.slice(offset, offset + SWEEP_LIMIT).map(issue => issue.number));
-      for (const [number, pulls] of links) {
-        if (pulls.some(pr => pr.merged_to_main)) landed.add(number);
-      }
-    }
+    const landed = await landedIssues(github, candidates
+      .filter(issue => !labels(issue).includes('agent:ready') && verifiedNumbers.has(issue.number)).map(issue => issue.number));
     const eligible = candidates.filter(issue => labels(issue).includes('agent:ready') || landed.has(issue.number));
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
       `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
@@ -1124,9 +1121,20 @@ function markerMetadata(comment) {
 function closingPulls(node) {
   const refs = node.closedByPullRequestsReferences;
   if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
+  const repository = `${REPO.owner}/${REPO.repo}`;
   return refs.nodes.map(pr => ({ number: pr.number, state: pr.state,
     merged_to_main: pr.state === 'MERGED' && pr.baseRefName === 'main' &&
-      pr.baseRepository?.nameWithOwner === `${REPO.owner}/${REPO.repo}` }));
+      pr.baseRepository?.nameWithOwner?.toLowerCase() === repository.toLowerCase() }));
+}
+
+async function landedIssues(github, numbers) {
+  const landed = new Set();
+  for (let offset = 0; offset < numbers.length; offset += SWEEP_LIMIT) {
+    for (const [number, pulls] of await linkedPullRequests(github, numbers.slice(offset, offset + SWEEP_LIMIT))) {
+      if (pulls.some(pr => pr.merged_to_main)) landed.add(number);
+    }
+  }
+  return landed;
 }
 
 async function linkedPullRequests(github, numbers) {

@@ -710,6 +710,19 @@ test('planner reports proposals dropped by evidence deferral without applying th
   assert.deepEqual(f.writes.map(([verb]) => verb), ['tracker']);
 });
 
+test('planner never promotes work already merged to main as agent:ready', async () => {
+  const milestone = { number: 1, title: 'v0.42.7', state: 'open' };
+  const target = issue(42, [...readyTags, 'release:v0.42.7'], { milestone });
+  const merged = { number: 200, state: 'MERGED', baseRefName: 'main', baseRepository: { nameWithOwner: 'microsoft/waza' } };
+  const f = fake({ issues: [target], milestones: [milestone], repoLabels: plannerLabels(), closingPulls: { 42: [merged] } });
+  const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const ready = { ...keep(42), readiness: 'ready', dependencies: [], evidence: 'Verified.', acceptance: 'Works.', size: { lines: 120 } };
+  await planRelease(f.github, run, fullPlan([ready], { releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  assert(!target.labels.some(l => l.name === 'agent:ready'));
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.7');
+  assert.match(tracker.body, /^- Ready proposal #42: a closing pull request already merged to main\.$/m);
+});
+
 test('focused planner clears an unapplied entry from the old release tracker after an external move', async () => {
   const from = { number: 1, title: 'v0.42.6', state: 'open' };
   const to = { number: 2, title: 'v0.42.7', state: 'open' };
@@ -1051,6 +1064,7 @@ test('release readiness counts only currently verified closing PRs merged into t
   const run = context('schedule', {});
   for (const [name, pulls, extraLabels, body, verified, count, ready] of [
     ['landed', [merged], [], '', true, 2, true],
+    ['landed, repo case differs', [{ ...merged, baseRepository: { nameWithOwner: 'Microsoft/Waza' } }], [], '', true, 2, true],
     ['no closing PR', [], [], '', true, 1, false],
     ['open PR', [{ ...merged, state: 'OPEN' }], [], '', true, 1, false],
     ['other branch', [{ ...merged, baseRefName: 'develop' }], [], '', true, 1, false],
