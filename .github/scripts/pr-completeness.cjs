@@ -104,9 +104,18 @@ function requestedTier(env, event) {
   return tier;
 }
 
+// Adding the full-suite label revalidates the unchanged head; any other label
+// is metadata. Actions compares strings case-insensitively, so this does too.
+const fullSuiteLabel = 'ci:full-suite';
+
 function prEventMode(event) {
   requireValue(record(event), 'Missing event');
   if (['opened', 'synchronize', 'reopened'].includes(event.action)) return 'validation';
+  if (event.action === 'labeled') {
+    const name = event.label?.name;
+    requireValue(typeof name === 'string' && name.length > 0, 'Unavailable PR label');
+    return name.toLowerCase() === fullSuiteLabel ? 'validation' : 'metadata';
+  }
   requireValue(event.action === 'edited' && record(event.changes), 'Unsupported or unavailable PR edit');
   const fields = Object.keys(event.changes);
   requireValue(fields.length > 0 && fields.every((field) => ['base', 'body', 'title'].includes(field)), 'Unavailable PR edit classification');
@@ -152,7 +161,7 @@ function validateSource(source) {
   requireValue(source.repository === 'microsoft/waza' && ['pull_request', 'merge_group'].includes(source.event), 'Not ordinary Waza PR evidence');
   requireValue(typeof source.workflow === 'string' && source.workflow.length > 0 && !/[\0\r\n]/.test(source.workflow), 'Missing or invalid caller workflow');
   requireValue(source.event === 'merge_group' ? source.action === 'checks_requested' :
-    ['opened', 'synchronize', 'reopened', 'edited'].includes(source.action), 'Unsupported PR action');
+    ['opened', 'synchronize', 'reopened', 'edited', 'labeled'].includes(source.action), 'Unsupported PR action');
   requireValue(typeof source.base_changed === 'boolean' && source.base_changed === (source.action === 'edited'), 'Metadata-only edit cannot supply validation source');
   for (const key of ['head_sha', 'base_sha', 'tested_sha']) requireValue(sha(source[key]), `Invalid source ${key}`);
   requireValue(Number.isSafeInteger(source.pr) && source.pr > 0, 'Invalid PR number');

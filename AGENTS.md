@@ -347,7 +347,8 @@ concurrency group so one group never cancels another. PR pushes without
 tests), which cannot satisfy the required contexts on its own.
 `Lint` keeps its required name; platform and completeness results use suffixed
 names that cannot satisfy their required contexts. On PRs, a head labeled
-`ci:full-suite` runs the full sharded suite and reports those required names.
+`ci:full-suite` runs the full sharded suite and reports those required names;
+adding the label to an open PR starts that run on its current head.
 
 The [independent review check pilot](docs/CI-CD-GUIDE.md#independent-review-check-pilot-planned)
 is not active until its App checks are verified on both the PR test-merge
@@ -495,8 +496,8 @@ conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 Main is squash-only; required checks must pass on the current PR head. PR
 pushes without `ci:full-suite` run the fast tier; at merge-lane admission the
-lane adds the label and then makes its one refresh push, so the merging head
-runs the full suite (see
+lane adds the label, which starts the full suite on the current head without
+a push (see
 [the fast tier guide](docs/CI-CD-GUIDE.md#fast-pr-tier-and-the-full-suite-at-merge-lane-admission)).
 Once the native merge queue is live on `main`, sessions enqueue an approved PR
 whose head is green on the full tier (still promoted with `ci:full-suite`)

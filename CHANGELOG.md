@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assessed** for results that lack it. Gates, statuses and exit codes
   are unchanged, and historical results are not backfilled (#1518).
 
+- Usage error telemetry schema 1.4 and taxonomy 1.2 define six `waza run`
+  codes for failures after the spec loads: Copilot provider, start,
+  authentication and session-creation failures, a failed `before_run` hook,
+  and an empty task selection. The contract is published for the collector;
+  no CLI sends these codes yet (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
@@ -56,8 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory is searched after the working directory and skill paths, so
   `waza run examples/custom-agent/eval.yaml` from a repository root is no
   longer unrestricted ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- Unknown nested commands and help topics now exit with an error instead of
+  exiting successfully with help. Flag-only commands reject stray positional
+  arguments, and a misspelled flag before a command is reported as a flag
+  error rather than blaming the command's operand (#1649, #1650, #1651).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
+- The azd extension's pinned Extensions Kit install, version check, build and
+  pack run from one script, `.github/scripts/extension_prepare.sh`, which owns
+  the Kit pin, so Release Qualification can run the identical steps before a
+  tag ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification runs that script, now including the metadata check and
+  bounded notes, without publishing, so those failures stop before any version
+  tag exists ([#1447](https://github.com/microsoft/waza/issues/1447)).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write
