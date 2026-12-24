@@ -49,13 +49,32 @@ func discoveryEmptyError(err error) error {
 	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryEmpty, err: err}
 }
 
-// resultWriteError codes a results write only when its location was denied
-// or missing; a full disk and other I/O failures stay unclassified.
+// resultWriteError codes a results write only when every leaf cause is a
+// denied or missing location; a full disk, other I/O failures and any mix
+// with them stay unclassified.
 func resultWriteError(err error) error {
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+	if err != nil && everyLeafDeniedOrMissing(err) {
 		return &runCodedError{code: usagetelemetry.ErrorRunOutputWriteFailed, err: err}
 	}
 	return err
+}
+
+func everyLeafDeniedOrMissing(err error) bool {
+	switch node := err.(type) { //nolint:errorlint // Exact per-node walk; errors.Is would accept one matching branch of a join.
+	case interface{ Unwrap() []error }:
+		children := node.Unwrap()
+		for _, child := range children {
+			if !everyLeafDeniedOrMissing(child) {
+				return false
+			}
+		}
+		return len(children) > 0
+	case interface{ Unwrap() error }:
+		if child := node.Unwrap(); child != nil {
+			return everyLeafDeniedOrMissing(child)
+		}
+	}
+	return errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist)
 }
 
 // classifyRunError returns a code only when the error tree holds exactly one

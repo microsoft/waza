@@ -67,6 +67,8 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"output denied":            {&finalizedOutcomeError{err: resultWriteError(fmt.Errorf("save: %w", &fs.PathError{Op: "open", Path: spec, Err: fs.ErrPermission}))}, usagetelemetry.ErrorRunOutputWriteFailed},
 		"output dir missing":       {resultWriteError(&fs.PathError{Op: "open", Path: spec, Err: fs.ErrNotExist}), usagetelemetry.ErrorRunOutputWriteFailed},
 		"output other io":          {resultWriteError(errors.New("no space left on device")), usagetelemetry.NoErrorCode},
+		"output denied and eio":    {resultWriteError(errors.Join(fs.ErrPermission, errors.New("input/output error"))), usagetelemetry.NoErrorCode},
+		"output denied joined":     {resultWriteError(errors.Join(&fs.PathError{Op: "chmod", Path: spec, Err: fs.ErrPermission}, fs.ErrNotExist)), usagetelemetry.ErrorRunOutputWriteFailed},
 		"output denied canceled":   {errors.Join(resultWriteError(fs.ErrPermission), context.Canceled), usagetelemetry.NoErrorCode},
 		"partial write denied":     {&BenchmarkError{Message: "m", Cause: errors.Join(resultWriteError(fs.ErrPermission), resultWriteError(fs.ErrPermission))}, usagetelemetry.ErrorRunOutputWriteFailed},
 		"option and output":        {errors.Join(runOptionError(errors.New("x")), resultWriteError(fs.ErrPermission)), usagetelemetry.NoErrorCode}} {

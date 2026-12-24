@@ -13,6 +13,9 @@ import (
 // errNoSkillsDetected marks workspace detection that found no skill.
 var errNoSkillsDetected = errors.New("no skills detected in workspace; provide a path or skill name")
 
+// errNoWorkspaceEval marks a detected skill that has no eval file.
+var errNoWorkspaceEval = errors.New("no eval file found")
+
 type projectWorkspaceDetectPaths struct {
 	configDir string
 	skillsDir string
@@ -136,7 +139,7 @@ func resolveEvalPath(si *workspace.SkillInfo) (string, error) {
 		return "", err
 	}
 	if evalPath == "" {
-		return "", fmt.Errorf("no eval file found for skill %q", si.Name)
+		return "", fmt.Errorf("%w for skill %q", errNoWorkspaceEval, si.Name)
 	}
 	return evalPath, nil
 }

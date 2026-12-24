@@ -1,13 +1,19 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 func TestRunCommand_WorkspaceDetection_SingleSkill(t *testing.T) {
@@ -181,4 +187,44 @@ func TestResolveSpecPaths_MultiSkill(t *testing.T) {
 	paths, err := resolveSpecPaths(nil)
 	require.NoError(t, err)
 	assert.Len(t, paths, 2)
+}
+
+func TestCollectWorkspaceSpecPathsCodesOnlyEvalAbsence(t *testing.T) {
+	skills := []workspace.SkillInfo{{Name: "alpha"}, {Name: "beta"}}
+	absent := func(si *workspace.SkillInfo) (string, error) {
+		return "", fmt.Errorf("%w for skill %q", errNoWorkspaceEval, si.Name)
+	}
+	ioFailure := func(si *workspace.SkillInfo) (string, error) {
+		if si.Name == "beta" {
+			return "", &fs.PathError{Op: "stat", Path: "eval.yaml", Err: errors.New("input/output error")}
+		}
+		return absent(si)
+	}
+	for name, tc := range map[string]struct {
+		skills  []workspace.SkillInfo
+		resolve func(*workspace.SkillInfo) (string, error)
+		want    usagetelemetry.ErrorCode
+	}{
+		"single skill absent":     {skills[:1], absent, usagetelemetry.ErrorRunWorkspaceNoEval},
+		"single skill io failure": {skills[1:], ioFailure, usagetelemetry.NoErrorCode},
+		"every skill absent":      {skills, absent, usagetelemetry.ErrorRunWorkspaceNoEval},
+		"one lookup io failure":   {skills, ioFailure, usagetelemetry.NoErrorCode},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := collectWorkspaceSpecPaths(tc.skills, tc.resolve)
+			require.Error(t, err)
+			require.Equal(t, tc.want, classifyRunError(err))
+		})
+	}
+}
+
+func TestResolveSpecPathsSingleSkillWithoutEvalIsCoded(t *testing.T) {
+	resetRunGlobals()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: lone\ndescription: \"test\"\n---\n# Body\n"), 0o644))
+	t.Chdir(dir)
+
+	_, err := resolveSpecPaths(nil)
+	require.EqualError(t, err, `no eval file found for skill "lone"`)
+	require.Equal(t, usagetelemetry.ErrorRunWorkspaceNoEval, classifyRunError(err))
 }

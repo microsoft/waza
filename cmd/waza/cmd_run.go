@@ -666,13 +666,26 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 		return nil, err
 	}
 
+	return collectWorkspaceSpecPaths(wsCtx.Skills, resolveEvalPath)
+}
+
+// collectWorkspaceSpecPaths resolves each detected skill's eval. A missing eval
+// is coded run_workspace_no_eval only when it is the sole cause: the single
+// skill's error, or every skipped skill's error, is errNoWorkspaceEval.
+func collectWorkspaceSpecPaths(skills []workspace.SkillInfo, resolve func(*workspace.SkillInfo) (string, error)) ([]skillSpecPath, error) {
 	var paths []skillSpecPath
-	for _, si := range wsCtx.Skills {
-		evalPath, err := resolveEvalPath(&si)
+	allAbsent := true
+	for _, si := range skills {
+		evalPath, err := resolve(&si)
 		if err != nil {
-			if len(wsCtx.Skills) == 1 {
+			absent := errors.Is(err, errNoWorkspaceEval)
+			if len(skills) == 1 {
+				if absent {
+					err = workspaceNoEvalError(err)
+				}
 				return nil, err
 			}
+			allAbsent = allAbsent && absent
 			fmt.Printf("⚠️  Skipping %s: %v\n", si.Name, err)
 			continue
 		}
@@ -680,7 +693,11 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 	}
 
 	if len(paths) == 0 {
-		return nil, workspaceNoEvalError(errors.New("no eval.yaml found for any detected skills"))
+		err := errors.New("no eval.yaml found for any detected skills")
+		if allAbsent {
+			err = workspaceNoEvalError(err)
+		}
+		return nil, err
 	}
 
 	return paths, nil
