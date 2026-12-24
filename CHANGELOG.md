@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `waza adversarial` and `waza new eval` start, each tied to its command with
   `outcome: runtime_error`, and nine new categories. No CLI sends these codes
   yet (#1635).
+- Taxonomy 1.3 adds 45 codes for failures after `waza check`, `waza spec
+  verify`, `waza coverage` and the `waza tokens` subcommands start, with four
+  new categories, and `run_cwd_unavailable` for `waza run`. A tokens code lists
+  each subcommand that raises it. No CLI sends these codes yet (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`

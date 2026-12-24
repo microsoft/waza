@@ -271,10 +271,15 @@ in the taxonomy's `faults` list; neither is an event field.
 | `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
 | `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
 | `run_skill_not_found` | `input` | `user` | A skill name argument that matches no skill |
+| `run_cwd_unavailable` | `input` | `user` | `waza run` cannot read its working directory |
 | `grade_*` (13 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza grade` spec, task, mode, workspace, results and evidence inputs, and the evidence judge's typed Copilot provider, start, session-create and send failures |
 | `quality_*` (8 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza quality` options and SKILL.md lookup or frontmatter, the judge's typed Copilot failures, and an unusable judge response |
 | `adversarial_*` (9 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza adversarial` options, spec, skill and output writes, and forwarded typed Copilot failures |
 | `new_eval_*` (5 codes) | `input`, `execute` | `user` | `waza new eval` options, SKILL.md lookup or frontmatter, an existing eval directory and scaffold writes |
+| `check_*` (6 codes) | `input`, `execute` | `user` | `waza check` options, working directory, skill lookup and SKILL.md frontmatter, unreadable inputs and report writes |
+| `spec_*` (17 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza spec verify` options and judge model, working directory, skill and eval lookup, task and dataset definitions, unreadable inputs, typed Copilot failures and report writes |
+| `coverage_*` (7 codes) | `input`, `execute` | `user` | `waza coverage` options, working directory, root, `.waza.yaml`, no skills, unreadable directories and report writes |
+| `tokens_*` (15 codes) | `input`, `initialize`, `execute` | `user`, `external` | The `waza tokens` subcommands' options, working directory, paths and skills, `.waza.yaml` and token limits, unreadable files, git, typed Copilot failures in `tokens suggest` and report writes; a code lists each subcommand that raises it |
 | `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 
