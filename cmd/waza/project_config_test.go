@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,7 +71,7 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	workflow := filepath.Join(".github", "workflows", "eval.yml")
 	writeProjectConfigTestFile(t, workflow, "existing workflow")
 	for _, args := range [][]string{
-		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."},
+		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."}, {"check", "bogus"},
 		{"registry", "search", "test"}, {"quality", "SKILL.md", "--format", "invalid"},
 		{"adversarial", "--list-packs"}, {"init", "--no-skill"},
 	} {
@@ -90,6 +91,13 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, string(got))
 	}
+	var entries []string
+	require.NoError(t, filepath.WalkDir(".", func(path string, _ fs.DirEntry, err error) error {
+		entries = append(entries, filepath.ToSlash(path))
+		return err
+	}))
+	require.ElementsMatch(t, []string{".", ".github", ".github/workflows", ".github/workflows/eval.yml",
+		".waza.yaml", "SKILL.md"}, entries)
 }
 
 func TestCheckProjectConfigAdmissionBeforeSkillFallback(t *testing.T) {

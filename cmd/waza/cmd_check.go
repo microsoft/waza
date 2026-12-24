@@ -222,7 +222,11 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return runCheckPath(cmd, format, strict, args[0])
 	}
 
-	// Try workspace detection
+	// Config comes first: discovery silently ignores an invalid one, which
+	// would turn a config error into "skill not found".
+	if _, err := loadProjectConfig("."); err != nil {
+		return err
+	}
 	wsCtx, err := resolveWorkspace(args)
 	if err != nil && len(args) > 0 {
 		return err
