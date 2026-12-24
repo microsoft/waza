@@ -124,7 +124,8 @@ func assertProjectConfigCLIErrorCode(t *testing.T, want int, diagnostic string, 
 	require.Contains(t, stderr.String(), diagnostic)
 	require.Contains(t, stderr.String(), "https://microsoft.github.io/waza/reference/waza-yaml/")
 	require.NotContains(t, stderr.String(), "secret-marker")
-	require.Equal(t, usagetelemetry.CommandSetupError, commandOutcome(err, code, entered))
+	require.True(t, entered)
+	require.Equal(t, usagetelemetry.CommandRuntimeError, commandOutcome(err, code, entered))
 	require.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode(commandName(cmd), err, entered))
 }
 
