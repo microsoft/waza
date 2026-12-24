@@ -237,7 +237,9 @@ func initCommandE(cmd *cobra.Command, args []string, noSkill bool, flagSkillsDir
 	absDir := absOrDefault(dir)
 
 	wazaConfigPath := filepath.Join(absDir, ".waza.yaml")
-	_, wazaStatErr := os.Stat(wazaConfigPath)
+	// Lstat so a dangling .waza.yaml symlink reaches the loader's rejection
+	// instead of being treated as absent and scaffolded over.
+	_, wazaStatErr := os.Lstat(wazaConfigPath)
 	if wazaStatErr != nil && !errors.Is(wazaStatErr, fs.ErrNotExist) {
 		return fmt.Errorf("checking project configuration %s: %w", wazaConfigPath, wazaStatErr)
 	}

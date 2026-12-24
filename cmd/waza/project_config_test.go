@@ -102,6 +102,22 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 		".waza.yaml", "SKILL.md"}, entries)
 }
 
+func TestInitRejectsDanglingProjectConfigSymlinkBeforeScaffolding(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Symlink("missing.yaml", ".waza.yaml"); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	var stderr bytes.Buffer
+	_, _, err := execute(&stderr, []string{"--no-update-check", "--no-telemetry", "init", "--no-skill"})
+	require.Equal(t, ExitError, reportExit(&stderr, err))
+	require.Contains(t, stderr.String(), ".waza.yaml")
+	require.Contains(t, stderr.String(), "https://microsoft.github.io/waza/reference/waza-yaml/")
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, ".waza.yaml", entries[0].Name())
+}
+
 func TestCheckProjectConfigAdmissionBeforeSkillFallback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeProjectConfigTestFile(t, ".waza.yaml", "paths:\n  skills: plugin/skills\nunexpected: secret-marker\n")
