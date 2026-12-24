@@ -41,7 +41,8 @@ function candidates(authors) {
 // A finding blocks only when a family independent of both the author and the deciding reviewer confirms it.
 function confirmers(authors, reviewerFamily) {
   const excluded = new Set([modelFamily(authors[0].model), reviewerFamily]);
-  return ['gpt-6.1-sol', 'claude-opus-5.5', 'mai-code-2'].filter(model => !excluded.has(modelFamily(model)));
+  // Pinned to models a 2026-12-24 Actions probe proved callable; claude-opus-5.5 was not available there.
+  return ['gpt-6.1-sol', 'claude-sonnet-5.5', 'mai-code-2'].filter(model => !excluded.has(modelFamily(model)));
 }
 const oneLine = (text, max) => typeof text === 'string' && text.trim().length > 0 &&
   text.length <= max && !/[\u0000-\u001f\u007f]/u.test(text);

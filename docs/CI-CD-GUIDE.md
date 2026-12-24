@@ -367,7 +367,7 @@ of one API request ending in its final answer. See the
 **Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
 A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
-available model in `gpt-6.1-sol`, `claude-opus-5.5`, `mai-code-2`, skipping the
+available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
 author's and the reviewer's families, receives the findings plus the same
 bound diff (which holds every cited file's changed functions) and answers
 `confirmed` or `refuted` for each one. Its runtime model must equal the

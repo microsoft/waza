@@ -64,10 +64,10 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   const check = await planCheck(f.get, identity, bytes(verdict));
   assert.equal(check.output.text, undefined);
   const refuted = { ...verdict, findings: [{ severity: 'medium', path: 'a.go', line: 4, message: 'Unknown key.', disposition: 'refuted' }],
-    confirmer: [{ requested: 'claude-opus-5.5', model: 'claude-opus-5.5', family: 'claude', responseId: 'confirm' }] };
+    confirmer: [{ requested: 'claude-sonnet-5.5', model: 'claude-sonnet-5.5', family: 'claude', responseId: 'confirm' }] };
   const advisory = await planCheck(f.get, identity, bytes(refuted));
   assert.equal(advisory.conclusion, 'success');
-  assert.match(advisory.output.summary, /claude-opus-5\.5 refuted 1 advisory finding/);
+  assert.match(advisory.output.summary, /claude-sonnet-5\.5 refuted 1 advisory finding/);
   assert.equal(advisory.output.text, '- Advisory (medium) `a.go:4`: Unknown key.');
   assert.equal(await publish(f.get, (route, method, body) => {
     assert.deepEqual([route, method, body.conclusion, body.head_sha], [`${repo}/check-runs`, 'POST', 'success', head]);
