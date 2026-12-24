@@ -46,7 +46,8 @@ Prompt graders may contact the configured judge model.
 Final prompt graders with config.evidence_context use the persisted frozen
 judge_evidence bundle in a fresh isolated judge session, without resuming the
 actor or following snapshot_path. Evidence-only grading does not inspect
---workspace. Do not combine it with legacy prompt graders or --evidence-snapshot.
+--workspace. Legacy prompt graders in the same task judge the saved final
+output and need --workspace. Do not combine it with --evidence-snapshot.
 New judge usage is recorded separately as regrade_usage; original billing stays
 unchanged. Ordinary failed judgments retain exit 0; operational errors return
 nonzero and omit overall_score in the stdout summary.
@@ -123,8 +124,8 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		return errors.New("no tasks found in spec")
 	}
 	for _, task := range allTasks {
-		if graders.HasPairwisePromptGraders(spec.Graders, task) {
-			return errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported")
+		if err := rejectUnsupportedRegrade(spec.Graders, task); err != nil {
+			return err
 		}
 	}
 	evidenceRequested, evidenceOnly := false, true
@@ -145,7 +146,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		}
 	}
 	var regradeScope *execution.UsageScope
-	if evidenceRequested {
+	if recordsRegradeUsage(evidenceRequested, spec.Graders, allTasks) {
 		ctx, regradeScope = execution.NewUsageScope(ctx)
 	}
 
@@ -188,11 +189,13 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		effectiveJudgeModel = spec.Config.JudgeModel
 	}
 	judgeReasoningEffort := spec.Config.JudgeReasoningEffort
+	legacyJudge := newLazyGradeJudge(effectiveJudgeModel, spec.Config.ModelID)
+	defer func() { resultErr = errors.Join(resultErr, legacyJudge.Close()) }()
 
 	taskResults := make(map[string]models.GradeOutcome)
 	gradedOutcomes := make([]models.TestOutcome, 0, len(allTasks))
 	var gradeErrors []error
-	evidenceAttempted := false
+	collectFailures := false
 	for _, tc := range allTasks {
 		runs, ok := runsByTask[tc.TestID]
 		if !ok {
@@ -241,11 +244,11 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		}
 
 		usesEvidence := models.UsesJudgeEvidence(spec.Graders, tc)
-		evidenceAttempted = evidenceAttempted || usesEvidence
 		result, gradedRuns, gradeErr := gradeTaskRunsWithJudge(ctx, spec, tc, runs, workspace, effectiveJudgeModel, errW, verbose,
-			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor})
+			evidenceGradeSource{EvalID: outcome.RunID, Cached: cachedByTask[tc.TestID], Executor: judgeExecutor, LegacyExecutor: legacyJudge})
+		collectFailures = judgeAttempted(collectFailures, usesEvidence, legacyJudge)
 		if gradeErr != nil {
-			if !evidenceAttempted {
+			if !collectFailures {
 				return fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr)
 			}
 			gradeErrors = append(gradeErrors, fmt.Errorf("grading task %q: %w", tc.TestID, gradeErr))
@@ -281,6 +284,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			}
 		}
 	}
+	gradeErrors = append(gradeErrors, finalizeLegacyJudge(legacyJudge, spec.Graders, allTasks, taskResults, gradedOutcomes)...)
 
 	if len(taskResults) == 0 {
 		return errors.New("no tasks were graded: none of the spec's tasks had matching runs in the results file")
@@ -359,7 +363,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		graded := orchestration.RegradeOutcome(outcome, finalOutcomes, effectiveJudgeModel, judgeReasoningEffort)
 		graded.RegradeUsage = nil
 		if regradeScope != nil {
-			graded.RegradeUsage = regradeScope.Snapshot()
+			graded.RegradeUsage = regradeUsageSnapshot(regradeScope, evidenceRequested)
 		}
 		if err := saveOutcome(graded, outputFile); err != nil {
 			return errors.Join(errors.Join(gradeErrors...), fmt.Errorf("failed to save graded outcome: %w", err))
@@ -413,6 +417,8 @@ type evidenceGradeSource struct {
 	EvalID   string
 	Cached   bool
 	Executor graders.Executor
+	// LegacyExecutor judges prompt graders without evidence_context.
+	LegacyExecutor graders.Executor
 }
 
 func gradeTaskRunsWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.TestCase, runs []models.RunResult, workspace, judgeModel string, errW io.Writer, verbose bool, source evidenceGradeSource) (models.GradeOutcome, []models.RunResult, error) {
@@ -535,7 +541,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 			gradedRun.Evidence = updated
 		}
 	}
-	if !usesEvidence && (gradedRun.ErrorMsg != "" || gradedRun.Status == models.StatusError) {
+	if keepsRecordedError(spec.Graders, tc, &gradedRun, usesEvidence) {
 		gradedRun.Validations = map[string]models.GraderResults{}
 		gradedRun.Status = models.StatusError
 		gradedRun.RequirementExplanations = evidence.ExplainRegradedRequirements(spec, tc, &gradedRun)
@@ -564,6 +570,13 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		Outcome:            make(map[string]any),
 		Metadata:           make(map[string]any),
 		JudgeModelFallback: spec.Config.ModelID,
+		// Error-status non-evidence runs returned above. An evidence run's
+		// saved output is the legacy prompt graders' candidate only when it
+		// recorded no execution error, as in `waza run`.
+		OutputPresent: savedOutputPresent(run),
+		// Legacy prompt graders mixed with evidence_context graders use the
+		// lazy judge; evidence graders use EvidenceExecutor.
+		Executor: source.LegacyExecutor,
 	}
 	if usesEvidence {
 		origin, err := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: source.EvalID, Task: tc, Run: run})
@@ -597,7 +610,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 				continue
 			}
 			if parameters.EvidenceContext == nil {
-				return fail(errors.New("evidence regrading cannot be mixed with legacy prompt graders; opt every prompt grader into evidence_context"), true)
+				continue
 			}
 			if _, err := judgeevidence.Delivery(run.JudgeEvidence, origin, *parameters.EvidenceContext); err != nil {
 				return fail(err, true)
