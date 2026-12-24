@@ -7,6 +7,9 @@ import "fmt"
 type ExitCodeError struct {
 	Code int
 	Err  error
+	// Verdict marks a completed negative judgment, such as a failed gate,
+	// rather than a failure to run. It never changes the exit code.
+	Verdict bool
 }
 
 func (e *ExitCodeError) Error() string {

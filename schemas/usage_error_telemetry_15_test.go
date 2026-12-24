@@ -1,0 +1,322 @@
+package schemas_test
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/schemas"
+	"github.com/stretchr/testify/require"
+)
+
+// Pinned so the collector mirror can prove byte-identical contract files.
+const (
+	usageError15SchemaSHA256   = "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
+	usageError13TaxonomySHA256 = "21c07cf391f0654d8bbf6bab0ad66203567602e3dc62df896be9e4e91ec4ab49"
+	usageError15ManifestSHA256 = "b42f157d4034cfe4243f8ad1133cd3b0faa062f78ac729601a082ee9fe1281a9"
+)
+
+type taxonomy13 struct {
+	TaxonomyVersion string `json:"taxonomy_version"`
+	Entries         []struct {
+		TaxonomyVersion string `json:"taxonomy_version"`
+		ErrorCode       string `json:"error_code"`
+		ErrorStage      string `json:"error_stage"`
+		Classification  string `json:"classification"`
+		Coordinates     []struct {
+			Event, Command, Outcome string
+			TaxonomyVersion         string `json:"taxonomy_version"`
+			ErrorCode               string `json:"error_code"`
+			ErrorStage              string `json:"error_stage"`
+			Classification          string `json:"classification"`
+		}
+	}
+	FaultClasses map[string]string `json:"fault_classes"`
+	Faults       []struct {
+		ErrorCode string `json:"error_code"`
+		Fault     string `json:"fault"`
+		Service   *string
+		Hint      string
+	}
+	Grouping struct{ Tuple []string }
+}
+
+func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
+	schemaBytes := []byte(schemas.UsageErrorTelemetry15SchemaJSON)
+	require.Equal(t, usageError15SchemaSHA256, digest(canonicalLF(t, schemaBytes)))
+	taxonomyBytes := []byte(schemas.UsageErrorTelemetryTaxonomy13JSON)
+	require.Equal(t, usageError13TaxonomySHA256, digest(canonicalLF(t, taxonomyBytes)))
+	manifest := canonicalFile(t, filepath.Join("testdata", "usage-error-telemetry-1.5", "manifest.json"))
+	require.Equal(t, usageError15ManifestSHA256, digest(manifest))
+
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(schemaBytes, &schema))
+	walkJSON(t, schema, func(ref string) { require.Regexp(t, `^#`, ref) })
+
+	var taxonomy taxonomy13
+	require.NoError(t, json.Unmarshal(taxonomyBytes, &taxonomy))
+	require.Equal(t, "1.3", taxonomy.TaxonomyVersion)
+	require.Equal(t, []string{"taxonomy_version", "command", "error_code", "error_stage"}, taxonomy.Grouping.Tuple)
+	branches := schema15Branches(t, schemaBytes)
+	codes := assertTaxonomy13Entries(t, taxonomy, branches)
+	require.ElementsMatch(t, slices.Collect(maps.Keys(branches)), codes, "taxonomy and schema must admit the same codes")
+	// Triage labels name only the code, so no code may name two groups.
+	for _, code := range codes {
+		for _, earlier := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON,
+			schemas.UsageErrorTelemetryTaxonomy12JSON, schemas.UsageErrorTelemetrySchemaJSON,
+			schemas.UsageErrorTelemetry13SchemaJSON, schemas.UsageErrorTelemetry14SchemaJSON} {
+			require.NotContains(t, earlier, `"`+code+`"`)
+		}
+	}
+
+	// Faults are the approved #1636 records; hints follow the registry's
+	// one-sentence rule, and only external faults name a service.
+	for _, class := range []string{"user", "external", "waza"} {
+		require.Contains(t, taxonomy.FaultClasses, class)
+	}
+	const copilot = "GitHub Copilot"
+	want := map[string][3]string{
+		"run_copilot_send_failed":         {"external", copilot, "The Copilot service rejected or dropped the request; check its status and retry."},
+		"run_copilot_resume_failed":       {"external", copilot, "Copilot could not resume the session; rerun the evaluation."},
+		"run_copilot_first_event_timeout": {"external", copilot, "Copilot did not start the turn in time; check its status, or raise the first-event timeout."},
+		"run_task_timed_out":              {"user", "", "Raise `timeout_seconds` in the eval config, or shorten the task."},
+		"run_tool_policy_denied":          {"user", "", "Add the tool to the agent's `tools:` allow-list, or change the task so it does not need it."},
+		"run_duplicate_model":             {"user", "", "Pass each `--model` value only once."},
+		"run_invalid_options":             {"user", "", "Fix the conflicting or invalid `waza run` options shown above."},
+		"run_discovery_empty":             {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
+		"run_workspace_no_eval":           {"user", "", "Run from a skill workspace, or pass the eval spec path."},
+		"run_output_write_failed":         {"user", "", "Make the output directory writable and rerun."},
+		"run_skill_not_found":             {"user", "", "Check the skill name, or pass the path to its eval spec."},
+		"cli_unknown_command":             {"user", "", "Check the command name; run `waza --help` to list the available commands."},
+		"cli_unknown_flag":                {"user", "", "Check the flag spelling; run the command with --help to list its flags."},
+		"cli_invalid_flag_value":          {"user", "", "Give the flag a valid value; run the command with --help to see what it accepts."},
+		"cli_invalid_arguments":           {"user", "", "Check the arguments; run the command with --help to see its usage."},
+		"cli_missing_required_flag":       {"user", "", "Add the required flag; run the command with --help to see which flags are required."},
+		"cli_invalid_flag_combination":    {"user", "", "Fix the flag combination; run the command with --help to see which flags go together."},
+		"assure_calibrate_output_unsupported": {"user", "",
+			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
+		"compare_policy_with_result_files": {"user", "",
+			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
+	}
+	got := map[string][3]string{}
+	for _, f := range taxonomy.Faults {
+		require.NotContains(t, got, f.ErrorCode, "one faults item per code")
+		service := ""
+		if f.Service != nil {
+			service = *f.Service
+		}
+		got[f.ErrorCode] = [3]string{f.Fault, service, f.Hint}
+		require.True(t, strings.HasSuffix(f.Hint, ".") && !strings.ContainsAny(f.Hint, "\r\n") &&
+			!strings.Contains(f.Hint, ". ") && !strings.Contains(f.Hint, "? ") && !strings.Contains(f.Hint, "! "), f.ErrorCode)
+	}
+	require.Equal(t, want, got)
+	require.ElementsMatch(t, codes, slices.Collect(maps.Keys(want)))
+}
+
+func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
+	root := filepath.Join("testdata", "usage-error-telemetry-1.5")
+	var manifest usageErrorFixtureManifest
+	require.NoError(t, json.Unmarshal(canonicalFile(t, filepath.Join(root, "manifest.json")), &manifest))
+	for _, artifact := range manifest.Artifacts {
+		require.Equal(t, artifact.SHA256, digest(canonicalFile(t, filepath.Join(root, artifact.Path))), artifact.Path)
+	}
+
+	retained := map[string]bool{"manifest.json": true}
+	valid, invalid := map[string]int{}, map[string]int{}
+	for _, fixture := range manifest.Fixtures {
+		retained[fixture.Path] = true
+		t.Run(fixture.Path, func(t *testing.T) {
+			data := canonicalFile(t, filepath.Join(root, fixture.Path))
+			require.Equal(t, fixture.SHA256, digest(data))
+			err15 := schemas.ValidateUsageErrorTelemetry15Event(data)
+			clientErr := usagetelemetry.ValidateEvent(data)
+			switch fixture.Expected {
+			case "valid":
+				valid[fixtureCode(t, data)]++
+				require.NoError(t, err15)
+				require.NoError(t, clientErr)
+				require.Error(t, schemas.ValidateUsageErrorTelemetry14Event(data), "1.5 must not validate as 1.4")
+			case "invalid":
+				invalid[fixtureCode(t, data)]++
+				require.Error(t, err15)
+				require.Error(t, clientErr)
+			case "invalid-1.4":
+				require.Error(t, schemas.ValidateUsageErrorTelemetry14Event(data), "a 1.3 code must not be admitted as 1.4")
+				require.Error(t, clientErr)
+			default:
+				t.Fatalf("unknown expected result %q", fixture.Expected)
+			}
+		})
+	}
+	for _, code := range taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		require.Equal(t, 1, valid[code], "one valid fixture for %s", code)
+		require.NotZero(t, invalid[code], "a mismatch fixture for %s", code)
+	}
+	require.Len(t, valid, len(taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON)))
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	actual := map[string]bool{}
+	for _, entry := range entries {
+		actual[entry.Name()] = true
+	}
+	require.Equal(t, retained, actual, "fixture directory and manifest must contain the same files")
+}
+
+func TestUsageErrorTelemetry15RejectsWithoutEchoingInput(t *testing.T) {
+	err := schemas.ValidateUsageErrorTelemetry15Event([]byte(`{"schema_version":"1.5","event_id":"sensitive-canary"}`))
+	require.EqualError(t, err, "usage error event does not satisfy schema 1.5")
+	unknown := schemas.ValidateUsageErrorTelemetry15Event([]byte(`{"tool":"sensitive-canary"}`))
+	require.EqualError(t, unknown, "usage error event contains unknown field")
+	require.NotContains(t, unknown.Error(), "sensitive-canary")
+}
+
+// assertTaxonomy13Entries checks each entry's coordinates against its schema
+// 1.5 branch and returns the codes in taxonomy order.
+func assertTaxonomy13Entries(t *testing.T, taxonomy taxonomy13, branches map[string]schema15Branch) []string {
+	t.Helper()
+	enum10 := usageTelemetry10Commands(t)
+	codes := make([]string, 0, len(taxonomy.Entries))
+	for _, e := range taxonomy.Entries {
+		require.Equal(t, "1.3", e.TaxonomyVersion)
+		require.NotEmpty(t, e.Coordinates)
+		var commands []string
+		for _, c := range e.Coordinates {
+			require.Equal(t, []string{"command_completed", "1.3", e.ErrorCode, e.ErrorStage, e.Classification},
+				[]string{c.Event, c.TaxonomyVersion, c.ErrorCode, c.ErrorStage, c.Classification})
+			require.Equal(t, branches[e.ErrorCode].outcome, c.Outcome, e.ErrorCode)
+			if c.Command == "*" {
+				require.Len(t, e.Coordinates, 1, "a wildcard is the code's only coordinate")
+				commands = slices.Clone(enum10)
+				continue
+			}
+			require.Contains(t, enum10, c.Command, "%s names a usage-telemetry 1.0 command", e.ErrorCode)
+			commands = append(commands, c.Command)
+		}
+		if len(commands) > 1 && len(commands) < len(enum10) {
+			parent := strings.Fields(commands[0])[0]
+			for _, command := range commands {
+				require.Equal(t, parent, strings.Fields(command)[0], "a family list of %s shares one parent", e.ErrorCode)
+			}
+		}
+		b := branches[e.ErrorCode]
+		require.ElementsMatch(t, commands, b.commands, "schema 1.5 ties %s to its commands", e.ErrorCode)
+		require.Equal(t, e.ErrorStage, b.stage, e.ErrorCode)
+		codes = append(codes, e.ErrorCode)
+	}
+	return codes
+}
+
+type schema15Branch struct {
+	commands       []string
+	outcome, stage string
+}
+
+// schema15Branches returns, per code, the commands, outcome and stage its
+// oneOf branch admits. Each code has exactly one branch, and a wildcard
+// branch refers to the 1.0 command enum, copied exactly.
+func schema15Branches(t *testing.T, schemaBytes []byte) map[string]schema15Branch {
+	t.Helper()
+	type constant struct {
+		Const string
+		Enum  []string
+		Ref   string `json:"$ref"`
+	}
+	var schema struct {
+		OneOf []struct {
+			Properties struct {
+				ErrorCode  constant `json:"error_code"`
+				Command    constant
+				Outcome    constant
+				ErrorStage constant `json:"error_stage"`
+			}
+		}
+		Defs struct {
+			Command struct{ Enum []string }
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(schemaBytes, &schema))
+	branches := map[string]schema15Branch{}
+	for _, b := range schema.OneOf {
+		p := b.Properties
+		require.NotEmpty(t, p.ErrorCode.Const)
+		require.NotContains(t, branches, p.ErrorCode.Const, "one oneOf branch per code")
+		commands := p.Command.Enum
+		switch {
+		case p.Command.Ref != "":
+			require.Equal(t, "#/$defs/command", p.Command.Ref)
+			require.Equal(t, usageTelemetry10Commands(t), schema.Defs.Command.Enum, "the wildcard is exactly the 1.0 command enum")
+			commands = schema.Defs.Command.Enum
+		case p.Command.Const != "":
+			commands = []string{p.Command.Const}
+		}
+		require.NotEmpty(t, commands, p.ErrorCode.Const)
+		branches[p.ErrorCode.Const] = schema15Branch{commands, p.Outcome.Const, p.ErrorStage.Const}
+	}
+	return branches
+}
+
+func usageTelemetry10Commands(t *testing.T) []string {
+	t.Helper()
+	var schema struct {
+		Defs struct {
+			Command struct{ Enum []string }
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(schemas.UsageTelemetrySchemaJSON), &schema))
+	require.NotEmpty(t, schema.Defs.Command.Enum)
+	return schema.Defs.Command.Enum
+}
+
+func fixtureCode(t *testing.T, data []byte) string {
+	t.Helper()
+	var event struct {
+		ErrorCode string `json:"error_code"`
+	}
+	require.NoError(t, json.Unmarshal(data, &event))
+	return event.ErrorCode
+}
+
+// No code belongs to two taxonomy versions, and taxonomy 1.2's faults list
+// stays exactly the 1.0 through 1.2 codes: later codes get their own list.
+func TestUsageErrorTaxonomyChainOwnsEachCodeOnce(t *testing.T) {
+	owner := map[string]string{}
+	for version, raw := range map[string]string{"1.0": schemas.UsageErrorTelemetryTaxonomyJSON,
+		"1.1": schemas.UsageErrorTelemetryTaxonomy11JSON, "1.2": schemas.UsageErrorTelemetryTaxonomy12JSON,
+		"1.3": schemas.UsageErrorTelemetryTaxonomy13JSON} {
+		for _, code := range taxonomyCodes(t, raw) {
+			require.NotContains(t, owner, code, "%s is in taxonomy %s and %s", code, owner[code], version)
+			owner[code] = version
+		}
+	}
+	var faults12, faults13 []string
+	for _, f := range faultCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON) {
+		require.NotEqual(t, "1.3", owner[f], "taxonomy 1.2 faults must not list %s", f)
+		faults12 = append(faults12, f)
+	}
+	for code, version := range owner {
+		if version != "1.3" {
+			require.Contains(t, faults12, code)
+		}
+	}
+	for _, f := range faultCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		require.Equal(t, "1.3", owner[f], "taxonomy 1.3 faults list only its own codes")
+		faults13 = append(faults13, f)
+	}
+	require.ElementsMatch(t, taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON), faults13)
+}
+
+func faultCodes(t *testing.T, raw string) []string {
+	t.Helper()
+	var doc struct{ Faults []faultEntry }
+	require.NoError(t, json.Unmarshal([]byte(raw), &doc))
+	codes := make([]string, 0, len(doc.Faults))
+	for _, f := range doc.Faults {
+		codes = append(codes, f.ErrorCode)
+	}
+	return codes
+}

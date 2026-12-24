@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+- After a failed command, waza prints one line saying whether the failure is
+  your setup (`user`), an outside service (`external`, naming it) or a likely
+  waza bug (`waza`), with the code's fix hint. Command-line mistakes are setup
+  problems; other unclassified errors count as possible waza bugs. Verdicts,
+  cancellations, deadlines and `waza runner` print no line. Non-verdict exit-1
+  failures record `runtime_error`, not `test_failed`; exit codes are unchanged (#1632).
+
+- Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
+  codes, each with a fault class and a one-sentence hint: Copilot send, resume
+  and first-event failures, task timeouts, tool-policy denials, duplicate models,
+  invalid run options, empty discovery, no workspace eval, and result write
+  failures. The contract is published for the collector; no CLI sends these
+  codes yet (#1636).
+- Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
+  failures in any command, and two pre-entry codes for `assure calibrate` and
+  `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
+  no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
+  CLI sends these codes yet (#1633, #1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -21,8 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes for failures after the spec loads: Copilot provider, start,
   authentication and session-creation failures, a failed `before_run` hook,
   and an empty task selection. `waza run` classifies these causes from typed
-  errors, but emission stays off until the collector stores schema 1.4
-  (#1256).
+  errors and sends them as schema 1.4 events, which the collector validates and
+  stores (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
@@ -55,6 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_program_grader_untrusted`) as schema 1.3 events now that the collector
   validates and stores schema 1.3. Consent, opt-out, offline and CI rules are
   unchanged (#1256).
+- `Release Extension` checks out the source commit that `setup-version`
+  records, runs its release scripts from the workflow commit, and binds the
+  registry-sync handoff to that source. A tag push behaves as before
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
 - A custom agent's `.agent.md` `tools:` policy, implicit `agent_tools_implicit`
@@ -66,6 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   launched from the eval directory, and warns instead of silently dropping the
   control when the target is not in the session's skill directories
   ([#1674](https://github.com/microsoft/waza/issues/1674)).
+- Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
+  error once instead of twice, and a hidden command-mock exit status no longer
+  adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
 - `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
   with `--strict`, its absolute limit, matching `waza tokens check --strict`
   and the documented exit codes. CI steps that match exit code 2 exactly
@@ -78,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
   `paths.evals` layout when no eval path is given, from the workspace root or
   the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
+- `waza check <name>` reports `skill "<name>" not found` when the name matches
+  no workspace skill, instead of checking the current directory
+  ([#1645](https://github.com/microsoft/waza/issues/1645)).
+- `waza coverage --format` rejects an unsupported format before scanning
+  ([#1647](https://github.com/microsoft/waza/issues/1647)).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag

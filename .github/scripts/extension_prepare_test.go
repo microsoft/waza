@@ -170,6 +170,7 @@ func validateExtensionDryRun(source []byte) error {
 		"SOURCE_SHA": "${{ needs.source.outputs.source_sha }}", "VERSION": "${{ needs.source.outputs.version }}",
 		"RELEASE_DASHBOARD_MANIFEST_SHA256": "${{ needs.validation.outputs.dashboard_manifest_sha256 }}",
 		"RELEASE_DASHBOARD_RUN_ATTEMPT":     "${{ needs.validation.outputs.dashboard_run_attempt }}",
+		"RELEASE_LOGIC":                     ".github/scripts",
 	}) {
 		return fmt.Errorf("extension dry run must bind the exact source, version and dashboard handoff: %v", job.Env)
 	}
