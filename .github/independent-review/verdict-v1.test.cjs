@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { candidates, reviewSha256, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
+const { candidates, confirmers, reviewSha256, validatePassingVerdict, validateSource, validateVerdict } = require('./verdict-v1.cjs');
 
 const diff = `+${'new feature'.repeat(7 * 1024)}\n`;
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
@@ -12,7 +12,8 @@ const snapshot = { source, authors, diff };
 const event = (type, data, status = 0) => ({ status, stdout: JSON.stringify({ type, data }) });
 const success = (model, result = { verdict: 'pass' }, extra = {}) =>
   event('assistant.message', { model, content: JSON.stringify(result), messageId: 'native-response', ...extra });
-const unavailable = event('session.error', { message: 'Execution failed: Model "hydrafusion" is not available.' }, 1);
+const unavailableFor = model => event('session.error', { message: `Execution failed: Model "${model}" is not available.` }, 1);
+const unavailable = unavailableFor('hydrafusion');
 const invoke = (model, diff) => {
   assert.equal(diff, snapshot.diff);
   return model === 'hydrafusion' ? unavailable : success(model);
@@ -41,12 +42,54 @@ test('uses runtime model, records the permitted fallback and rejects stale or ma
 test('preserves bounded findings and distinguishes incomplete from findings', () => {
   const findings = [{ severity: 'medium', path: 'example.cjs', line: 12, message: 'Respect explicit zero.' }];
   const run = result => review(snapshot, () => success('claude-opus-5.5', result));
-  for (const result of [{ verdict: 'findings', findings }, { verdict: 'incomplete' }]) {
-    const bytes = run(result);
-    assert.deepEqual(validateVerdict(bytes, source, authors).findings, result.findings);
-    assert.throws(() => admit(bytes), new RegExp(`Nonpassing review: ${result.verdict}`));
-  }
+  const bytes = run({ verdict: 'findings', findings });
+  assert.deepEqual(validateVerdict(bytes, source, authors).findings, [{ ...findings[0], disposition: 'unverified' }]);
+  assert.throws(() => admit(bytes), /Nonpassing review: findings/);
+  assert.equal(validateVerdict(run({ verdict: 'incomplete' }), source, authors).findings, undefined);
+  assert.throws(() => admit(run({ verdict: 'incomplete' })), /Nonpassing review: incomplete/);
   assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
+});
+
+test('a finding blocks only when an independent second family confirms it', () => {
+  const findings = [{ severity: 'high', path: 'a.go', line: 3, message: 'Deadlock.' },
+    { severity: 'medium', path: 'b.go', line: 9, message: 'Unknown key.' }];
+  const scenario = (confirmer, requested = []) => review(snapshot, (model, text, kind) => {
+    requested.push(`${kind}:${model}`);
+    if (kind === 'review') return model === 'hydrafusion' ? unavailable : success(model, { verdict: 'findings', findings });
+    assert.ok(text.startsWith(`waza-findings-v1\n${JSON.stringify(findings)}\n\n`) && text.endsWith(diff));
+    return confirmer(model);
+  });
+  const dispositions = list => model => model === 'claude-opus-5.5' ? success(model, { dispositions: list }) : unavailableFor(model);
+  const requested = [];
+  const refuted = validatePassingVerdict(scenario(dispositions(['refuted', 'refuted']), requested), source, authors);
+  assert.deepEqual(requested, ['review:hydrafusion', 'review:mai-code-2', 'confirm:claude-opus-5.5']);
+  assert.deepEqual(refuted.findings.map(finding => finding.disposition), ['refuted', 'refuted']);
+  assert.deepEqual(refuted.confirmer, [{ requested: 'claude-opus-5.5', model: 'claude-opus-5.5', family: 'claude', responseId: 'native-response' }]);
+  for (const [list, expected] of [[['confirmed', 'refuted'], ['confirmed', 'refuted']], [['confirmed', 'confirmed'], ['confirmed', 'confirmed']]]) {
+    const bytes = scenario(dispositions(list));
+    assert.deepEqual(validateVerdict(bytes, source, authors).findings.map(finding => finding.disposition), expected);
+    assert.throws(() => admit(bytes), /Nonpassing review: findings/);
+  }
+  for (const confirmer of [unavailableFor, () => success(authors[0].model)]) {
+    const bytes = scenario(confirmer), verdict = validateVerdict(bytes, source, authors);
+    assert.equal(verdict.verdict, 'findings');
+    assert.deepEqual(verdict.findings.map(finding => finding.disposition), ['unverified', 'unverified']);
+    assert.equal(verdict.confirmer.length, 1);
+    assert.throws(() => admit(bytes), /Nonpassing review: findings/);
+  }
+  for (const list of [['refuted'], ['refuted', 'maybe'], undefined])
+    assert.throws(() => scenario(dispositions(list)), /Invalid confirmation response/);
+  assert.throws(() => scenario(model => success(model, { dispositions: ['refuted', 'refuted'], note: 'x' })),
+    /Invalid confirmation response/);
+  const forged = (edit) => { const value = JSON.parse(scenario(dispositions(['confirmed', 'refuted']))); edit(value);
+    return Buffer.from(`${JSON.stringify(value)}\n`); };
+  for (const [edit, error] of [[value => { value.verdict = 'pass'; }, /disagrees/],
+    [value => { value.confirmer = []; }, /confirmer attempts/], [value => { delete value.confirmer; }, /Invalid v1 verdict/],
+    [value => { value.confirmer[0].model = 'mai-code-2'; }, /confirmer attempts/],
+    [value => { value.findings[1].disposition = 'unverified'; }, /dispositions/]])
+    assert.throws(() => validateVerdict(forged(edit), source, authors), error);
+  assert.deepEqual(confirmers(authors, 'mai'), ['claude-opus-5.5']);
+  assert.deepEqual(confirmers([{ ...authors[0], model: 'claude-opus-5.5' }], 'mai'), ['gpt-6.1-sol']);
 });
 
 test('withholds every reviewer from routed Fusion authors, including MAI', () => {
