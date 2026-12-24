@@ -40,7 +40,7 @@ executor; config.executor: mock runs harness checks only, not agent quality.`,
 				return scenarioNewCommandE(cmd, args[0], output, template)
 			}
 			if cmd.Flags().Changed("template") {
-				return fmt.Errorf("--template requires --scenario")
+				return withSentinel(errNewEvalInvalidOptions, fmt.Errorf("--template requires --scenario"))
 			}
 			return evalNewCommandE(cmd, args[0], output)
 		},
@@ -54,7 +54,7 @@ executor; config.executor: mock runs harness checks only, not agent quality.`,
 
 func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 	if err := scaffold.ValidateName(skillName); err != nil {
-		return err
+		return withSentinel(errNewEvalInvalidOptions, err)
 	}
 
 	skillMDPath, err := resolveSkillMDPath(skillName)
@@ -64,7 +64,7 @@ func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 
 	frontmatter, err := generate.ParseSkillMD(skillMDPath)
 	if err != nil {
-		return fmt.Errorf("parsing %s: %w", skillMDPath, err)
+		return skillParseError(skillMDPath, err)
 	}
 
 	useFor, doNotUseFor := scaffold.ParseTriggerPhrases(frontmatter.Description)
@@ -89,7 +89,7 @@ func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 			"negative-trigger-001", "Negative Trigger 1", negativePrompt, false, keywords),
 	}
 	if err := writeScaffoldFiles(filepath.Dir(outputPath), files); err != nil {
-		return err
+		return &scaffoldWriteError{err: err}
 	}
 
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✅ Eval scaffold created for %s\n", skillName)
@@ -108,7 +108,7 @@ func resolveSkillMDPath(skillName string) (string, error) {
 		if detectErr == nil && ctx.Type != workspace.ContextNone {
 			si, findErr := workspace.FindSkill(ctx, skillName)
 			if findErr != nil {
-				return "", fmt.Errorf("finding skill %q in workspace: %w", skillName, findErr)
+				return "", &newEvalSkillLookupError{err: fmt.Errorf("finding skill %q in workspace: %w", skillName, findErr)}
 			}
 			return si.SkillPath, nil
 		}
@@ -124,7 +124,7 @@ func resolveSkillMDPath(skillName string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("SKILL.md not found for %q (looked in skills/%s/SKILL.md and %s/SKILL.md)", skillName, skillName, skillName)
+	return "", &newEvalSkillLookupError{err: fmt.Errorf("SKILL.md not found for %q (looked in skills/%s/SKILL.md and %s/SKILL.md)", skillName, skillName, skillName)}
 }
 
 func evalScaffoldYAML(skillName, engine, model, taskGlob string) string {

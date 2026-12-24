@@ -20,10 +20,10 @@ func scenarioNewCommandE(cmd *cobra.Command, name, outputPath, template string) 
 	}
 	files, err := scaffold.ScenarioFiles(name, model, filepath.Base(outputPath), fileConfig.TaskGlob, fileConfig.TaskFileSuffix, template)
 	if err != nil {
-		return err
+		return withSentinel(errNewEvalInvalidOptions, err)
 	}
 	if err := writeScaffoldFiles(filepath.Dir(outputPath), files); err != nil {
-		return err
+		return &scaffoldWriteError{err: err}
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Scenario scaffold created: %s\nReal execution: waza run %s\nFor harness-only checks, set config.executor: mock in a copy (not agent-quality evidence).\n", outputPath, outputPath)
 	return nil
@@ -54,12 +54,12 @@ func writeScaffoldFiles(base string, files map[string]string) (err error) {
 		for _, path := range paths {
 			if parent := parents[path]; parent != nil {
 				if closeErr := parent.Close(); closeErr != nil {
-					err = errors.Join(err, fmt.Errorf("closing scaffold output parent %s: %w", path, closeErr))
+					err = errors.Join(err, scaffoldCleanupFailure(fmt.Errorf("closing scaffold output parent %s: %w", path, closeErr)))
 				}
 			}
 		}
 		if directory != nil {
-			err = errors.Join(err, directory.Close())
+			err = errors.Join(err, scaffoldCleanupFailure(directory.Close()))
 		}
 	}()
 	for _, path := range paths {
@@ -79,10 +79,10 @@ func writeScaffoldFiles(base string, files map[string]string) (err error) {
 		closeErr := parents[path].Close()
 		parents[path] = nil
 		if closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing scaffold output parent %s: %w", path, closeErr))
+			err = errors.Join(err, scaffoldCleanupFailure(fmt.Errorf("closing scaffold output parent %s: %w", path, closeErr)))
 		}
 	}
-	err = errors.Join(err, directory.Close())
+	err = errors.Join(err, scaffoldCleanupFailure(directory.Close()))
 	directory = nil
 	return err
 }
@@ -107,14 +107,14 @@ func preflightScaffoldFiles(base string, paths []string) error {
 		}
 	}
 	if err := directory.Close(); err != nil {
-		return fmt.Errorf("closing scaffold preflight directory: %w", err)
+		return scaffoldCleanupFailure(fmt.Errorf("closing scaffold preflight directory: %w", err))
 	}
 	return nil
 }
 
 func checkScenarioOutput(parent *os.Root, name, path string) error {
 	if _, err := parent.Lstat(name); err == nil {
-		return fmt.Errorf("refusing to overwrite existing file: %s", path)
+		return &scaffoldExistsError{path: path}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("checking %s: %w", path, err)
 	}
@@ -134,18 +134,18 @@ func writeScenarioFiles(paths []string, parents map[string]*os.Root, base string
 				}
 				original, originalErr := file.Stat()
 				if originalErr != nil {
-					err = errors.Join(err, fmt.Errorf("inspecting scaffold rollback ownership %s: %w", path, originalErr))
+					err = errors.Join(err, scaffoldCleanupFailure(fmt.Errorf("inspecting scaffold rollback ownership %s: %w", path, originalErr)))
 					continue
 				}
 				if rollbackErr := rollbackScaffoldFile(parents[path], filepath.Base(path), path, original); rollbackErr != nil {
-					err = errors.Join(err, rollbackErr)
+					err = errors.Join(err, scaffoldCleanupFailure(rollbackErr))
 				}
 			}
 		}
 		for _, path := range paths {
 			if file := created[path]; file != nil {
 				if closeErr := file.Close(); closeErr != nil {
-					err = errors.Join(err, fmt.Errorf("closing scaffold output %s: %w", path, closeErr))
+					err = errors.Join(err, scaffoldCleanupFailure(fmt.Errorf("closing scaffold output %s: %w", path, closeErr)))
 				}
 			}
 		}
@@ -201,7 +201,7 @@ func rollbackScaffoldFile(parent *os.Root, name, path string, original os.FileIn
 func writeScenarioFileAt(parent *os.Root, name, path, contents string) (*os.File, error) {
 	file, err := parent.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("refusing to overwrite existing file: %s", path)
+		return nil, &scaffoldExistsError{path: path}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("creating %s: %w", path, err)
