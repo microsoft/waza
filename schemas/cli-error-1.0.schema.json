@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/cli-error-1.0.schema.json",
+  "title": "waza CLI error, printed on stderr when WAZA_ERROR_FORMAT=json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "message", "error_code", "fault", "hint", "exit_code"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "message": {"type": "string"},
+    "error_code": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$", "description": "A code from schemas/usage-error-taxonomy-1.2.json faults, or null when unclassified or not a fault."},
+    "fault": {"enum": ["user", "external", "waza", null], "description": "null only for a completed verdict, cancellation or deadline. Unclassified failures are waza."},
+    "service": {"type": "string", "minLength": 1, "description": "The outside service of an external fault."},
+    "hint": {"type": ["string", "null"], "minLength": 1},
+    "exit_code": {"type": "integer"}
+  },
+  "allOf": [
+    {"if": {"properties": {"fault": {"const": null}}}, "then": {"properties": {"error_code": {"const": null}, "hint": {"const": null}}}, "else": {"properties": {"hint": {"type": "string"}}}},
+    {"if": {"properties": {"fault": {"const": "external"}}}, "then": {"required": ["service"]}, "else": {"not": {"required": ["service"]}}}
+  ]
+}

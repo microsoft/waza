@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waza bug (`waza`), with the code's fix hint. Command-line mistakes are setup
   problems; other unclassified errors count as possible waza bugs. Verdicts,
   cancellations, deadlines and `waza runner` print no line. Non-verdict exit-1
-  failures record `runtime_error`, not `test_failed`; exit codes are unchanged (#1632).
+  failures record `runtime_error`, not `test_failed`; exit codes are unchanged.
+  [Troubleshooting errors](https://microsoft.github.io/waza/reference/errors/)
+  lists every code with its fault and hint (#1632).
+- `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
+  `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
+  `hint` and `exit_code` (#1632).
 
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume
