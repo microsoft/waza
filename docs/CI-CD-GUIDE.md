@@ -2058,6 +2058,10 @@ for issues the PR only partly fixes. The guard handles delivered issue-close
 events; GitHub does not start it for closures made with another workflow's
 default `GITHUB_TOKEN`.
 
+The guard requires the latest timeline transition to be a closure whose
+timestamp is within two seconds of the issue's live `closedAt`. If those
+timestamps do not match within that window, the guard fails without reopening.
+
 ```yaml
 - name: Check score before release
   run: |
