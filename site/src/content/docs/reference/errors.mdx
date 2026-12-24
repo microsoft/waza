@@ -92,6 +92,10 @@ repository, and are never sent as telemetry fields.
 | `grade_task_unavailable` | user | Select an enabled task ID from the eval, or add an enabled task. |
 | `grade_unsupported_mode` | user | Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`. |
 | `grade_workspace_invalid` | user | Point `--workspace` at the preserved workspace directory from the original run. |
+| `check_invalid_options` | user | Use `--format text` or `--format json`. |
+| `check_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
+| `check_input_unreadable` | user | Check the read permissions of SKILL.md and its eval files. |
+| `check_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
