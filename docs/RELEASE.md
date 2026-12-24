@@ -280,10 +280,11 @@ Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
 successful candidate qualification for the exact release commit first. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
-repairs the tagged metadata. Create the tag on the reviewed commit, not a moving default:
+repairs the tagged metadata. Create the tag on the qualified commit by its full
+SHA, not on local `HEAD`, which may be a newer `main` commit:
 
 ```bash
-git tag vX.Y.Z
+git tag vX.Y.Z <sha>
 git push origin vX.Y.Z
 ```
 
