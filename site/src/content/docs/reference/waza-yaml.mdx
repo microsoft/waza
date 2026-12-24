@@ -11,7 +11,9 @@ file is found, Waza uses defaults. `waza run`, `waza results list`,
 exit code 2 if the config they load is invalid. `waza init` also stops if
 its target already contains an invalid config and leaves that file unchanged.
 `waza quality` and `waza adversarial` load project defaults only when no
-explicit `--model` is supplied. With `--runner-compat`, `waza run` rejects any
+explicit `--model` is supplied; `waza quality` then stops with exit code 2
+and `waza adversarial` with its configuration exit code 3. With
+`--runner-compat`, `waza run` rejects any
 ambient `.waza.yaml` before reading it. The diagnostic includes the source line and
 key when available, but does not print config values.
 

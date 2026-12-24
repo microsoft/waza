@@ -73,10 +73,12 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	for _, args := range [][]string{
 		{"results", "list"}, {"results", "compare", "first", "second"}, {"check", "."}, {"check", "bogus"},
 		{"registry", "search", "test"}, {"quality", "SKILL.md", "--format", "invalid"},
-		{"adversarial", "--list-packs"}, {"init", "--no-skill"},
+		{"init", "--no-skill"},
 	} {
 		assertProjectConfigCLIError(t, diagnostic, args...)
 	}
+	// adversarial reserves exit 2 for unsafe outcomes; config errors use 3.
+	assertProjectConfigCLIErrorCode(t, AdversarialExitConfig, diagnostic, "adversarial", "--list-packs")
 	var compatErr bytes.Buffer
 	_, _, err := execute(&compatErr, []string{"--no-update-check", "--no-telemetry", "run", "--runner-compat", "./eval.yaml"})
 	require.Equal(t, ExitError, reportExit(&compatErr, err))
@@ -109,11 +111,16 @@ func TestCheckProjectConfigAdmissionBeforeSkillFallback(t *testing.T) {
 
 func assertProjectConfigCLIError(t *testing.T, diagnostic string, args ...string) {
 	t.Helper()
+	assertProjectConfigCLIErrorCode(t, ExitError, diagnostic, args...)
+}
+
+func assertProjectConfigCLIErrorCode(t *testing.T, want int, diagnostic string, args ...string) {
+	t.Helper()
 	var stderr bytes.Buffer
 	cmd, entered, err := execute(&stderr, append([]string{"--no-update-check", "--no-telemetry"}, args...))
 	require.Error(t, err)
 	code := reportExit(&stderr, err)
-	require.Equal(t, ExitError, code)
+	require.Equal(t, want, code)
 	require.Contains(t, stderr.String(), diagnostic)
 	require.Contains(t, stderr.String(), "https://microsoft.github.io/waza/reference/waza-yaml/")
 	require.NotContains(t, stderr.String(), "secret-marker")
