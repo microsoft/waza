@@ -140,7 +140,8 @@ The Compare view lets you select any two runs and see their differences side by 
 - **Metrics comparison** — Pass Rate, Tokens, AI Credits, and Duration are compared with delta indicators (↑ increase in red, ↓ decrease in green). The AI Credits delta is shown only when both runs report AI Credits
 - **Pass rate bars** — horizontal bar chart visually compares pass rates
 - **Per-task comparison** — a table shows each task's outcome, score, and duration for both runs, with Δ Score and Δ Duration columns highlighting differences
-- **Click any row** to view a trajectory diff between the two runs
+- Rows are matched by task ID, even if the display name changes. For older results without IDs, only a name unique in each run is used. Unmatched tasks stay visible on their own side.
+- **Click a matched row** to view the trajectory diff for that pair of tasks
 
 ## Trends
 
