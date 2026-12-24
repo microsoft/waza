@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "0901e5834beefb2deb9c37799b260338758f55a298e685ae99b4ab3e191e0510"
-	usageError13TaxonomySHA256 = "15d9264e2fd7f67cb2ce77bf6c2f56d1dbcae5d6d6e256938b882c7ca14fa731"
-	usageError15ManifestSHA256 = "165b20a899ff37c5a9758f8f0a9da2242330cd4a80295bd780d390cc583a7e4e"
+	usageError15SchemaSHA256   = "7af14bbe0e1ee7141a4d97cb6cbd2e751037d299f652103334ad6f069f63bf09"
+	usageError13TaxonomySHA256 = "52d41b23448c59c23c53daa2c2032448c1a7a272ea88744a652286981a5e9087"
+	usageError15ManifestSHA256 = "cdf4a5ea981fb0cd1faa73614b377abc400f122254291624db15edcafa28c4d2"
 )
 
 type taxonomy13 struct {
@@ -169,6 +169,21 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"spec_copilot_auth_failed":                  {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
 		"spec_copilot_session_create_failed":        {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
 		"spec_output_write_failed":                  {"user", "", "Check that the output pipe or redirect target is still open and writable."},
+		"tokens_invalid_options":                    {"user", "", "Run the tokens command with `--help` to see the accepted flag values."},
+		"tokens_cwd_unavailable":                    {"user", "", "Run waza from an existing directory you can read."},
+		"tokens_path_not_found":                     {"user", "", "Check the path, which resolves relative to the current directory."},
+		"tokens_skill_not_found":                    {"user", "", "Pass a skill name from this workspace, or a path."},
+		"tokens_config_invalid":                     {"user", "", "Fix the `.waza.yaml` errors shown above."},
+		"tokens_limits_config_invalid":              {"user", "", "Fix the token limits in `.waza.yaml`, or migrate `.token-limits.json` into it."},
+		"tokens_input_unreadable":                   {"user", "", "Check the read permissions of the skill files."},
+		"tokens_compare_not_git":                    {"user", "", "Run inside a git repository, or use `waza tokens count` instead."},
+		"tokens_git_unavailable":                    {"user", "", "Install git and make sure it is on PATH."},
+		"tokens_git_ref_invalid":                    {"user", "", "Pass refs that exist, so that `git rev-parse <ref>` succeeds."},
+		"tokens_copilot_provider_failed":            {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"tokens_copilot_start_failed":               {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"tokens_copilot_auth_failed":                {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+		"tokens_copilot_session_create_failed":      {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"tokens_output_write_failed":                {"user", "", "Check that the output pipe or redirect target is still open and writable."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {

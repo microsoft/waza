@@ -80,6 +80,13 @@ var taxonomy13PendingSources = map[string]string{
 	"spec_task_invalid":                   "#1634",
 	"spec_dataset_invalid":                "#1634",
 	"spec_output_write_failed":            "#1634",
+	"tokens_invalid_options":              "#1634",
+	"tokens_cwd_unavailable":              "#1634",
+	"tokens_path_not_found":               "#1634",
+	"tokens_skill_not_found":              "#1634",
+	"tokens_limits_config_invalid":        "#1634",
+	"tokens_compare_not_git":              "#1634",
+	"tokens_output_write_failed":          "#1634",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
@@ -88,6 +95,7 @@ var taxonomy13PendingSources = map[string]string{
 var taxonomy13ProseSources = map[string]string{
 	"cli_unknown_command":     "a dispatch condition across Cobra lookup paths, not one Go identifier",
 	"coverage_config_invalid": "names the project-config load sentinel that #1687 adds",
+	"tokens_config_invalid":   "names the project-config load sentinel that #1687 adds",
 }
 
 // sourceExternalSymbols are the identifiers outside this module that a source
