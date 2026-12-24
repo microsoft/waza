@@ -153,10 +153,12 @@ func trackLifecycle(ctx context.Context, recorder *lifecycleRecorder, interval t
 	report := run(ctx)
 
 	// stop also wins when ctx is done but the callback has not started, as
-	// when run returns on Done first; the stop was still requested.
+	// when run returns on Done first; the stop was still requested. Only a
+	// stop observed before disarming counts, as with the callback itself.
+	stoppedBeforeDisarm := ctx.Err() != nil
 	if !stopRequest() {
 		<-requestDone
-	} else if ctx.Err() != nil {
+	} else if stoppedBeforeDisarm {
 		request()
 	}
 	close(done)

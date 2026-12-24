@@ -412,7 +412,53 @@ func (c *heldAfterFuncs) release() {
 	}
 }
 
+// stopsAtDisarm is canceled the moment its AfterFunc registration is
+// disarmed, so the stop lands after the callback can no longer run.
+type stopsAtDisarm struct {
+	context.Context
+	disarmed atomic.Bool
+}
+
+func (c *stopsAtDisarm) AfterFunc(func()) func() bool {
+	return func() bool { return !c.disarmed.Swap(true) }
+}
+
+func (c *stopsAtDisarm) Value(any) any { return nil }
+
+func (c *stopsAtDisarm) Err() error {
+	if c.disarmed.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
 func TestLifecycleRecordsStopObservedBeforeItsCallback(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	ctx := &heldAfterFuncs{Context: parent}
+	// Late callbacks must not record the request a second time.
+	committed := trackCommitted(t, ctx, cancel, ctx.release)
+	want := []string{"started:", "cancel_requested:caller", "cancel_acknowledged:", "finished:"}
+	if !slices.Equal(committed, want) {
+		t.Fatalf("journal committed %v, want %v", committed, want)
+	}
+}
+
+func TestLifecycleIgnoresStopAfterDisarm(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	ctx := &stopsAtDisarm{Context: parent}
+	committed := trackCommitted(t, ctx, func() {}, func() {})
+	want := []string{"started:", "finished:"}
+	if !slices.Equal(committed, want) {
+		t.Fatalf("journal committed %v, want %v", committed, want)
+	}
+}
+
+// trackCommitted tracks one run on ctx, calling during inside it and after
+// once tracking returns, and returns the events the journal committed.
+func trackCommitted(t *testing.T, ctx context.Context, during, after func()) []string {
+	t.Helper()
 	backend, err := artifactmanifest.OpenLocal(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -428,29 +474,22 @@ func TestLifecycleRecordsStopObservedBeforeItsCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
-	defer cancel()
-	ctx := &heldAfterFuncs{Context: parent}
 	var committed []string
 	recorder := newLifecycleRecorder(ctx, journal)
 	recorder.appended = func(event executionlifecycle.Event) {
 		committed = append(committed, string(event.Event)+":"+event.Reason)
 	}
 	trackLifecycle(ctx, recorder, time.Minute, func(context.Context) Report {
-		cancel()
+		during()
 		return Report{Status: "completed"}
 	})
-	// Late callbacks must not record the request a second time.
-	ctx.release()
+	after()
 	finishLifecycle(recorder, runnerterminal.Canceled)
 	recorder.close()
 	if err := journal.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"started:", "cancel_requested:caller", "cancel_acknowledged:", "finished:"}
-	if !slices.Equal(committed, want) {
-		t.Fatalf("journal committed %v, want %v", committed, want)
-	}
+	return committed
 }
 
 type recorderCredential struct{}
