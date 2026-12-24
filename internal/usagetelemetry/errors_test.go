@@ -13,6 +13,7 @@ import (
 func TestErrorCollectionShipsEnabled(t *testing.T) {
 	assert.True(t, shippedErrorCollectionOn, "the deployed collector accepts schema 1.2 (#1256)")
 	assert.True(t, shippedErrorTaxonomy11On, "the deployed collector accepts schema 1.3 (#1256)")
+	assert.True(t, shippedErrorTaxonomy12On, "the deployed collector accepts schema 1.4 (#1256)")
 }
 
 func errorFieldsOf(event map[string]any) []any {

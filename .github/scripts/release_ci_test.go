@@ -15,6 +15,10 @@ import (
 )
 
 const releaseSourceCheck = "source_sha=\"$(git rev-parse HEAD)\"\ntest \"$source_sha\" = \"$GITHUB_SHA\"\n"
+
+// extensionSourceCheck binds the extension checkout to setup-version's source, which a
+// recovery dispatch resolves from the tag instead of the workflow commit.
+const extensionSourceCheck = "source_sha=\"$(git rev-parse HEAD)\"\ntest \"$source_sha\" = \"$SOURCE_SHA\"\n"
 const releaseDigestCheck = "recorded_digest=\"$(cat waza.sha256)\"\nactual_digest=\"$(sha256sum waza)\"\ntest \"$recorded_digest\" = \"$actual_digest\"\n"
 const releaseDashboardCheck = "GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check"
 
@@ -1315,14 +1319,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 			t.Fatalf("release job %s must retain success-only dependency admission", name)
 		}
 	}
-	setup := workflow.Jobs["setup-version"]
-	version := releaseSteps(setup)["Determine Version"]
-	if setup.TimeoutMinutes <= 0 || version.ID != "version" ||
-		!reflect.DeepEqual(setup.Outputs, map[string]string{
-			"version": "${{ steps.version.outputs.version }}", "tag": "${{ steps.version.outputs.tag }}",
-		}) || !strings.Contains(version.Run, `VERSION="${GITHUB_REF_NAME#v}"`) ||
-		!strings.Contains(version.Run, `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`) ||
-		!strings.Contains(version.Run, `echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"`) {
+	if !releaseVersionDetectorBound(workflow.Jobs["setup-version"]) {
 		t.Fatal("tag release must derive its version and tag from the validated semver ref")
 	}
 
@@ -1382,7 +1379,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		t.Fatal("extension release must bind the detected version and exact-source dashboard manifest")
 	}
 	if err := orderedReleaseSteps(extension, []string{
-		"Checkout Repository", "Require exact validated source", "Setup Go Environment",
+		"Checkout Repository", "Require exact validated source", "Extract release logic", "Setup Go Environment",
 		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Install Azure Developer CLI", "Prepare extension packages",
@@ -1469,7 +1466,7 @@ func testExtensionProvenance(t *testing.T, script string) {
 			}
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", run)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_SHA=validated-source")
+			cmd.Env = append(os.Environ(), "GITHUB_SHA=workflow-commit", "SOURCE_SHA=validated-source")
 			output, err := cmd.CombinedOutput()
 			if (err == nil) != valid {
 				t.Fatalf("provenance state %s: %v\n%s", state, err, output)
@@ -1732,6 +1729,27 @@ func testReleaseRunnerContracts(t *testing.T, source []byte, expected map[string
 			})
 		}
 	}
+}
+
+// releaseVersionDetectorBound reports whether setup-version derives the release identity,
+// including the source commit, from the validated semver ref.
+func releaseVersionDetectorBound(setup releaseJob) bool {
+	version := releaseSteps(setup)["Determine Version"]
+	if setup.TimeoutMinutes <= 0 || version.ID != "version" || !reflect.DeepEqual(setup.Outputs, map[string]string{
+		"version": "${{ steps.version.outputs.version }}", "tag": "${{ steps.version.outputs.tag }}",
+		"source_sha": "${{ steps.version.outputs.source_sha }}",
+	}) {
+		return false
+	}
+	for _, line := range []string{
+		`VERSION="${GITHUB_REF_NAME#v}"`, `echo "source_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"`,
+		`echo "version=$VERSION" >> "$GITHUB_OUTPUT"`, `echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"`,
+	} {
+		if !strings.Contains(version.Run, line) {
+			return false
+		}
+	}
+	return true
 }
 
 func releaseSteps(job releaseJob) map[string]releaseStep {
@@ -2001,14 +2019,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		return fmt.Errorf("release permissions must be limited to release contents and extension PR creation")
 	}
 
-	setup := workflow.Jobs["setup-version"]
-	version := releaseSteps(setup)["Determine Version"]
-	if setup.TimeoutMinutes <= 0 || version.ID != "version" ||
-		!reflect.DeepEqual(setup.Outputs, map[string]string{
-			"version": "${{ steps.version.outputs.version }}", "tag": "${{ steps.version.outputs.tag }}",
-		}) || !strings.Contains(version.Run, `VERSION="${GITHUB_REF_NAME#v}"`) ||
-		!strings.Contains(version.Run, `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`) ||
-		!strings.Contains(version.Run, `echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"`) {
+	if !releaseVersionDetectorBound(workflow.Jobs["setup-version"]) {
 		return fmt.Errorf("tag and extension versions must bind the production semver detector")
 	}
 
@@ -2093,7 +2104,7 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 		return fmt.Errorf("extension release must wait for qualification and consume exact version and dashboard identities")
 	}
 	if err := orderedReleaseSteps(extension, []string{
-		"Checkout Repository", "Require exact validated source", "Setup Go Environment",
+		"Checkout Repository", "Require exact validated source", "Extract release logic", "Setup Go Environment",
 		"Set dashboard artifact path", "Download exact-source dashboard", "Download dashboard checker dependency",
 		"Install exact-source dashboard", "Require built dashboard output", "Require clean packaged source",
 		"Install Azure Developer CLI", "Prepare extension packages",
@@ -2113,15 +2124,16 @@ bash .github/scripts/release_evidence_tar.sh qualification artifacts/release-qua
 	if err := validateRegistrySync(workflow); err != nil {
 		return err
 	}
-	if extensionSteps["Require exact validated source"].Run != releaseSourceCheck ||
-		extension.Env["SOURCE_SHA"] != "${{ github.sha }}" {
-		return fmt.Errorf("extension release must consume the exact validated source")
+	if extensionSteps["Require exact validated source"].Run != extensionSourceCheck ||
+		extension.Env["SOURCE_SHA"] != "${{ needs.setup-version.outputs.source_sha }}" ||
+		extensionSteps["Checkout Repository"].With["ref"] != "${{ needs.setup-version.outputs.source_sha }}" {
+		return fmt.Errorf("extension release must check out and consume the exact validated source")
 	}
 	provenance := extensionSteps["Record extension artifact provenance"].Run
 	if !strings.Contains(provenance, "test -d artifacts\nshopt -s nullglob\npackages=(artifacts/*.zip artifacts/*.tar.gz)\n") ||
 		!strings.Contains(provenance, `test "${#packages[@]}" -gt 0`) ||
 		!strings.Contains(provenance, "for package in \"${packages[@]}\"; do\n  test -f \"$package\"\ndone\n") ||
-		!strings.Contains(provenance, `printf 'source_sha=%s\n' "$GITHUB_SHA"`) ||
+		!strings.Contains(provenance, `printf 'source_sha=%s\n' "$SOURCE_SHA"`) ||
 		!strings.Contains(provenance, `sha256sum "${packages[@]}"`) ||
 		!strings.Contains(extensionSteps["Publish Extension Provenance"].Run,
 			`gh release upload "azd-ext-microsoft-azd-waza_${VERSION}"`) ||

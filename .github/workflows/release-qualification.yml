@@ -511,6 +511,8 @@ jobs:
       VERSION: ${{ needs.source.outputs.version }}
       RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.validation.outputs.dashboard_manifest_sha256 }}
       RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.validation.outputs.dashboard_run_attempt }}
+      # release.yml runs the same scripts from the workflow commit.
+      RELEASE_LOGIC: .github/scripts
     steps:
       - name: Check out validated source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -547,4 +549,4 @@ jobs:
       - name: Install Azure Developer CLI
         uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
       - name: Prepare extension packages
-        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
+        run: bash "$RELEASE_LOGIC/extension_prepare.sh" "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"

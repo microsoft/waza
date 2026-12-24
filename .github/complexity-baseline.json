@@ -354,7 +354,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "testQualifiedTagRelease",
-      "complexity": 52
+      "complexity": 47
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -394,7 +394,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "validateQualifiedTagRelease",
-      "complexity": 76
+      "complexity": 72
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -434,7 +434,7 @@
     {
       "file": ".github/scripts/release_publication_test.go",
       "function": "validateRegistrySync",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": ".github/scripts/runner_native_test.go",
