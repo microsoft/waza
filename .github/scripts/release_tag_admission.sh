@@ -5,11 +5,13 @@
 # newest release-metadata commit while main carries that version), its
 # version.txt is the tag's version, and a workflow_dispatch run of
 # release-qualification.yml succeeded for exactly it.
+# A stable tag also needs its release tracker approved exactly as that run's
+# newest readiness receipt recorded it (lesson L56).
 #
 # Usage: release_tag_admission.sh vX.Y.Z SOURCE_SHA, with GITHUB_REPOSITORY set
-# and gh authenticated. Prints the admitting run. Exit 1 refuses the tag, with
-# the dispatch command when no qualification run exists; exit 2 is a usage,
-# repository or API error.
+# and gh authenticated. Prints the admitting run and approval. Exit 1 refuses
+# the tag, with how to recover when qualification or approval is missing; exit
+# 2 is a usage, repository or API error.
 set -euo pipefail
 
 if [ "$#" -ne 2 ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
@@ -65,4 +67,59 @@ EOF
   exit 1
 fi
 read -r id attempt url <<<"$admitted"
-echo "Tag $tag admitted by Release Qualification run $id attempt $attempt: $url"
+echo "Tag $tag qualified by Release Qualification run $id attempt $attempt: $url"
+version="${tag#v}"
+if [[ "$version" == *-* ]]; then
+  echo "Prerelease $tag needs no release tracker approval."
+  exit 0
+fi
+
+unready() {
+  echo "::error::Tag $tag refused: $1" >&2
+  cat >&2 <<EOF
+Approve release tracker #$number with release:ready, qualify $sha again so its
+readiness receipt records the approval, then rerun this workflow run:
+  gh workflow run release-qualification.yml --repo $GITHUB_REPOSITORY --ref main -f candidate_sha=$sha
+See docs/RELEASE.md.
+EOF
+  exit 1
+}
+
+# receipt_matches fails, setting reason, unless the newest readiness receipt of
+# run $id for this commit records the tracker exactly as it is now.
+receipt_matches() {
+  local listing name recorded
+  listing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100")" ||
+    broken "cannot list the artifacts of Release Qualification run $id"
+  name="$(jq -rs --arg prefix "release-readiness-$sha-$id-" '
+    if length == 0 or any(.[]; (.artifacts | type) != "array") then error("pages") else . end
+    | [.[].artifacts[] | select(.expired == false and (.name | startswith($prefix))
+      and (.name | ltrimstr($prefix) | test("^[0-9]+$")))]
+    | max_by(.name | ltrimstr($prefix) | tonumber) | .name // empty' <<<"$listing")" ||
+    broken "cannot read the artifacts of Release Qualification run $id"
+  reason="Release Qualification run $id has no readiness receipt for $sha"
+  [ -n "$name" ] || return 1
+  gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$receipts" || broken "cannot download $name"
+  reason="$name does not record $GITHUB_REPOSITORY $version at $sha"
+  recorded="$(jq -c --arg repository "$GITHUB_REPOSITORY" --arg sha "$sha" --arg version "$version" '
+    select(.kind == "waza.release-readiness" and .schema_version == "1.0" and .repository == $repository
+      and .source_sha == $sha and .version == $version) | .tracker' "$receipts/release-readiness.json")" || return 1
+  [ -n "$recorded" ] || return 1
+  reason="release tracker #$number changed after $name recorded it"
+  jq -e --argjson current "$current" '. == $current' <<<"$recorded" >/dev/null
+}
+
+receipts="$(mktemp -d)"
+trap 'rm -rf "$receipts"' EXIT
+current="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_readiness.sh" tracker "$version")" ||
+  broken "cannot read the release tracker"
+[ "$current" != null ] ||
+  refuse "no single open Release v$version issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"
+number="$(jq .number <<<"$current")"
+if [ "$(jq .ready_event_id <<<"$current")" = null ]; then
+  reason="release tracker #$number is not approved with release:ready"
+elif receipt_matches; then
+  echo "Tag $tag admitted: release tracker #$number is approved as Release Qualification run $id recorded it"
+  exit 0
+fi
+unready "$reason"

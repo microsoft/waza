@@ -16,13 +16,16 @@ import (
 
 // fakeGitHubAPI replaces gh. It serves the fixture named after the whole call
 // (see ghFixtureKey) and fails like an HTTP error when that fixture is absent.
+// A run download is keyed without its final --dir, into which it copies the
+// fixture as release-readiness.json.
 const fakeGitHubAPI = `
 gh() {
   local call="$*"
+  [ "$1 $2" != "run download" ] || call="${call% --dir *}"
   printf '%s\n' "$call" >> "$GH_LOG"
   local fixture="$GH_FIXTURES/${call//[^A-Za-z0-9.-]/_}"
   if [ ! -f "$fixture" ]; then echo 'gh: Bad Gateway (HTTP 502)' >&2; return 1; fi
-  cat "$fixture"
+  if [ "$1 $2" = "run download" ]; then cp "$fixture" "${@: -1}/release-readiness.json"; else cat "$fixture"; fi
 }
 `
 
@@ -223,11 +226,11 @@ func ghPages(t *testing.T, pages ...[]map[string]any) string {
 	return out.String()
 }
 
-// runReadiness runs release_readiness.sh with fakeGitHubAPI serving fixtures,
-// keyed by the whole gh call, and returns the exit code, output and gh calls.
-func runReadiness(t *testing.T, fixtures map[string]string, args ...string) (code int, stdout, stderr string, calls []string) {
+// serveGitHub writes fixtures for fakeGitHubAPI, keyed by the whole gh call,
+// under scratch. It returns the environment that installs the fake and a
+// reader of the logged gh calls.
+func serveGitHub(t *testing.T, scratch string, fixtures map[string]string) (env []string, calls func() []string) {
 	t.Helper()
-	scratch := t.TempDir()
 	served, bashEnv, log := filepath.Join(scratch, "fixtures"), filepath.Join(scratch, "bash-env"), filepath.Join(scratch, "gh.log")
 	if err := os.MkdirAll(served, 0o700); err != nil {
 		t.Fatal(err)
@@ -236,22 +239,33 @@ func runReadiness(t *testing.T, fixtures map[string]string, args ...string) (cod
 		writeReleaseFile(t, filepath.Join(served, ghFixtureKey.ReplaceAllString(call, "_")), []byte(body))
 	}
 	writeReleaseFile(t, bashEnv, []byte(fakeGitHubAPI))
+	env = []string{"BASH_ENV=" + filepath.ToSlash(bashEnv), "GH_LOG=" + filepath.ToSlash(log), "GH_FIXTURES=" + filepath.ToSlash(served)}
+	return env, func() []string {
+		logged, err := os.ReadFile(log)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if text := strings.TrimSuffix(string(logged), "\n"); text != "" {
+			return strings.Split(text, "\n")
+		}
+		return nil
+	}
+}
+
+// runReadiness runs release_readiness.sh with fakeGitHubAPI serving fixtures
+// and returns the exit code, output and gh calls.
+func runReadiness(t *testing.T, fixtures map[string]string, args ...string) (code int, stdout, stderr string, calls []string) {
+	t.Helper()
+	scratch := t.TempDir()
+	env, logged := serveGitHub(t, scratch, fixtures)
 	script := filepath.Join(scratch, "release_readiness.sh")
 	writeReleaseFile(t, script, readReleaseScript(t, "release_readiness.sh"))
 	var out, errOut bytes.Buffer
 	cmd := exec.CommandContext(t.Context(), "bash", append([]string{filepath.ToSlash(script)}, args...)...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = scratch, &out, &errOut
-	cmd.Env = append(os.Environ(), "BASH_ENV="+filepath.ToSlash(bashEnv), "GH_LOG="+filepath.ToSlash(log),
-		"GH_FIXTURES="+filepath.ToSlash(served), "GITHUB_REPOSITORY=microsoft/waza")
+	cmd.Env = append(append(os.Environ(), env...), "GITHUB_REPOSITORY=microsoft/waza")
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		t.Fatal(err)
 	}
-	logged, err := os.ReadFile(log)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if text := strings.TrimSuffix(string(logged), "\n"); text != "" {
-		calls = strings.Split(text, "\n")
-	}
-	return cmd.ProcessState.ExitCode(), out.String(), errOut.String(), calls
+	return cmd.ProcessState.ExitCode(), out.String(), errOut.String(), logged()
 }

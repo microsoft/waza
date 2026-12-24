@@ -124,6 +124,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `version.txt`. An Actions API error, or a run record it cannot read or
   order, fails closed
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- A stable version tag also needs its `Release vX.Y.Z` tracker approved with
+  `release:ready` exactly as the newest readiness receipt of the admitting
+  Release Qualification run recorded it, so a scope change after qualification
+  needs re-approval and requalification. Prerelease tags need qualification
+  only, and a failed lookup fails closed
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
 - The release planner removes `release:ready` from a release tracker before

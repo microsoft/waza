@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,17 +14,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
-
-// fakeRunsAPI replaces gh for release_tag_admission.sh. It accepts only the
-// exact candidate-runs query and serves $RUNS, or fails when $RUNS is absent.
-const fakeRunsAPI = `
-gh() {
-  printf '%s\n' "$*" >> "$GH_LOG"
-  [ "$*" = "api repos/microsoft/waza/actions/workflows/release-qualification.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success&per_page=100" ] || return 64
-  if [ ! -f "$RUNS" ]; then echo 'gh: Bad Gateway (HTTP 502)' >&2; return 1; fi
-  cat "$RUNS"
-}
-`
 
 const qualificationPath = ".github/workflows/release-qualification.yml"
 
@@ -46,7 +36,7 @@ func tagAdmissionStep(t *testing.T) string {
 		names = append(names, step.Name)
 	}
 	admission := releaseSteps(setup)["Require candidate qualification"]
-	if !reflect.DeepEqual(setup.Permissions, map[string]string{"contents": "read", "actions": "read"}) ||
+	if !reflect.DeepEqual(setup.Permissions, map[string]string{"contents": "read", "actions": "read", "issues": "read"}) ||
 		strings.Join(names, "|") != "Check out version admission|Require candidate qualification|Determine Version" ||
 		setup.Steps[0].With["fetch-depth"] != "0" || !reflect.DeepEqual(admission, releaseStep{
 		Name: "Require candidate qualification", If: "github.event_name == 'push'", Shell: "bash",
@@ -74,7 +64,7 @@ func tagAdmissionRepo(t *testing.T, head string) *candidateRepo {
 	if err := os.MkdirAll(scripts, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"release_tag_admission.sh", "release_candidate_check.sh"} {
+	for _, name := range []string{"release_tag_admission.sh", "release_candidate_check.sh", "release_readiness.sh"} {
 		writeReleaseFile(t, filepath.Join(scripts, name), readReleaseScript(t, name))
 	}
 	return repo
@@ -85,6 +75,8 @@ func runsQuery(sha string) string {
 		"&event=workflow_dispatch&status=success&per_page=100"
 }
 
+// TestReleaseTagAdmission covers qualification on a prerelease, which needs no
+// release tracker; TestReleaseTagAdmissionReadiness covers stable tags.
 func TestReleaseTagAdmission(t *testing.T) {
 	run := tagAdmissionStep(t)
 	repo := tagAdmissionRepo(t, "0.44.0-beta.1")
@@ -102,27 +94,30 @@ func TestReleaseTagAdmission(t *testing.T) {
 	incomplete, unnumbered := ok(808, 8, 1), ok(909, 9, 1)
 	delete(incomplete, "html_url")
 	delete(unnumbered, "run_number")
-	query := runsQuery(sha)
+	served := func(runs string) map[string]string { return map[string]string{runsQuery(sha): runs} }
+	queried := []string{runsQuery(sha)}
 	const tag = "v0.44.0-beta.1"
 	unqualified := "::error::Tag " + tag + " refused: no successful candidate Release Qualification run exists for " + sha
 	for _, test := range []struct {
-		name, tag, source, runs, stdout, stderr string
-		code                                    int
-		queried                                 bool
+		name, tag, source, stdout, stderr string
+		fixtures                          map[string]string
+		code                              int
+		calls                             []string
 	}{
-		{name: "newest successful dispatch", tag: tag, source: sha, queried: true,
-			runs:   runsJSON(t, append([]map[string]any{ok(501, 5, 1), ok(702, 7, 2)}, noise...)...),
-			stdout: "Tag " + tag + " admitted by Release Qualification run 702 attempt 2: https://github.com/microsoft/waza/actions/runs/702\n"},
-		{name: "only a failed run", tag: tag, source: sha, queried: true, code: 1, runs: runsJSON(t, noise[0]), stderr: unqualified},
-		{name: "no run", tag: tag, source: sha, queried: true, code: 1, runs: runsJSON(t), stderr: unqualified},
-		{name: "other event, commit or workflow", tag: tag, source: sha, queried: true, code: 1, runs: runsJSON(t, noise[1:]...), stderr: unqualified},
-		{name: "API error", tag: tag, source: sha, queried: true, code: 2,
+		{name: "newest successful dispatch", tag: tag, source: sha, calls: queried,
+			fixtures: served(runsJSON(t, append([]map[string]any{ok(501, 5, 1), ok(702, 7, 2)}, noise...)...)),
+			stdout: "Tag " + tag + " qualified by Release Qualification run 702 attempt 2: https://github.com/microsoft/waza/actions/runs/702\n" +
+				"Prerelease " + tag + " needs no release tracker approval.\n"},
+		{name: "only a failed run", tag: tag, source: sha, calls: queried, code: 1, fixtures: served(runsJSON(t, noise[0])), stderr: unqualified},
+		{name: "no run", tag: tag, source: sha, calls: queried, code: 1, fixtures: served(runsJSON(t)), stderr: unqualified},
+		{name: "other event, commit or workflow", tag: tag, source: sha, calls: queried, code: 1, fixtures: served(runsJSON(t, noise[1:]...)), stderr: unqualified},
+		{name: "API error", tag: tag, source: sha, calls: queried, code: 2,
 			stderr: "::error::Cannot admit tag " + tag + ": cannot list Release Qualification runs for " + sha},
-		{name: "unreadable response", tag: tag, source: sha, queried: true, code: 2, runs: `{"message":"Not Found"}`,
+		{name: "unreadable response", tag: tag, source: sha, calls: queried, code: 2, fixtures: served(`{"message":"Not Found"}`),
 			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
-		{name: "incomplete newest run", tag: tag, source: sha, queried: true, code: 2, runs: runsJSON(t, ok(501, 5, 1), incomplete),
+		{name: "incomplete newest run", tag: tag, source: sha, calls: queried, code: 2, fixtures: served(runsJSON(t, ok(501, 5, 1), incomplete)),
 			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
-		{name: "unnumbered newest run", tag: tag, source: sha, queried: true, code: 2, runs: runsJSON(t, ok(501, 5, 1), unnumbered),
+		{name: "unnumbered newest run", tag: tag, source: sha, calls: queried, code: 2, fixtures: served(runsJSON(t, ok(501, 5, 1), unnumbered)),
 			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
 		{name: "not on main first-parent history", tag: tag, source: side, code: 1,
 			stderr: "::error::Tag " + tag + " refused: " + side + " is not a release candidate on main: it is not on the first-parent history of refs/remotes/origin/main (" + sha + ")"},
@@ -132,23 +127,19 @@ func TestReleaseTagAdmission(t *testing.T) {
 			stderr: "::error::Cannot admit tag " + tag + ": the source must be a full lowercase 40-character commit SHA"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			code, stdout, stderr, calls := runTagAdmission(t, repo.dir, run, test.tag, test.source, test.runs)
-			wantCalls := ""
-			if test.queried {
-				wantCalls = query + "\n"
+			got := runTagAdmission(t, repo.dir, run, test.tag, test.source, test.fixtures)
+			if got.code != test.code || got.stdout != test.stdout || !reflect.DeepEqual(got.calls, test.calls) || annotations(got.stderr) != test.stderr {
+				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
 			}
-			if code != test.code || stdout != test.stdout || calls != wantCalls || annotations(stderr) != test.stderr {
-				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
-			}
-			if test.stderr == unqualified && !strings.Contains(stderr, "\n  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha="+sha+"\n") {
-				t.Fatalf("refusal must print the dispatch command:\n%s", stderr)
+			if test.stderr == unqualified && !strings.Contains(got.stderr, "\n  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha="+sha+"\n") {
+				t.Fatalf("refusal must print the dispatch command:\n%s", got.stderr)
 			}
 		})
 	}
 	t.Run("usage", func(t *testing.T) {
-		code, stdout, stderr, _ := runTagAdmission(t, repo.dir, `bash .github/scripts/release_tag_admission.sh "$GITHUB_REF_NAME"`, tag, sha, "")
-		if code != 2 || stdout != "" || stderr != "Usage: release_tag_admission.sh vX.Y.Z SOURCE_SHA (with GITHUB_REPOSITORY set)\n" {
-			t.Fatalf("usage: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		got := runTagAdmission(t, repo.dir, `bash .github/scripts/release_tag_admission.sh "$GITHUB_REF_NAME"`, tag, sha, nil)
+		if got.code != 2 || got.stdout != "" || got.stderr != "Usage: release_tag_admission.sh vX.Y.Z SOURCE_SHA (with GITHUB_REPOSITORY set)\n" {
+			t.Fatalf("usage: exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
 		}
 	})
 }
@@ -164,31 +155,19 @@ func TestReleaseTagAdmissionRequiresCurrentCandidate(t *testing.T) {
 	publicationGit(t, repo.dir, "config", "--unset-all", "remote.origin.fetch")
 	publicationGit(t, repo.dir, "update-ref", "refs/remotes/origin/main", sha)
 	publicationGit(t, repo.dir, "tag", "origin/main", sha)
-	qualified := runsJSON(t, qualificationRun(702, 7, 1, sha, "workflow_dispatch", "success", qualificationPath))
-	code, stdout, stderr, calls := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, qualified)
+	qualified := map[string]string{runsQuery(sha): runsJSON(t, qualificationRun(702, 7, 1, sha, "workflow_dispatch", "success", qualificationPath))}
+	got := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, qualified)
 	if want := "::error::Tag v0.43.0 refused: " + sha + " is not a release candidate on main: " +
-		"its version.txt differs from refs/remotes/origin/main's, so newer release metadata has landed"; code != 1 || stdout != "" || calls != "" || annotations(stderr) != want {
-		t.Fatalf("superseded candidate: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
+		"its version.txt differs from refs/remotes/origin/main's, so newer release metadata has landed"; got.code != 1 || got.stdout != "" || len(got.calls) != 0 || annotations(got.stderr) != want {
+		t.Fatalf("superseded candidate: exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
 	}
 	if err := os.Remove(filepath.Join(repo.dir, ".github", "scripts", "release_candidate_check.sh")); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr, calls = runTagAdmission(t, repo.dir, run, "v0.43.0", sha, qualified)
-	if prefix := "::error::Cannot admit tag v0.43.0: cannot check " + sha + " against main: "; code != 2 || stdout != "" || calls != "" ||
-		!strings.HasPrefix(annotations(stderr), prefix) || strings.Contains(annotations(stderr), "\n") {
-		t.Fatalf("missing candidate check: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
-	}
-}
-
-// An unrelated merge after the release metadata does not strand its tag.
-func TestReleaseTagAdmissionAdmitsMetadataCommit(t *testing.T) {
-	repo := tagAdmissionRepo(t, "")
-	sha := repo.commits["metadata"]
-	runs := runsJSON(t, qualificationRun(702, 7, 1, sha, "workflow_dispatch", "success", qualificationPath))
-	code, stdout, stderr, calls := runTagAdmission(t, repo.dir, tagAdmissionStep(t), "v0.43.0", sha, runs)
-	if want := "Tag v0.43.0 admitted by Release Qualification run 702 attempt 1: https://github.com/microsoft/waza/actions/runs/702\n"; code != 0 ||
-		stdout != want || calls != runsQuery(sha)+"\n" || annotations(stderr) != "" {
-		t.Fatalf("metadata commit: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
+	got = runTagAdmission(t, repo.dir, run, "v0.43.0", sha, qualified)
+	if prefix := "::error::Cannot admit tag v0.43.0: cannot check " + sha + " against main: "; got.code != 2 || got.stdout != "" || len(got.calls) != 0 ||
+		!strings.HasPrefix(annotations(got.stderr), prefix) || strings.Contains(annotations(got.stderr), "\n") {
+		t.Fatalf("missing candidate check: exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
 	}
 }
 
@@ -213,27 +192,134 @@ func runsJSON(t *testing.T, runs ...map[string]any) string {
 	return string(data)
 }
 
-// runTagAdmission runs the admission command in dir with the fake runs API,
-// serving runs unless it is empty, and returns the exit code, output and gh calls.
-func runTagAdmission(t *testing.T, dir, run, tag, source, runs string) (code int, stdout, stderr, calls string) {
+type tagAdmission struct {
+	code           int
+	stdout, stderr string
+	calls          []string
+}
+
+// runTagAdmission runs the admission command in dir with fakeGitHubAPI serving
+// fixtures, and returns the exit code, output and gh calls.
+func runTagAdmission(t *testing.T, dir, run, tag, source string, fixtures map[string]string) tagAdmission {
 	t.Helper()
 	scratch := t.TempDir()
-	bashEnv, log, served := filepath.Join(scratch, "bash-env"), filepath.Join(scratch, "gh.log"), filepath.Join(scratch, "runs.json")
-	writeReleaseFile(t, bashEnv, []byte(fakeRunsAPI))
-	if runs != "" {
-		writeReleaseFile(t, served, []byte(runs))
-	}
+	env, logged := serveGitHub(t, scratch, fixtures)
 	var out, errOut bytes.Buffer
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "BASH_ENV="+filepath.ToSlash(bashEnv), "GH_LOG="+filepath.ToSlash(log),
-		"RUNS="+filepath.ToSlash(served), "GITHUB_REPOSITORY=microsoft/waza", "GITHUB_REF_NAME="+tag, "GITHUB_SHA="+source)
+	cmd.Env = append(append(os.Environ(), env...), "GIT_CONFIG_NOSYSTEM=1", "GITHUB_REPOSITORY=microsoft/waza",
+		"GITHUB_REF_NAME="+tag, "GITHUB_SHA="+source)
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		t.Fatal(err)
 	}
-	logged, err := os.ReadFile(log)
-	if err != nil && !os.IsNotExist(err) {
+	return tagAdmission{code: cmd.ProcessState.ExitCode(), stdout: out.String(), stderr: errOut.String(), calls: logged()}
+}
+
+func readinessReceipt(sha, version, tracker string) string {
+	return fmt.Sprintf(`{"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza","source_sha":%q,"version":%q,"tracker":%s}`,
+		sha, version, tracker)
+}
+
+// artifactsPage renders one page of a run's artifact listing.
+func artifactsPage(t *testing.T, live []string, expired ...string) string {
+	t.Helper()
+	items := []map[string]any{}
+	for _, name := range live {
+		items = append(items, map[string]any{"name": name, "expired": false})
+	}
+	for _, name := range expired {
+		items = append(items, map[string]any{"name": name, "expired": true})
+	}
+	data, err := json.Marshal(map[string]any{"total_count": len(items), "artifacts": items})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return cmd.ProcessState.ExitCode(), out.String(), errOut.String(), string(logged)
+	return string(data)
+}
+
+// TestReleaseTagAdmissionReadiness pins lesson L56 on a qualified stable tag:
+// the tracker must be approved exactly as the newest readiness receipt of the
+// admitted run recorded it.
+func TestReleaseTagAdmissionReadiness(t *testing.T) {
+	run := tagAdmissionStep(t)
+	// An unrelated merge is main's head, so admission takes the metadata-commit
+	// rule. Newer release metadata, even a prerelease, would supersede the commit.
+	repo := tagAdmissionRepo(t, "")
+	sha, other := repo.commits["metadata"], strings.Repeat("b", 40)
+	const (
+		artifacts = "api --paginate repos/microsoft/waza/actions/runs/702/artifacts?per_page=100"
+		expanded  = `{"number":1500,"scope":[1447,1448,1449],"verified":["1447@2026-12-23T15:20:49Z","1448@2026-12-23T16:00:00Z","1449@2026-12-24T09:00:00Z"],"ready":true,"ready_event_id":12}`
+	)
+	receipt := func(attempt int) string { return fmt.Sprintf("release-readiness-%s-702-%d", sha, attempt) }
+	download := func(attempt int) string { return "run download 702 --repo microsoft/waza --name " + receipt(attempt) }
+	expandedMarkers := "<!-- waza-release-scope:1449,1447,1448 -->\n<!-- waza-release-verified:1447@2026-12-23T15:20:49Z,1448@2026-12-23T16:00:00Z,1449@2026-12-24T09:00:00Z -->"
+	approved := readinessIssue(1500, "Release v0.43.0", trackerMarkers, "agent:tracking", "release:ready")
+	reapproved := readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking", "release:ready")
+	runs := runsJSON(t, qualificationRun(702, 7, 10, sha, "workflow_dispatch", "success", qualificationPath))
+	served := func(issue map[string]any, extra map[string]string) map[string]string {
+		fixtures := map[string]string{runsQuery(sha): runs, trackerList: ghPages(t, []map[string]any{issue}),
+			trackerEvents: ghPages(t, []map[string]any{labelEvent(9, "labeled", "release:ready")})}
+		if issue["body"] == expandedMarkers {
+			fixtures[trackerEvents] = ghPages(t, []map[string]any{labelEvent(9, "labeled", "release:ready"),
+				labelEvent(10, "unlabeled", "release:ready"), labelEvent(12, "labeled", "release:ready")})
+		}
+		maps.Copy(fixtures, extra)
+		return fixtures
+	}
+	// Attempt 10 is newest: 9 sorts after it as text, 11 expired, 12 is another commit's.
+	listing := artifactsPage(t, []string{receipt(9)}) + artifactsPage(t, []string{receipt(10), "release-readiness-" + other + "-702-12"}, receipt(11))
+	qualified := "Tag v0.43.0 qualified by Release Qualification run 702 attempt 10: https://github.com/microsoft/waza/actions/runs/702\n"
+	admitted := qualified + "Tag v0.43.0 admitted: release tracker #1500 is approved as Release Qualification run 702 recorded it\n"
+	refused, broken := "::error::Tag v0.43.0 refused: ", "::error::Cannot admit tag v0.43.0: "
+	base := []string{runsQuery(sha), trackerList}
+	read := append(base[:2:2], trackerEvents, artifacts)
+	for _, test := range []struct {
+		name, stdout, stderr string
+		fixtures             map[string]string
+		code                 int
+		calls                []string
+	}{
+		{name: "approved as recorded", stdout: admitted, calls: append(read, download(10)),
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", trackerApproved)})},
+		{name: "scope expansion drops the approval", code: 1, stdout: qualified, calls: base,
+			stderr:   refused + "release tracker #1500 is not approved with release:ready",
+			fixtures: served(readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking"), nil)},
+		{name: "scope expansion re-approved with a stale receipt", code: 1, stdout: qualified, calls: append(read, download(9)),
+			stderr: refused + "release tracker #1500 changed after " + receipt(9) + " recorded it",
+			fixtures: served(reapproved, map[string]string{artifacts: artifactsPage(t, []string{receipt(9)}),
+				download(9): readinessReceipt(sha, "0.43.0", trackerApproved)})},
+		{name: "scope expansion with a refreshed receipt", stdout: admitted, calls: append(read, download(10)),
+			fixtures: served(reapproved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", expanded)})},
+		{name: "no readiness receipt", code: 1, stdout: qualified, calls: read,
+			stderr:   refused + "Release Qualification run 702 has no readiness receipt for " + sha,
+			fixtures: served(approved, map[string]string{artifacts: artifactsPage(t, []string{"release-readiness-" + other + "-702-12"}, receipt(11))})},
+		{name: "receipt for another commit", code: 1, stdout: qualified, calls: append(read, download(10)),
+			stderr:   refused + receipt(10) + " does not record microsoft/waza 0.43.0 at " + sha,
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(other, "0.43.0", trackerApproved)})},
+		{name: "receipt without a tracker", code: 1, stdout: qualified, calls: append(read, download(10)),
+			stderr:   refused + "release tracker #1500 changed after " + receipt(10) + " recorded it",
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null")})},
+		{name: "no tracker", code: 1, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs, trackerList: "[]"},
+			stderr: refused + "no single open Release v0.43.0 issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"},
+		{name: "tracker read error", code: 2, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs},
+			stderr: "::error::Cannot read release readiness: cannot list agent:tracking issues\n" + broken + "cannot read the release tracker"},
+		{name: "artifact list error", code: 2, stdout: qualified, calls: read, fixtures: served(approved, nil),
+			stderr: broken + "cannot list the artifacts of Release Qualification run 702"},
+		{name: "empty artifact list", code: 2, stdout: qualified, calls: read, fixtures: served(approved, map[string]string{artifacts: ""}),
+			stderr: broken + "cannot read the artifacts of Release Qualification run 702"},
+		{name: "receipt download error", code: 2, stdout: qualified, calls: append(read, download(10)), fixtures: served(approved, map[string]string{artifacts: listing}),
+			stderr: broken + "cannot download " + receipt(10)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, test.fixtures)
+			if got.code != test.code || got.stdout != test.stdout || annotations(got.stderr) != test.stderr || !reflect.DeepEqual(got.calls, test.calls) {
+				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
+			}
+			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" +
+				"  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" + sha + "\n"
+			if test.code == 1 && test.name != "no tracker" && !strings.Contains(got.stderr, guidance) {
+				t.Fatalf("refusal must print how to re-approve and requalify:\n%s", got.stderr)
+			}
+		})
+	}
 }

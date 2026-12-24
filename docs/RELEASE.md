@@ -214,7 +214,8 @@ No tracker, more than one, or a missing or repeated marker is recorded as
 response, or a tracker number or approval event ID that is not a positive
 integer, fails the job and the candidate run. The receipt records the tracker
 as it stands when the job runs, so approve the release scope (`release:ready`)
-before dispatching qualification. The release planner removes `release:ready`
+before dispatching qualification. [Tag admission](#tag-admission) compares it
+with the tracker when the tag is pushed. The release planner removes `release:ready`
 before it changes a ready tracker's markers and adds it back only after them,
 so the approval event always follows the markers it approves. A failed removal
 leaves the approved markers unchanged; a later failure leaves the tracker
@@ -304,8 +305,9 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit first;
-[tag admission](#tag-admission) refuses a tag without one. Release
+successful candidate qualification for the exact release commit, and the
+approved release tracker it recorded, first; [tag admission](#tag-admission)
+refuses a tag without them. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
 repairs the tagged metadata. Create the tag on the qualified commit by its full
 SHA, not on local `HEAD`, which may be a newer `main` commit:
@@ -354,6 +356,28 @@ admission. The **Release tag protection** repository ruleset therefore lets
 only repository admins and maintainers create, update or delete `refs/tags/v*`
 ([#1704](https://github.com/microsoft/waza/issues/1704)). Tag only the
 qualified candidate.
+
+A stable tag also needs release readiness (lesson L56); a prerelease tag needs
+qualification only. Admission reads the release tracker again with
+`release_readiness.sh` and downloads that run's newest unexpired readiness
+receipt for the commit, by attempt number; receipts are kept for 90 days. It
+admits the tag only when the tracker carries `release:ready` and equals the
+receipt's tracker: the same number, scope, verified entries and approval event.
+Otherwise it refuses:
+
+- no single open `Release vX.Y.Z` tracker with scope and verification markers;
+- the tracker is not approved with `release:ready`;
+- the run has no readiness receipt for the commit, or the receipt records
+  another repository, commit or version;
+- the tracker changed after the receipt recorded it.
+
+Expanding the scope after qualification is refused whether or not the tracker
+is re-approved: the planner removes `release:ready`, and re-approval records a
+scope, verified entries and approval event that differ from the receipt. To
+recover, approve the tracker, then dispatch a new candidate run or re-run the
+qualification run, whose newest attempt records a fresh receipt, and re-run the
+failed jobs of the **Release** run. A failed tracker, artifact or receipt lookup
+fails closed (exit 2).
 
 ## What the Workflow Does
 
