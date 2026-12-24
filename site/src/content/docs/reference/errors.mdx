@@ -110,6 +110,12 @@ repository, and are never sent as telemetry fields.
 | `spec_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
 | `spec_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
 | `spec_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `spec_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
+| `spec_eval_invalid` | user | Fix the eval.yaml errors shown above, and run `waza check` to list schema errors. |
+| `spec_tasks_missing` | user | Check the `tasks` globs in eval.yaml, which resolve relative to that file. |
+| `spec_task_invalid` | user | Fix the YAML of the task file named in the error. |
+| `spec_dataset_invalid` | user | Check the CSV `tasks_from` path and `range` in eval.yaml. |
+| `spec_input_unreadable` | user | Check the read permissions of SKILL.md, eval.yaml and the task files. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault

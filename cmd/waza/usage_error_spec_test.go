@@ -6,11 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/specverify"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +29,6 @@ func requireSpecCode(t *testing.T, err error, code usagetelemetry.ErrorCode, fau
 	require.True(t, ok)
 	assert.Equal(t, fault, spec.Fault)
 	assert.Equal(t, hint, spec.Hint)
-	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", err, true), "codes are per command")
 }
 
 func runSpecVerifyForTest(t *testing.T, args ...string) error {
@@ -169,6 +173,7 @@ func TestSpecVerifyCopilotFailuresAreCoded(t *testing.T) {
 
 func TestSpecVerifyErrorCodesRejectMixedAndTextualCauses(t *testing.T) {
 	invalid := specInvalidOptionsError(errors.New("x"))
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", invalid, true), "a spec code never classifies check")
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("spec verify", errors.Join(invalid, errors.New("other")), true))
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("spec verify", invalid, false), "setup errors stay uncoded")
 	assert.Equal(t, usagetelemetry.NoErrorCode,
@@ -176,4 +181,84 @@ func TestSpecVerifyErrorCodesRejectMixedAndTextualCauses(t *testing.T) {
 	assert.Equal(t, usagetelemetry.NoErrorCode,
 		commandErrorCode("spec verify", specSkillStatError(errors.New("i/o"), errors.New("invalid skill path")), true),
 		"only a missing path is coded")
+}
+
+func editSpecFixture(t *testing.T, path, old, replacement string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), old, "fixture setup must change the input")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), old, replacement, 1)), 0o644))
+}
+
+func TestSpecVerifyInputCodes(t *testing.T) {
+	const tasksGlob = "tasks:\n  - tasks/*.yaml"
+	for name, tc := range map[string]struct {
+		file, old, replacement string
+		code                   usagetelemetry.ErrorCode
+		hint, text             string
+	}{
+		"invalid SKILL.md": {"SKILL.md", "name: pr-summarizer", "name: [pr-summarizer", usagetelemetry.ErrorSpecSkillInvalid,
+			"Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter.", "parsing SKILL.md: "},
+		"invalid eval.yaml": {"eval.yaml", "name: pr-summarizer-eval", "name: [pr-summarizer-eval", usagetelemetry.ErrorSpecEvalInvalid,
+			"Fix the eval.yaml errors shown above, and run `waza check` to list schema errors.", "loading eval spec: "},
+		"no task matches": {"eval.yaml", tasksGlob, "tasks:\n  - nothing/*.yaml", usagetelemetry.ErrorSpecTasksMissing,
+			"Check the `tasks` globs in eval.yaml, which resolve relative to that file.", "no task files matched patterns [nothing/*.yaml]"},
+		"bad task glob": {"eval.yaml", tasksGlob, "tasks:\n  - \"tasks/[\"", usagetelemetry.ErrorSpecTasksMissing,
+			"Check the `tasks` globs in eval.yaml, which resolve relative to that file.", "syntax error in pattern"},
+		"invalid task": {filepath.Join("tasks", "use.yaml"), "id: pr-summary-basic", "id: [pr-summary-basic", usagetelemetry.ErrorSpecTaskInvalid,
+			"Fix the YAML of the task file named in the error.", "loading task "},
+		"unsupported dataset": {"eval.yaml", tasksGlob, "tasks_from: rows.json", usagetelemetry.ErrorSpecDatasetInvalid,
+			"Check the CSV `tasks_from` path and `range` in eval.yaml.", `unsupported tasks_from "rows.json"`},
+		"missing dataset": {"eval.yaml", tasksGlob, "tasks_from: rows.csv", usagetelemetry.ErrorSpecDatasetInvalid,
+			"Check the CSV `tasks_from` path and `range` in eval.yaml.", "loading CSV dataset: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			skillPath, evalPath := writeSpecVerifyFixture(t, root, true)
+			editSpecFixture(t, filepath.Join(root, tc.file), tc.old, tc.replacement)
+			err := runSpecVerifyForTest(t, skillPath, evalPath)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.text)
+			requireSpecCode(t, err, tc.code, usagetelemetry.FaultUser, tc.hint)
+		})
+	}
+}
+
+func TestSpecVerifyUnreadableTaskIsCoded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file mode 0 does not deny reads on Windows; the cause mapping is covered by TestSpecInputCodeAdmitsOnlyMarkedCauses")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	root := t.TempDir()
+	skillPath, evalPath := writeSpecVerifyFixture(t, root, true)
+	task := filepath.Join(root, "tasks", "use.yaml")
+	require.NoError(t, os.Chmod(task, 0))
+	t.Cleanup(func() { _ = os.Chmod(task, 0o644) })
+	err := runSpecVerifyForTest(t, skillPath, evalPath)
+	requireSpecCode(t, err, usagetelemetry.ErrorSpecInputUnreadable, usagetelemetry.FaultUser,
+		"Check the read permissions of SKILL.md, eval.yaml and the task files.")
+}
+
+func TestSpecInputCodeAdmitsOnlyMarkedCauses(t *testing.T) {
+	denied := fmt.Errorf("loading task x: %w", &fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission})
+	assert.Equal(t, usagetelemetry.ErrorSpecInputUnreadable, commandErrorCode("spec verify", &specverify.InputError{Err: denied}, true))
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("spec verify", denied, true), "only the specverify boundary is coded")
+	assert.Equal(t, usagetelemetry.NoErrorCode,
+		commandErrorCode("spec verify", &specverify.InputError{Err: errors.New("no task files matched")}, true), "text is never read")
+	assert.Equal(t, usagetelemetry.NoErrorCode,
+		commandErrorCode("spec verify", errors.Join(&specverify.InputError{Err: denied}, errors.New("other")), true))
+}
+
+func TestLoadTestCaseMarksOnlyInvalidTasks(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.yaml")
+	require.NoError(t, os.WriteFile(bad, []byte("id: [x\n"), 0o644))
+	_, err := models.LoadTestCase(bad)
+	assert.ErrorIs(t, err, models.ErrInvalidTestCase)
+	_, err = models.LoadTestCase(filepath.Join(dir, "missing.yaml"))
+	assert.NotErrorIs(t, err, models.ErrInvalidTestCase)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }

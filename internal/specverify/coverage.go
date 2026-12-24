@@ -36,17 +36,17 @@ type Options struct {
 func Verify(ctx context.Context, opts Options) (*Report, error) {
 	skillSpec, err := ParseSkillFile(opts.SkillPath)
 	if err != nil {
-		return nil, err
+		return nil, &InputError{Err: err}
 	}
 
 	spec, err := models.LoadEvalSpec(opts.EvalPath)
 	if err != nil {
-		return nil, fmt.Errorf("loading eval spec: %w", err)
+		return nil, &InputError{Err: fmt.Errorf("loading eval spec: %w", err)}
 	}
 
 	tasks, err := loadTaskRefs(spec, filepath.Dir(opts.EvalPath))
 	if err != nil {
-		return nil, err
+		return nil, &InputError{Err: err}
 	}
 
 	report := &Report{
@@ -103,7 +103,7 @@ func loadTaskRefs(spec *models.EvalSpec, specDir string) ([]TaskRef, error) {
 	}
 	sort.Strings(taskFiles)
 	if len(taskFiles) == 0 {
-		return nil, fmt.Errorf("no task files matched patterns %v in %s", spec.Tasks, specDir)
+		return nil, &markedError{err: fmt.Errorf("no task files matched patterns %v in %s", spec.Tasks, specDir), mark: ErrNoTasks}
 	}
 
 	tasks := make([]TaskRef, 0, len(taskFiles))
@@ -128,7 +128,7 @@ func loadTasksFromDataset(spec *models.EvalSpec, specDir string) ([]TaskRef, err
 	if filepath.Ext(path) == ".csv" {
 		rows, err := loadCSVRows(path, spec.Range)
 		if err != nil {
-			return nil, fmt.Errorf("loading CSV dataset: %w", err)
+			return nil, &markedError{err: fmt.Errorf("loading CSV dataset: %w", err), mark: ErrDatasetInvalid}
 		}
 		tasks := make([]TaskRef, 0, len(rows))
 		for i, row := range rows {
@@ -137,7 +137,10 @@ func loadTasksFromDataset(spec *models.EvalSpec, specDir string) ([]TaskRef, err
 		return tasks, nil
 	}
 
-	return nil, fmt.Errorf("spec verify supports YAML task files and CSV tasks_from datasets; unsupported tasks_from %q", spec.TasksFrom)
+	return nil, &markedError{
+		err:  fmt.Errorf("spec verify supports YAML task files and CSV tasks_from datasets; unsupported tasks_from %q", spec.TasksFrom),
+		mark: ErrDatasetInvalid,
+	}
 }
 
 func loadCSVRows(path string, taskRange [2]int) ([]dataset.Row, error) {

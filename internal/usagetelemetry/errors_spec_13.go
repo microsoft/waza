@@ -12,6 +12,12 @@ const (
 	ErrorSpecCopilotAuthFailed          ErrorCode = "spec_copilot_auth_failed"
 	ErrorSpecCopilotSessionCreateFailed ErrorCode = "spec_copilot_session_create_failed"
 	ErrorSpecOutputWriteFailed          ErrorCode = "spec_output_write_failed"
+	ErrorSpecSkillInvalid               ErrorCode = "spec_skill_invalid"
+	ErrorSpecEvalInvalid                ErrorCode = "spec_eval_invalid"
+	ErrorSpecTasksMissing               ErrorCode = "spec_tasks_missing"
+	ErrorSpecTaskInvalid                ErrorCode = "spec_task_invalid"
+	ErrorSpecDatasetInvalid             ErrorCode = "spec_dataset_invalid"
+	ErrorSpecInputUnreadable            ErrorCode = "spec_input_unreadable"
 )
 
 var _ = registerErrors(
@@ -34,4 +40,14 @@ var _ = registerErrors(
 	runSpec13(ErrorSpecCopilotSessionCreateFailed, "execute", FaultExternal,
 		"Retry later, and check the GitHub Copilot service status and your rate limits."),
 	runSpec13(ErrorSpecOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
+	runSpec13(ErrorSpecSkillInvalid, "input", FaultUser,
+		"Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter."),
+	runSpec13(ErrorSpecEvalInvalid, "input", FaultUser,
+		"Fix the eval.yaml errors shown above, and run `waza check` to list schema errors."),
+	runSpec13(ErrorSpecTasksMissing, "input", FaultUser,
+		"Check the `tasks` globs in eval.yaml, which resolve relative to that file."),
+	runSpec13(ErrorSpecTaskInvalid, "input", FaultUser, "Fix the YAML of the task file named in the error."),
+	runSpec13(ErrorSpecDatasetInvalid, "input", FaultUser, "Check the CSV `tasks_from` path and `range` in eval.yaml."),
+	runSpec13(ErrorSpecInputUnreadable, "input", FaultUser,
+		"Check the read permissions of SKILL.md, eval.yaml and the task files."),
 )

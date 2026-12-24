@@ -4,9 +4,13 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"strings"
 
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/skill"
+	"github.com/microsoft/waza/internal/specverify"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -110,11 +114,33 @@ func specErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return usagetelemetry.ErrorSpecOutputWriteFailed, true
 	case *execution.CopilotFailure:
 		return specCopilotFailureCodes[node.Code], true
+	case *specverify.InputError:
+		return specInputCode(node.Err), true
 	}
 	if err == errSpecJudgeModelMissing { //nolint:errorlint // Exact per-node identity; see classifyErrorTree.
 		return usagetelemetry.ErrorSpecJudgeModelMissing, true
 	}
 	return usagetelemetry.NoErrorCode, false
+}
+
+// specInputCode codes a specverify input failure by the typed cause its
+// boundary marked; any other cause stays unclassified.
+func specInputCode(err error) usagetelemetry.ErrorCode {
+	switch {
+	case errors.Is(err, specverify.ErrNoTasks), errors.Is(err, filepath.ErrBadPattern):
+		return usagetelemetry.ErrorSpecTasksMissing
+	case errors.Is(err, specverify.ErrDatasetInvalid):
+		return usagetelemetry.ErrorSpecDatasetInvalid
+	case errors.Is(err, fs.ErrPermission):
+		return usagetelemetry.ErrorSpecInputUnreadable
+	case errors.Is(err, skill.ErrInvalidSkill):
+		return usagetelemetry.ErrorSpecSkillInvalid
+	case errors.Is(err, models.ErrInvalidEvalSpec):
+		return usagetelemetry.ErrorSpecEvalInvalid
+	case errors.Is(err, models.ErrInvalidTestCase):
+		return usagetelemetry.ErrorSpecTaskInvalid
+	}
+	return usagetelemetry.NoErrorCode
 }
 
 // specCopilotFailureCodes admits only these typed Copilot failures; any other
