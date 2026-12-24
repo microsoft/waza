@@ -22,6 +22,65 @@ type runSpecLoadError struct {
 func (e *runSpecLoadError) Error() string { return e.err.Error() }
 func (e *runSpecLoadError) Unwrap() error { return e.err }
 
+// runCodedError marks a waza run failure at a typed option, input or output
+// boundary with the code it is constructed for. It never changes the
+// diagnostic text.
+type runCodedError struct {
+	code usagetelemetry.ErrorCode
+	err  error
+}
+
+func (e *runCodedError) Error() string { return e.err.Error() }
+func (e *runCodedError) Unwrap() error { return e.err }
+
+func runOptionError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunInvalidOptions, err: err}
+}
+
+func duplicateModelError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDuplicateModel, err: err}
+}
+
+func workspaceNoEvalError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunWorkspaceNoEval, err: err}
+}
+
+func discoveryEmptyError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryEmpty, err: err}
+}
+
+// resultWriteError codes a results write only when every leaf cause is a
+// denied or missing location; a full disk, other I/O failures and any mix
+// with them stay unclassified.
+func resultWriteError(err error) error {
+	if err != nil && everyLeaf(err, func(leaf error) bool {
+		return errors.Is(leaf, fs.ErrPermission) || errors.Is(leaf, fs.ErrNotExist)
+	}) {
+		return &runCodedError{code: usagetelemetry.ErrorRunOutputWriteFailed, err: err}
+	}
+	return err
+}
+
+// everyLeaf reports whether every leaf cause in err's tree matches, so one
+// matching branch of a join never speaks for the others.
+func everyLeaf(err error, match func(error) bool) bool {
+	switch node := err.(type) { //nolint:errorlint // Exact per-node walk; errors.Is would accept one matching branch of a join.
+	case interface{ Unwrap() []error }:
+		children := node.Unwrap()
+		for _, child := range children {
+			if !everyLeaf(child, match) {
+				return false
+			}
+		}
+		return len(children) > 0
+	case interface{ Unwrap() error }:
+		if child := node.Unwrap(); child != nil {
+			return everyLeaf(child, match)
+		}
+	}
+	return match(err)
+}
+
 // classifyRunError returns a code only when the error tree holds exactly one
 // distinct admitted cause and no unrecognized cause, so a mixed failure never
 // joins a group it only partly explains. It never reads text.
@@ -69,6 +128,8 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 			return usagetelemetry.ErrorRunSpecInvalid, true
 		}
 		return usagetelemetry.NoErrorCode, true
+	case *runCodedError:
+		return node.code, true
 	case *registry.OfflineCacheUnavailableError:
 		return usagetelemetry.ErrorRunModuleOfflineMissing, true
 	case *registry.ProgramGraderTrustError:
