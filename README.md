@@ -283,6 +283,11 @@ contract and the
 
 ## Quick Start
 
+`waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
+the command exits with code 2 before running the evaluation. See the
+[project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
+to correct the reported problem.
+
 For contributor regression gates and sanitized MCP, CLI, and repository
 recorded-outcome examples, see the [compatibility corpus](docs/COMPATIBILITY.md)
 and [example guide](examples/compatibility/README.md). Run `NO_COLOR=1 make test-compat`
@@ -3145,6 +3150,7 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 - **[Tutorial](docs/TUTORIAL.md)** - Getting started with writing skill evals
 - **[CI Integration](docs/SKILLS_CI_INTEGRATION.md)** - GitHub Actions workflows for skill evaluation
 - **[Token Management](docs/TOKEN-LIMITS.md)** - Tracking and optimizing skill context size
+- **[Troubleshooting Errors](https://microsoft.github.io/waza/reference/errors/)** - What the fault line after an error means, `WAZA_ERROR_FORMAT=json`, and every error code with its fix
 
 ## Contributing
 
