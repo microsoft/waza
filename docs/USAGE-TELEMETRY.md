@@ -283,8 +283,9 @@ is tied to its command, outcome and stage. The `cli_*` codes are valid for any
 usage-telemetry 1.0 command, and no command name, flag or value that was typed
 is sent. Model
 availability, rate limits, mixed causes, cancellation and the caller's deadline
-stay unclassified. The collector must store 1.5 before the CLI emits it, so
-nothing sends these codes yet (#1636).
+stay unclassified. `waza run` classifies the input codes and result write
+failures from typed errors, but emission stays off until the collector stores
+schema 1.5 (#1636).
 
 Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
 taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
