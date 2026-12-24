@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invalid run options, empty discovery, no workspace eval, and result write
   failures. The contract is published for the collector; no CLI sends these
   codes yet (#1636).
+- Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
+  failures in any command, and two pre-entry codes for `assure calibrate` and
+  `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
+  no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
+  CLI sends these codes yet (#1633, #1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
