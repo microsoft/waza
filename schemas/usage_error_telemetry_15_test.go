@@ -17,8 +17,8 @@ import (
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
 	usageError15SchemaSHA256   = "9cf93e8fd50c406e122b06b61a728a297ee594bc86481959b8ca2072bac33eb6"
-	usageError13TaxonomySHA256 = "a4e511270c0c0a87f40f8a77f284dd80ac6c7cd051754fd6befb7c3a5f31c441"
-	usageError15ManifestSHA256 = "d453874abc6fe8a26641cefa5b029173eb1ded6b21085f3fdc6d32dd6af88188"
+	usageError13TaxonomySHA256 = "0bfaee44d3f3eea1dbf3e945c7b4ba00612cbb3d13d828a4e8d4aa1b2cf18d67"
+	usageError15ManifestSHA256 = "3292e0fd8246ebb5679d4550fbd5e1468d4e3fef6e05292fd6ea86a2b75f1edc"
 )
 
 type taxonomy13 struct {
@@ -116,7 +116,7 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"grade_results_unreadable":                  {"user", "", "Pass a readable results file written by `waza run --output`."},
 		"grade_results_invalid":                     {"user", "", "Use an unmodified results file written by `waza run --output` for this eval."},
 		"grade_results_no_matching_runs":            {"user", "", "Use results from the same eval that include a recorded run for each selected task."},
-		"grade_evidence_invalid":                    {"user", "", "Record a fresh run with `waza run` so the saved evidence matches the results file."},
+		"grade_evidence_invalid":                    {"user", "", "Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`."},
 		"grade_judge_provider_failed":               {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
 		"grade_judge_start_failed":                  {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
 		"grade_judge_session_create_failed":         {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
