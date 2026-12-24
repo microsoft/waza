@@ -283,6 +283,11 @@ contract and the
 
 ## Quick Start
 
+`waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
+the command exits with code 2 before running the evaluation. See the
+[project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
+to correct the reported problem.
+
 For contributor regression gates and sanitized MCP, CLI, and repository
 recorded-outcome examples, see the [compatibility corpus](docs/COMPATIBILITY.md)
 and [example guide](examples/compatibility/README.md). Run `NO_COLOR=1 make test-compat`
