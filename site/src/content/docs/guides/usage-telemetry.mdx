@@ -254,7 +254,7 @@ stores schema 1.4, so these causes are sent as schema 1.4 events
 ### Taxonomy 1.3 (contract, not yet emitted)
 
 Schema 1.5, [`schemas/usage-error-telemetry-1.5.schema.json`](/waza/schemas/usage-error-telemetry-1.5.schema.json),
-defines ten more `waza run` codes from
+defines more codes from
 [`schemas/usage-error-taxonomy-1.3.json`](https://github.com/microsoft/waza/blob/main/schemas/usage-error-taxonomy-1.3.json). Each code also
 carries a fault class (`user`, `external` or `waza`) and a one-sentence hint
 in the taxonomy's `faults` list; neither is an event field.
@@ -268,8 +268,14 @@ in the taxonomy's `faults` list; neither is an event field.
 | `run_duplicate_model`, `run_invalid_options` | `input` | `user` | Repeated `--model` values, or conflicting or invalid run options |
 | `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
 | `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
+| `run_skill_not_found` | `input` | `user` | A skill name argument that matches no skill |
+| `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
+| `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 
-It is the 1.4 command shape with `taxonomy_version: "1.3"`. Model
+It is the 1.4 command shape with `taxonomy_version: "1.3"`, and each code
+is tied to its command, outcome and stage. The `cli_*` codes are valid for any
+usage-telemetry 1.0 command, and no command name, flag or value that was typed
+is sent. Model
 availability, rate limits, mixed causes, cancellation and the caller's deadline
 stay unclassified. `waza run` classifies the input codes and result write
 failures from typed errors, but emission stays off until the collector stores
