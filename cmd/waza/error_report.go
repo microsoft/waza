@@ -21,8 +21,7 @@ const (
 type failureContext struct {
 	code     usagetelemetry.ErrorCode
 	annotate bool
-	// commandLine marks failures before the command ran: unknown commands,
-	// flags, arguments or help topics. They are the user's input.
+	// commandLine marks unknown commands, flags or arguments: the user's input.
 	commandLine bool
 }
 
@@ -96,12 +95,10 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 	return fmt.Sprintf("waza: this looks like a waza bug (%s). %s Report it at %s", code, spec.Hint, reportIssueURL)
 }
 
-// writeFailure prints the diagnostic message and, when it applies, the fault
-// line.
+// writeFailure prints the message and, when it applies, the fault line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
-	applies := fc.annotate && faultApplies(err, exit)
 	_, _ = fmt.Fprintln(diagnostics, message)
-	if applies {
+	if fc.annotate && faultApplies(err, exit) {
 		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))
 	}
 }

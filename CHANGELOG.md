@@ -15,12 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counts as `waza` (#1632).
 - After a failed command, waza prints one line saying whether the failure is
   your setup (`user`), an outside service (`external`, naming it) or a likely
-  waza bug (`waza`), with the code's fix hint. Unknown commands, flags,
-  arguments and help topics are reported as command-line problems. Other
-  unclassified errors count as possible waza bugs and link to the issue
-  tracker; completed verdicts, cancellations, deadlines and the `waza runner`
-  protocol print no line. Exit-1 failures that are not verdicts now record
-  `runtime_error`, not `test_failed`. Exit codes are unchanged (#1632).
+  waza bug (`waza`), with the code's fix hint. Command-line mistakes are setup
+  problems; other unclassified errors count as possible waza bugs. Verdicts,
+  cancellations, deadlines and `waza runner` print no line. Non-verdict exit-1
+  failures record `runtime_error`, not `test_failed`; exit codes are unchanged (#1632).
 
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
