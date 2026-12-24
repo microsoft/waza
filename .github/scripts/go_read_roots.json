@@ -71,5 +71,6 @@
   "internal/storage/local.go": {"walkers": "49e3567cd0e0e749b80dba0b430ae63d13f9f28c5e80c6e2908b59b3957e8934"},
   "internal/trigger/runner.go": {"walkers": "63d18c969f4548ca42f0618d7f49932b59dbe0cca016d12f86ff03367f6fd733"},
   "internal/webapi/release.go": {"walkers": "b6b62340c15407a8505dd22000843b19f300896ade59ea099a01f93ca5c239ef"},
-  "internal/workspace/workspace.go": {"walkers": "7fba1d1b9e09e98d1cf408b3bbc1b60d7ac034d3d8d4938cbed8c3d083bc1d65"}
+  "internal/workspace/workspace.go": {"walkers": "7fba1d1b9e09e98d1cf408b3bbc1b60d7ac034d3d8d4938cbed8c3d083bc1d65"},
+  "schemas/usage_error_taxonomy_13_sources_test.go": {"walkers": "ddcad8a09a24e6b142f78c70391399f0981e5435a7f62d584931ea18c11f70d7"}
 }
