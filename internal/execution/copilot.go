@@ -1819,22 +1819,26 @@ func (e *CopilotEngine) extractSessionParams(req *ExecutionRequest) (string, str
 }
 
 func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string {
-	trimmed := make([]string, 0, len(req.SkillPaths))
+	skillDirs := []string{cwd}
+
 	seen := map[string]bool{
 		cwd: true,
 	}
+
+	// Add skill directories from request, avoiding duplicates
 	for _, rawPath := range req.SkillPaths {
 		path := strings.TrimSpace(rawPath)
 		if path == "" {
 			continue
 		}
-		if seen[path] && e.diagnostics == nil {
+		if !seen[path] {
+			seen[path] = true
+			skillDirs = append(skillDirs, path)
+		} else if e.diagnostics == nil {
 			slog.Warn("Skill directory included more than once in request", "path", path)
 		}
-		seen[path] = true
-		trimmed = append(trimmed, path)
 	}
-	skillDirs := TargetDefinitionDirs(cwd, trimmed, req.EvalDir)
+	skillDirs = TargetDefinitionDirs("", skillDirs, req.EvalDir)
 
 	// Log skill directories in verbose mode
 	for _, dir := range skillDirs {
@@ -2380,11 +2384,8 @@ func IsSkillAvailable(skillDirs []string, skillName string) bool {
 // apply to skillDirs, warning instead of silently dropping it when the target
 // is not found (#1674).
 func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
-	if !requested {
-		return false
-	}
-	if IsSkillAvailable(skillDirs, skillName) {
-		return true
+	if !requested || IsSkillAvailable(skillDirs, skillName) {
+		return requested
 	}
 	slog.Warn("trigger_skill_routing requested but the target skill was not found; routing instruction omitted",
 		"skill", skillName, "dirs", skillDirs)

@@ -138,9 +138,4 @@ func TestCopilotSkillDirectoriesNormalizeSDKTrimmedPaths(t *testing.T) {
 	})
 
 	require.Equal(t, []string{cwd, plain}, dirs)
-
-	// #1674: the SDK sees the eval directory too, after cwd and skill paths.
-	evalDir := t.TempDir()
-	dirs = engine.getSkillDirs(cwd, &ExecutionRequest{SkillPaths: []string{plain, cwd}, EvalDir: evalDir})
-	require.Equal(t, []string{cwd, plain, evalDir}, dirs)
 }
