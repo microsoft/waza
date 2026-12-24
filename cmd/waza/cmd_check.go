@@ -219,30 +219,14 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 	// If arg looks like a file path, use it directly
 	if len(args) > 0 && workspace.LooksLikePath(args[0]) {
-		skillDir := args[0]
-		if !filepath.IsAbs(skillDir) {
-			wd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("getting working directory: %w", err)
-			}
-			skillDir = filepath.Join(wd, skillDir)
-		}
-		// If the path points directly to a SKILL.md file, use its parent directory.
-		if filepath.Base(skillDir) == "SKILL.md" {
-			if info, err := os.Stat(skillDir); err == nil && !info.IsDir() {
-				skillDir = filepath.Dir(skillDir)
-			}
-		}
-		report, err := checkReadiness(skillDir, nil)
-		if err != nil {
-			return err
-		}
-		reports := []*readinessReport{report}
-		return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
+		return runCheckPath(cmd, format, strict, args[0])
 	}
 
 	// Try workspace detection
 	wsCtx, err := resolveWorkspace(args)
+	if err != nil && len(args) > 0 {
+		return err
+	}
 	if err == nil && len(wsCtx.Skills) > 0 {
 		reports, err := runCheckForSkills(cmd, wsCtx, format)
 		return finishCheck(strict, reports, err)
@@ -263,6 +247,28 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	reports := []*readinessReport{report}
+	return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
+}
+
+func runCheckPath(cmd *cobra.Command, format string, strict bool, skillDir string) error {
+	if !filepath.IsAbs(skillDir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("getting working directory: %w", err)
+		}
+		skillDir = filepath.Join(wd, skillDir)
+	}
+	// If the path points directly to a SKILL.md file, use its parent directory.
+	if filepath.Base(skillDir) == "SKILL.md" {
+		if info, err := os.Stat(skillDir); err == nil && !info.IsDir() {
+			skillDir = filepath.Dir(skillDir)
+		}
+	}
+	report, err := checkReadiness(skillDir, nil)
+	if err != nil {
+		return err
+	}
 	reports := []*readinessReport{report}
 	return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
 }
