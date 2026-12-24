@@ -106,7 +106,7 @@
     {"error_code": "grade_results_unreadable", "fault": "user", "hint": "Pass a readable results file written by `waza run --output`."},
     {"error_code": "grade_results_invalid", "fault": "user", "hint": "Use an unmodified results file written by `waza run --output` for this eval."},
     {"error_code": "grade_results_no_matching_runs", "fault": "user", "hint": "Use results from the same eval that include a recorded run for each selected task."},
-    {"error_code": "grade_evidence_invalid", "fault": "user", "hint": "Record a fresh run with `waza run` so the saved evidence matches the results file."},
+    {"error_code": "grade_evidence_invalid", "fault": "user", "hint": "Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`."},
     {"error_code": "grade_judge_provider_failed", "fault": "user", "hint": "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
     {"error_code": "grade_judge_start_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
     {"error_code": "grade_judge_session_create_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry later, and check the GitHub Copilot service status and your rate limits."},
