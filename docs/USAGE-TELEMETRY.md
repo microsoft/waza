@@ -200,7 +200,7 @@ before ingestion (#1256). A sanitized example:
 
 **Coverage and privacy limits.** Only the typed boundaries above are
 classified. Everything else keeps the unclassified 1.0 event, including
-`waza run` Copilot start, authentication and session failures, `waza runner run`
+`waza run` Copilot session resume and send failures, `waza runner run`
 failures other than its Copilot diagnostics, and any untyped error. A panic or
 a killed process sends no event for that failure, and the [Delivery](#delivery)
 limits apply, so counts are a lower bound, not an inventory of every failure.
@@ -227,7 +227,7 @@ referenced schema or file cannot be loaded is not counted as
 `run_spec_invalid`. The collector validates and stores schema 1.3 before
 ingestion ([#1256](https://github.com/microsoft/waza/issues/1256)).
 
-### Taxonomy 1.2 (classified, not yet emitted)
+### Taxonomy 1.2
 
 Schema 1.4, [`schemas/usage-error-telemetry-1.4.schema.json`](../schemas/usage-error-telemetry-1.4.schema.json),
 defines six `waza run` codes for failures after the spec loads, from
@@ -244,9 +244,37 @@ It is the 1.3 command shape with `taxonomy_version: "1.2"`; no model name,
 hook command, path or message is sent. The codes do not reuse earlier code
 strings, so each code still names one group. Task admission, required skills,
 task loading, workspace checks, session resume or send failures, mixed causes,
-cancellation and deadlines stay unclassified. The CLI classifies these causes
-but ships with 1.4 emission disabled until the collector validates and stores
-it (#1256).
+cancellation and deadlines stay unclassified. The collector validates and
+stores schema 1.4, so these causes are sent as schema 1.4 events (#1256).
+
+Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
+taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
+for external faults, and a one-sentence `hint`. Events carry no fault field;
+the collector maps it from `error_code`, and a failure with no code counts as
+`waza` (#1632).
+
+### Taxonomy 1.3 (contract, not yet emitted)
+
+Schema 1.5, [`schemas/usage-error-telemetry-1.5.schema.json`](../schemas/usage-error-telemetry-1.5.schema.json),
+defines ten more `waza run` codes from
+[`schemas/usage-error-taxonomy-1.3.json`](../schemas/usage-error-taxonomy-1.3.json). Each code also
+carries a fault class (`user`, `external` or `waza`) and a one-sentence hint
+in the taxonomy's `faults` list; neither is an event field.
+
+| Code | Stage | Fault | Classified from |
+|---|---|---|---|
+| `run_copilot_send_failed`, `run_copilot_resume_failed` | `execute` | `external` | Typed Copilot send and resume failures |
+| `run_copilot_first_event_timeout` | `execute` | `external` | Copilot did not start the turn within the first-event timeout |
+| `run_task_timed_out` | `execute` | `user` | A task exceeded its own `timeout_seconds` while the run was live |
+| `run_tool_policy_denied` | `execute` | `user` | A tool call denied by the agent's `tools:` allow-list |
+| `run_duplicate_model`, `run_invalid_options` | `input` | `user` | Repeated `--model` values, or conflicting or invalid run options |
+| `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
+| `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
+
+It is the 1.4 command shape with `taxonomy_version: "1.3"`. Model
+availability, rate limits, mixed causes, cancellation and the caller's deadline
+stay unclassified. The collector must store 1.5 before the CLI emits it, so
+nothing sends these codes yet (#1636).
 
 ### Error groups snapshot 1.0 (contract, not yet produced)
 

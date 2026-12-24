@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
+  `waza`), the outside service of external faults, and a one-sentence fix hint
+  for every error code. Telemetry events are unchanged; a failure with no code
+  counts as `waza` (#1632).
+
+- Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
+  codes, each with a fault class and a one-sentence hint: Copilot send, resume
+  and first-event failures, task timeouts, tool-policy denials, duplicate models,
+  invalid run options, empty discovery, no workspace eval, and result write
+  failures. The contract is published for the collector; no CLI sends these
+  codes yet (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -21,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes for failures after the spec loads: Copilot provider, start,
   authentication and session-creation failures, a failed `before_run` hook,
   and an empty task selection. `waza run` classifies these causes from typed
-  errors, but emission stays off until the collector stores schema 1.4
-  (#1256).
+  errors and sends them as schema 1.4 events, which the collector validates and
+  stores (#1256).
 - Usage error groups snapshot schema 1.0 defines the closed, bounded
   aggregate the collector will publish for PM-agent error triage: one group
   per taxonomy coordinate with at least five occurrences, and first and last
@@ -55,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_program_grader_untrusted`) as schema 1.3 events now that the collector
   validates and stores schema 1.3. Consent, opt-out, offline and CI rules are
   unchanged (#1256).
+- `Release Extension` checks out the source commit that `setup-version`
+  records, runs its release scripts from the workflow commit, and binds the
+  registry-sync handoff to that source. A tag push behaves as before
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
 - `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
@@ -69,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
   `paths.evals` layout when no eval path is given, from the workspace root or
   the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
+- `waza check <name>` reports `skill "<name>" not found` when the name matches
+  no workspace skill, instead of checking the current directory
+  ([#1645](https://github.com/microsoft/waza/issues/1645)).
+- `waza coverage --format` rejects an unsupported format before scanning
+  ([#1647](https://github.com/microsoft/waza/issues/1647)).
 - `waza run` and `waza results` now report an invalid `.waza.yaml` with exit
   code 2 instead of silently falling back to defaults. A missing file still
   uses defaults (#1666).
