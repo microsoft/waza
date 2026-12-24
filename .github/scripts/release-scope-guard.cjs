@@ -1,5 +1,7 @@
 'use strict';
 
+const maxClosureSkewMs = 2_000;
+
 const latestClosure = `
   query($owner: String!, $repo: String!, $number: Int!) {
     repository(owner: $owner, name: $repo) {
@@ -32,6 +34,11 @@ function releaseMilestone(issue) {
     /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag) ? tag : null;
 }
 
+function matchesClosureTime(eventTime, issueTime) {
+  return typeof eventTime === 'string' && typeof issueTime === 'string' &&
+    Math.abs(Date.parse(eventTime) - Date.parse(issueTime)) <= maxClosureSkewMs;
+}
+
 function decide(issue, release, comments, repository) {
   const tag = releaseMilestone(issue);
   if (!tag) return null;
@@ -44,8 +51,8 @@ function decide(issue, release, comments, repository) {
   }
 
   const event = issue.timelineItems?.nodes?.[0];
-  if (event?.__typename !== 'ClosedEvent' || !issue.closedAt ||
-      event.createdAt !== issue.closedAt || !/^[A-Za-z0-9_-]+$/.test(event.id ?? '')) {
+  if (event?.__typename !== 'ClosedEvent' || !matchesClosureTime(event.createdAt, issue.closedAt) ||
+      !/^[A-Za-z0-9_-]+$/.test(event.id ?? '')) {
     throw new Error('Latest issue transition does not match its live closure');
   }
   const marker = `<!-- release-scope-guard:${event.id} -->`;

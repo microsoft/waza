@@ -906,8 +906,9 @@ follows `snapshot_path`, or reruns the actor. It verifies original types, digest
 eval/task/run/attempt binding, completeness and the current selection before
 model startup. It uses the recorded task even if task YAML changed. A changed
 rubric is allowed; newly requested files must already be captured. Historical,
-cached, invalid or incomplete bundles fail operationally. Do not mix evidence
-regrading with legacy prompt graders; mechanical graders retain their own inputs.
+cached, invalid or incomplete bundles fail operationally. Legacy prompt graders in
+the same task judge the saved final output, as in `waza run`, so that regrade still
+needs `--workspace`; mechanical graders retain their own inputs.
 Saving cached-source rejection diagnostics does not make that evidence eligible
 for a later regrade.
 

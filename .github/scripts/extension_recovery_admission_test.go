@@ -9,11 +9,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // fakeRecoveryAPI replaces gh for extension_recovery_admission.sh and the
 // release_published.sh it runs. Only the exact expected calls are accepted.
 const fakeRecoveryAPI = `
+run() { printf '{"status":"%s","html_url":"https://github.com/microsoft/waza/actions/runs/%s"}' "$2" "$1"; }
 gh() {
   case "$*" in
     "release download $TAG --repo microsoft/waza --pattern waza-*.source-sha.txt --dir "*)
@@ -49,6 +52,21 @@ gh() {
       esac
       ;;
     "api repos/microsoft/waza/git/tags/$OTHER --jq .object.type + \" \" + .object.sha") printf 'commit %s\n' "$SOURCE" ;;
+    "api --paginate repos/microsoft/waza/releases?per_page=100 --jq .[] | select(.draft == false and .prerelease == false) | .tag_name")
+      # The extension release and a stable-looking prerelease tag sort after the CLI tag but never count.
+      case "$STATE" in
+        superseded) printf 'azd-ext-microsoft-azd-waza_1.2.3\nv1.2.10\nv1.2.3\n' ;;
+        releases-error) echo 'gh: Bad Gateway (HTTP 502)' >&2; return 1 ;;
+        *) printf 'azd-ext-microsoft-azd-waza_1.2.3\nv1.3.0-rc.1\n%s\nv1.2.2\n' "$TAG" ;;
+      esac
+      ;;
+    "api repos/microsoft/waza/actions/workflows/release.yml/runs?head_sha=$SOURCE&event=push&per_page=100")
+      case "$STATE" in
+        runs-error) echo 'gh: Bad Gateway (HTTP 502)' >&2; return 1 ;;
+        active) printf '{"workflow_runs":[%s,%s,%s]}\n' "$(run 1 completed)" "$(run 2 queued)" "$(run 3 in_progress)" ;;
+        *) printf '{"workflow_runs":[%s]}\n' "$(run 1 completed)" ;;
+      esac
+      ;;
     *) return 64 ;;
   esac
 }
@@ -65,14 +83,17 @@ func TestExtensionRecoveryAdmission(t *testing.T) {
 	lookup := `api repos/microsoft/waza/git/ref/tags/v1.2.3 --jq .object.type + " " + .object.sha`
 	peel := "api repos/microsoft/waza/git/tags/" + other + ` --jq .object.type + " " + .object.sha`
 	download := "release download v1.2.3 --repo microsoft/waza --pattern waza-*.source-sha.txt --dir"
+	latest := "api --paginate repos/microsoft/waza/releases?per_page=100 --jq " +
+		".[] | select(.draft == false and .prerelease == false) | .tag_name"
+	runs := "api repos/microsoft/waza/actions/workflows/release.yml/runs?head_sha=" + source + "&event=push&per_page=100"
 	for _, tc := range []struct {
 		state, tag, ref string
 		reason          string
 		code            int
 		calls           []string
 	}{
-		{"lightweight", "v1.2.3", "refs/heads/main", "", 0, []string{published, lookup, download}},
-		{"annotated", "v1.2.3", "refs/heads/main", "", 0, []string{published, lookup, peel, download}},
+		{"lightweight", "v1.2.3", "refs/heads/main", "", 0, []string{published, lookup, download, latest, runs}},
+		{"annotated", "v1.2.3", "refs/heads/main", "", 0, []string{published, lookup, peel, download, latest, runs}},
 		{"branch", "v1.2.3", "refs/heads/release", "dispatch from refs/heads/main", 1, nil},
 		{"prerelease", "v1.2.3-rc.1", "refs/heads/main", "release_published.sh exited 2", 2, nil},
 		{"unpublished", "v1.2.3", "refs/heads/main", "the CLI release is not published", 1, []string{published}},
@@ -84,6 +105,12 @@ func TestExtensionRecoveryAdmission(t *testing.T) {
 		{"missing", "v1.2.3", "refs/heads/main", "waza-linux-arm64.source-sha.txt is missing", 1, []string{published, lookup, download}},
 		{"extra", "v1.2.3", "refs/heads/main", "waza-freebsd-amd64.source-sha.txt is not the source-sha asset of a listed CLI binary", 1,
 			[]string{published, lookup, download}},
+		{"superseded", "v1.2.3", "refs/heads/main", "the newest published CLI release is 'v1.2.10'; only it can be recovered", 1,
+			[]string{published, lookup, download, latest}},
+		{"releases-error", "v1.2.3", "refs/heads/main", "cannot list releases", 2, []string{published, lookup, download, latest}},
+		{"active", "v1.2.3", "refs/heads/main", "release.yml is still running for v1.2.3 (https://github.com/microsoft/waza/actions/runs/2 " +
+			"https://github.com/microsoft/waza/actions/runs/3); wait for it to finish", 1, []string{published, lookup, download, latest, runs}},
+		{"runs-error", "v1.2.3", "refs/heads/main", "cannot list release.yml runs for " + source, 2, []string{published, lookup, download, latest, runs}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
 			stdout, stderr, calls, status := runRecoveryAdmission(t, script, release, []string{tc.tag}, "GITHUB_REF="+tc.ref,
@@ -187,4 +214,45 @@ func recoveryCalls(t *testing.T, log string) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n")
+}
+
+// fakeAdmission stands in for extension_recovery_admission.sh when the real
+// "Determine Version" step runs in dispatch mode.
+const fakeAdmission = `test "$#" -eq 1 && test "$1" = v1.2.3 || exit 9
+[ "$STATE" = admitted ] || exit 1
+printf 'version=1.2.3\ntag=%s\nsource_sha=%s\n' "$1" "$SOURCE"
+`
+
+func TestReleaseRecoveryDispatchRunsAdmission(t *testing.T) {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	// Admission lists release.yml runs, which needs actions: read, and writes nothing.
+	if setup := workflow.Jobs["setup-version"]; !reflect.DeepEqual(setup.Permissions, map[string]string{"contents": "read", "actions": "read"}) {
+		t.Fatalf("setup-version permissions = %v, want read-only contents and actions", setup.Permissions)
+	}
+	run := releaseSteps(workflow.Jobs["setup-version"])["Determine Version"].Run
+	source := strings.Repeat("a", 40)
+	for state, want := range map[string]string{"admitted": "version=1.2.3\ntag=v1.2.3\nsource_sha=" + source + "\n", "refused": ""} {
+		t.Run(state, func(t *testing.T) {
+			dir := t.TempDir()
+			scripts := filepath.Join(dir, ".github", "scripts")
+			if err := os.MkdirAll(scripts, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeReleaseFile(t, filepath.Join(scripts, "extension_recovery_admission.sh"), []byte(fakeAdmission))
+			output := filepath.Join(dir, "github-output")
+			// A dispatch runs on main, so falling through to tag-push detection would fail.
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME=workflow_dispatch", "GITHUB_REF_NAME=main",
+				"RECOVER_EXTENSION_TAG=v1.2.3", "STATE="+state, "SOURCE="+source, "GITHUB_OUTPUT="+filepath.ToSlash(output))
+			stdout, err := cmd.CombinedOutput()
+			recorded, readErr := os.ReadFile(output)
+			if (err == nil) != (want != "") || readErr != nil || string(recorded) != want {
+				t.Fatalf("dispatch %s: %v, outputs %q, want %q: %v\n%s", state, err, recorded, want, readErr, stdout)
+			}
+		})
+	}
 }

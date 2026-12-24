@@ -97,7 +97,7 @@ func runModelReplay(cmd *cobra.Command, snap *snapshot.Snapshot, source string, 
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), renderModelReplayHuman(report))
 	}
 	if !report.Pass {
-		return exitErr(1, fmt.Errorf("replay diverged: %d issue(s)", len(report.Issues)))
+		return &ExitCodeError{Code: 1, Err: fmt.Errorf("replay diverged: %d issue(s)", len(report.Issues)), Verdict: true}
 	}
 	return nil
 }
@@ -132,7 +132,7 @@ func renderBisectResult(cmd *cobra.Command, result snapshot.CompareResult, jsonO
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), sb.String())
 	}
 	if !result.Match {
-		return exitErr(1, fmt.Errorf("ordered tool names and arguments diverge"))
+		return &ExitCodeError{Code: 1, Err: fmt.Errorf("ordered tool names and arguments diverge"), Verdict: true}
 	}
 	return nil
 }
