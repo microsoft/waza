@@ -699,7 +699,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runDiscoverMode",
-      "complexity": 22
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_run.go",

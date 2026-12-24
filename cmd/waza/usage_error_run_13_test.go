@@ -64,6 +64,50 @@ func TestUsageTelemetry_RunInputErrorsUseSchema15OnlyWhenEnabled(t *testing.T) {
 	}
 }
 
+// A --strict rejection is run_discovery_empty only when no discovered skill
+// has an eval; rejecting some of several runnable skills stays uncoded.
+func TestUsageTelemetry_RunStrictDiscoveryCodesOnlyEmpty(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	writeSkill := func(root, name string, withEval bool) {
+		dir := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n---\n"), 0o644))
+		if withEval {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "eval.yaml"), []byte("name: "+name+"\n"), 0o644))
+		}
+	}
+	allMissing := t.TempDir()
+	writeSkill(allMissing, "secret-a", false)
+	partial := t.TempDir()
+	writeSkill(partial, "secret-b", true)
+	writeSkill(partial, "secret-c", false)
+
+	restore := usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)
+	defer restore()
+	defer usagetelemetry.OverrideErrorTaxonomy13ForTesting(true)()
+	for name, tc := range map[string]struct {
+		root, code string
+	}{
+		"no skill has an eval":     {allMissing, "run_discovery_empty"},
+		"some skills have an eval": {partial, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := invokeCLI(t, "--no-update-check", "run", "--discover", tc.root, "--strict")
+			assert.NotEqual(t, ExitSuccess, result.code)
+			assert.Contains(t, result.stderr, "--strict: 1 skills lack eval files")
+			command := commandCompletedEvent(t, collector.take())
+			if tc.code == "" {
+				assert.NotContains(t, command, "error_code")
+				return
+			}
+			assert.Equal(t, "1.5", command["schema_version"])
+			assert.Equal(t, tc.code, command["error_code"])
+			assert.Equal(t, "input", command["error_stage"])
+		})
+	}
+}
+
 func commandCompletedEvent(t *testing.T, events []map[string]any) map[string]any {
 	t.Helper()
 	var command map[string]any
