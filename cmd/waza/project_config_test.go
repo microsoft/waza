@@ -90,6 +90,13 @@ func TestProjectConfigAdmissionOutsideRun(t *testing.T) {
 	}
 }
 
+func TestCheckProjectConfigAdmissionBeforeSkillFallback(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeProjectConfigTestFile(t, ".waza.yaml", "paths:\n  skills: plugin/skills\nunexpected: secret-marker\n")
+	writeProjectConfigTestFile(t, filepath.Join("plugin", "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: Demo.\n---\n# Demo\n")
+	assertProjectConfigCLIError(t, `.waza.yaml line 3: unknown key "unexpected"`, "check")
+}
+
 func assertProjectConfigCLIError(t *testing.T, diagnostic string, args ...string) {
 	t.Helper()
 	var stderr bytes.Buffer

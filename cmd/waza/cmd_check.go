@@ -417,6 +417,12 @@ func padRight(s string, width int) string {
 }
 
 func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readinessReport, error) {
+	// Config comes first: a malformed config can misdirect discovery to a
+	// directory without SKILL.md.
+	cfg, err := loadProjectConfig(skillDir)
+	if err != nil {
+		return nil, err
+	}
 	skillPath := filepath.Join(skillDir, "SKILL.md")
 	data, err := os.ReadFile(skillPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -424,10 +430,6 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 	}
 	if err != nil {
 		return nil, fmt.Errorf("reading SKILL.md: %w", err)
-	}
-	cfg, err := loadProjectConfig(skillDir)
-	if err != nil {
-		return nil, err
 	}
 	var sk skill.Skill
 	if err := sk.UnmarshalText(data); err != nil {
