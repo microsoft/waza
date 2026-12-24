@@ -678,7 +678,7 @@ func collectWorkspaceSpecPaths(skills []workspace.SkillInfo, resolve func(*works
 	for _, si := range skills {
 		evalPath, err := resolve(&si)
 		if err != nil {
-			absent := errors.Is(err, errNoWorkspaceEval)
+			absent := everyLeaf(err, func(leaf error) bool { return leaf == errNoWorkspaceEval }) //nolint:errorlint // Leaves are compared exactly.
 			if len(skills) == 1 {
 				if absent {
 					err = workspaceNoEvalError(err)

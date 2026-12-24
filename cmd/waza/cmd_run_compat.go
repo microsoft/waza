@@ -121,7 +121,7 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 	}
 	if path != "" {
 		if err := saveRunOutcome(outcome, path); err != nil {
-			return fmt.Errorf("saving local runner output: %w", err)
+			return resultWriteError(fmt.Errorf("saving local runner output: %w", err))
 		}
 		if _, err := strings.NewReader(fmt.Sprintf("\nResults saved to: %s\n", path)).WriteTo(cmd.OutOrStdout()); err != nil {
 			return fmt.Errorf("reporting saved local runner output: %w", err)

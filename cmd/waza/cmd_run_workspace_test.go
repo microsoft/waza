@@ -209,6 +209,11 @@ func TestCollectWorkspaceSpecPathsCodesOnlyEvalAbsence(t *testing.T) {
 		"single skill io failure": {skills[1:], ioFailure, usagetelemetry.NoErrorCode},
 		"every skill absent":      {skills, absent, usagetelemetry.ErrorRunWorkspaceNoEval},
 		"one lookup io failure":   {skills, ioFailure, usagetelemetry.NoErrorCode},
+		"absence joined with io": {skills[:1], func(si *workspace.SkillInfo) (string, error) {
+			_, absence := absent(si)
+			_, io := ioFailure(&skills[1])
+			return "", errors.Join(absence, io)
+		}, usagetelemetry.NoErrorCode},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := collectWorkspaceSpecPaths(tc.skills, tc.resolve)

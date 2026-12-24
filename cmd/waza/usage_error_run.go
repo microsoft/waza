@@ -53,28 +53,32 @@ func discoveryEmptyError(err error) error {
 // denied or missing location; a full disk, other I/O failures and any mix
 // with them stay unclassified.
 func resultWriteError(err error) error {
-	if err != nil && everyLeafDeniedOrMissing(err) {
+	if err != nil && everyLeaf(err, func(leaf error) bool {
+		return errors.Is(leaf, fs.ErrPermission) || errors.Is(leaf, fs.ErrNotExist)
+	}) {
 		return &runCodedError{code: usagetelemetry.ErrorRunOutputWriteFailed, err: err}
 	}
 	return err
 }
 
-func everyLeafDeniedOrMissing(err error) bool {
+// everyLeaf reports whether every leaf cause in err's tree matches, so one
+// matching branch of a join never speaks for the others.
+func everyLeaf(err error, match func(error) bool) bool {
 	switch node := err.(type) { //nolint:errorlint // Exact per-node walk; errors.Is would accept one matching branch of a join.
 	case interface{ Unwrap() []error }:
 		children := node.Unwrap()
 		for _, child := range children {
-			if !everyLeafDeniedOrMissing(child) {
+			if !everyLeaf(child, match) {
 				return false
 			}
 		}
 		return len(children) > 0
 	case interface{ Unwrap() error }:
 		if child := node.Unwrap(); child != nil {
-			return everyLeafDeniedOrMissing(child)
+			return everyLeaf(child, match)
 		}
 	}
-	return errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist)
+	return match(err)
 }
 
 // classifyRunError returns a code only when the error tree holds exactly one
