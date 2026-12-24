@@ -183,8 +183,9 @@ func (p *Policy) forCapture() (*Policy, error) {
 		return nil, fmt.Errorf("snapshot: invalid redaction policy; check rule patterns")
 	}
 	for _, rule := range copy.Rules {
-		if err := copy.checkIdentity(rule.Name, "redaction rule name"); err != nil {
-			return nil, err
+		if copy.RedactString(rule.Name) != rule.Name {
+			// Rule names are not yet validated here, so the error cannot name them.
+			return nil, fmt.Errorf("snapshot: redaction rule name requires redaction; cannot preserve its identity safely")
 		}
 	}
 	copy.ResetCounters()

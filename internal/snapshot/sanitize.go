@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
+	"strings"
 
 	"github.com/microsoft/waza/internal/jsonutil"
 )
@@ -84,7 +86,7 @@ func (p *Policy) redactJSONValueWithChanges(value any) (any, bool, error) {
 	case map[string]any:
 		for key, item := range value {
 			if p.RedactString(key) != key {
-				return nil, false, errors.New("object key requires redaction; cannot preserve its identity safely")
+				return nil, false, p.identityError(key, "object key")
 			}
 			if p.IsSensitiveKey(key) && !p.preserveValue(item) {
 				text, ok := item.(string)
@@ -126,9 +128,21 @@ func (p *Policy) recordSensitiveMatch() {
 
 func (p *Policy) checkIdentity(value, field string) error {
 	if p.RedactString(value) != value {
-		return fmt.Errorf("snapshot: %s requires redaction; cannot preserve its identity safely", field)
+		return fmt.Errorf("snapshot: %w", p.identityError(value, field))
 	}
 	return nil
+}
+
+// identityError names the rules that matched value, never value itself. A
+// counter-free probe keeps the failed check out of capture statistics.
+func (p *Policy) identityError(value, field string) error {
+	probe := Policy{Rules: p.Rules, nonSecretLiterals: p.nonSecretLiterals}
+	probe.RedactString(value)
+	names := probe.MatchedRules()
+	for i, name := range names {
+		names[i] = strconv.Quote(name)
+	}
+	return fmt.Errorf("%s requires redaction (matched rules: %s); cannot preserve its identity safely", field, strings.Join(names, ", "))
 }
 
 func redactTypedWithChanges[T any](value T, policy *Policy) (T, bool, error) {

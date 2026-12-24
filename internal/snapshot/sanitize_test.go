@@ -188,14 +188,22 @@ func TestCaptureConcurrentPolicyAccounting(t *testing.T) {
 }
 
 func TestCaptureRejectsUnsafeFixturePath(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "sensitive@example.com"), []byte("fixture"), 0o600))
-	snap, err := Capture(CaptureInput{
-		Task: &models.TestCase{TestID: "task"}, Run: &models.RunResult{}, FixturesRoot: root,
-	})
-	require.ErrorContains(t, err, "fixture path requires redaction")
-	require.NotContains(t, err.Error(), "sensitive@example.com")
-	require.Nil(t, snap)
+	for _, test := range []struct{ name, rule string }{
+		{"sensitive@example.com", "email"},
+		// The uppercase MCP attempt name from #1609 matched the case-sensitive AWS rule.
+		{"waza-mcp-attempt-RHYYAKIAV6EN4ELQPQL7A5FDCN", "aws_access_key"},
+	} {
+		t.Run(test.rule, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, test.name), []byte("fixture"), 0o600))
+			snap, err := Capture(CaptureInput{
+				Task: &models.TestCase{TestID: "task"}, Run: &models.RunResult{}, FixturesRoot: root,
+			})
+			require.EqualError(t, err, `snapshot: fixture path requires redaction (matched rules: "`+test.rule+
+				`"); cannot preserve its identity safely`)
+			require.Nil(t, snap)
+		})
+	}
 }
 
 func TestCaptureSanitizesFixtureDiagnostics(t *testing.T) {
