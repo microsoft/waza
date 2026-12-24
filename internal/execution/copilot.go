@@ -705,17 +705,16 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	var systemMessageParts []string
 	if !req.NoSkills {
 		skillDirs = e.getSkillDirs(sourceDir, req)
-		definitionDirs := TargetDefinitionDirs("", skillDirs, req.EvalDir)
 		var msg string
 		if e.diagnostics != nil {
-			msg, err = buildSkillSystemMessageChecked(definitionDirs, req.SkillName, !req.SuppressSkillBody, false)
+			msg, err = buildSkillSystemMessageChecked(skillDirs, req.SkillName, !req.SuppressSkillBody, false)
 			if err != nil {
 				op := operationFrom(ctx)
 				op.report(StageExecute, CodeExecute, "")
 				return nil, op.err()
 			}
 		} else {
-			msg = buildSkillSystemMessage(definitionDirs, req.SkillName, !req.SuppressSkillBody)
+			msg = buildSkillSystemMessage(skillDirs, req.SkillName, !req.SuppressSkillBody)
 		}
 		if msg != "" {
 			systemMessageParts = append(systemMessageParts, msg)
@@ -1820,25 +1819,22 @@ func (e *CopilotEngine) extractSessionParams(req *ExecutionRequest) (string, str
 }
 
 func (e *CopilotEngine) getSkillDirs(cwd string, req *ExecutionRequest) []string {
-	skillDirs := []string{cwd}
-
+	trimmed := make([]string, 0, len(req.SkillPaths))
 	seen := map[string]bool{
 		cwd: true,
 	}
-
-	// Add skill directories from request, avoiding duplicates
 	for _, rawPath := range req.SkillPaths {
 		path := strings.TrimSpace(rawPath)
 		if path == "" {
 			continue
 		}
-		if !seen[path] {
-			seen[path] = true
-			skillDirs = append(skillDirs, path)
-		} else if e.diagnostics == nil {
+		if seen[path] && e.diagnostics == nil {
 			slog.Warn("Skill directory included more than once in request", "path", path)
 		}
+		seen[path] = true
+		trimmed = append(trimmed, path)
 	}
+	skillDirs := TargetDefinitionDirs(cwd, trimmed, req.EvalDir)
 
 	// Log skill directories in verbose mode
 	for _, dir := range skillDirs {
@@ -2295,10 +2291,11 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 	return "", nil
 }
 
-// TargetDefinitionDirs returns the roots searched for the target SKILL.md or
-// .agent.md: cwd, then skill paths, then the eval directory as a fallback so
-// discovery does not depend on the launch directory (#1466). Entries are
-// deduplicated by cleaned absolute path, keeping the first occurrence.
+// TargetDefinitionDirs returns the skill roots given to the SDK and searched
+// for the target SKILL.md or .agent.md: cwd, then skill paths, then the eval
+// directory as a fallback so discovery does not depend on the launch
+// directory (#1466). Trigger routing checks these same roots (#1674). Entries
+// are deduplicated by cleaned absolute path, keeping the first occurrence.
 func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []string {
 	dirs := make([]string, 0, len(skillPaths)+2)
 	seen := make(map[string]bool, len(skillPaths)+2)
@@ -2377,6 +2374,21 @@ func ResolveSkillDefinitionPath(skillDirs []string, skillName string) (string, e
 func IsSkillAvailable(skillDirs []string, skillName string) bool {
 	sd, err := findSkillDefinition(skillDirs, skillName)
 	return err == nil && sd != nil
+}
+
+// TriggerSkillRoutingAvailable reports whether a requested routing control can
+// apply to skillDirs, warning instead of silently dropping it when the target
+// is not found (#1674).
+func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
+	if !requested {
+		return false
+	}
+	if IsSkillAvailable(skillDirs, skillName) {
+		return true
+	}
+	slog.Warn("trigger_skill_routing requested but the target skill was not found; routing instruction omitted",
+		"skill", skillName, "dirs", skillDirs)
+	return false
 }
 
 func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition, error) {

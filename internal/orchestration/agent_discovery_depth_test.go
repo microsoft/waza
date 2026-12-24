@@ -59,3 +59,22 @@ func TestAgentDefinitionInWorkingDirectoryPrecedesEvalDir(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, execution.ToolPolicyDenyAll, req.ToolPolicy.Mode)
 }
+
+// #1674: routing for a SKILL.md beside eval.yaml must not depend on cwd.
+func TestTriggerSkillRoutingFindsSkillBesideEval(t *testing.T) {
+	evalDir := t.TempDir()
+	writeAgentFile(t, evalDir, "SKILL.md", "---\nname: my-skill\ndescription: test\n---\nbody\n")
+	inject := false
+	spec := &models.EvalSpec{SkillName: "my-skill", Config: models.Config{EngineType: "mock", ModelID: "mock",
+		InjectSkillBody: &inject, TriggerSkillRouting: true}}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(evalDir)), execution.NewMockEngine("mock"))
+	for name, cwd := range map[string]string{"eval dir": evalDir, "unrelated": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(cwd)
+			req, err := runner.buildExecutionRequest(&models.TestCase{})
+			require.NoError(t, err)
+			require.True(t, req.SuppressSkillBody)
+			require.True(t, req.TriggerSkillRouting)
+		})
+	}
+}

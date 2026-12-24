@@ -2609,6 +2609,10 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 	if !noSkills {
 		evalDir = r.cfg.SpecDir()
 	}
+	triggerSkillRouting, err := r.triggerSkillRouting(tc, noSkills)
+	if err != nil {
+		return nil, err
+	}
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
 		Context:           tc.Stimulus.Metadata,
@@ -2624,8 +2628,8 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
+
+		TriggerSkillRouting:      triggerSkillRouting,
 		MCPServers:               mcpServers,
 		CommandMocks:             effectiveCommandMocks(tc, spec),
 		CommandMocksBaseDir:      r.cfg.SpecDir(),

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
@@ -22,4 +23,18 @@ func (r *EvalRunner) taskAgentPaths(tc *models.TestCase) ([]string, error) {
 // agent definition, ending with the eval directory (#1466).
 func (r *EvalRunner) targetDefinitionDirs(tc *models.TestCase, cwd string) []string {
 	return execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), r.cfg.SpecDir())
+}
+
+// triggerSkillRouting checks the roots the engine gives the SDK, whose cwd is
+// the process cwd because orchestration leaves SourceDir unset (#1674).
+func (r *EvalRunner) triggerSkillRouting(tc *models.TestCase, noSkills bool) (bool, error) {
+	spec := r.cfg.Spec()
+	if noSkills || !spec.Config.ShouldTriggerSkillRouting() {
+		return false, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false, fmt.Errorf("resolving skill routing working directory: %w", err)
+	}
+	return execution.TriggerSkillRoutingAvailable(true, r.targetDefinitionDirs(tc, cwd), spec.SkillName), nil
 }

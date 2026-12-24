@@ -62,6 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory is searched after the working directory and skill paths, so
   `waza run examples/custom-agent/eval.yaml` from a repository root is no
   longer unrestricted ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- `trigger_skill_routing` now applies when the target `SKILL.md` sits beside
+  `eval.yaml`, from any launch directory. The eval directory is also passed to
+  the Copilot SDK as a skill directory, and a requested routing control whose
+  target cannot be found logs a warning instead of being dropped silently
+  ([#1674](https://github.com/microsoft/waza/issues/1674)).
 - `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
   with `--strict`, its absolute limit, matching `waza tokens check --strict`
   and the documented exit codes. CI steps that match exit code 2 exactly
