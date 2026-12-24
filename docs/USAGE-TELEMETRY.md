@@ -286,6 +286,13 @@ availability, rate limits, mixed causes, cancellation and the caller's deadline
 stay unclassified. The collector must store 1.5 before the CLI emits it, so
 nothing sends these codes yet (#1636).
 
+Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
+taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
+for external faults, and a one-sentence `hint`. Events carry no fault field;
+the collector maps it from `error_code`, and a failure with no code counts as
+`waza`. The CLI prints the same fault and hint after an error
+([troubleshooting errors](https://microsoft.github.io/waza/reference/errors/), #1632).
+
 ### Error groups snapshot 1.0 (contract, not yet produced)
 
 [`schemas/usage-error-groups-1.0.schema.json`](../schemas/usage-error-groups-1.0.schema.json)

@@ -255,6 +255,13 @@ cancellation and deadlines stay unclassified. The collector validates and
 stores schema 1.4, so these causes are sent as schema 1.4 events
 ([#1256](https://github.com/microsoft/waza/issues/1256)).
 
+Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
+taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
+for external faults, and a one-sentence `hint`. Events carry no fault field;
+the collector maps it from `error_code`, and a failure with no code counts as
+`waza`. The CLI prints the same fault and hint after an error, as described in
+[Troubleshooting errors](/waza/reference/errors/).
+
 ### Taxonomy 1.3 (contract, not yet emitted)
 
 Schema 1.5, [`schemas/usage-error-telemetry-1.5.schema.json`](/waza/schemas/usage-error-telemetry-1.5.schema.json),
