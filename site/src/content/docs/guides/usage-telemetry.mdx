@@ -277,6 +277,7 @@ in the taxonomy's `faults` list; neither is an event field.
 | `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 | `new_eval_*` (5 codes) | `input`, `execute` | `user` | `waza new eval` options, SKILL.md lookup or frontmatter, an existing eval directory and scaffold writes |
+| `grade_*` (13 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza grade` spec, task, mode, workspace, results and evidence inputs, and the evidence judge's typed Copilot provider, start, session-create and send failures |
 
 It is the 1.4 command shape with `taxonomy_version: "1.3"`, and each code
 is tied to its command, outcome and stage. The `cli_*` codes are valid for any

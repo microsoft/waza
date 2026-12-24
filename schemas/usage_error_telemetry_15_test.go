@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "0e450f356d981cd388d2f4d7cccd0ed28ba1e5851d8455cbc9049e7fe64269d5"
-	usageError13TaxonomySHA256 = "3948c48f97c37035949a5258f0655f79596b5b083361aac911222fabcfe020bf"
-	usageError15ManifestSHA256 = "81b425bd1c1fff9794ec7534d03420edfd524df6142fb55a9bd68f45b15b5ec5"
+	usageError15SchemaSHA256   = "0b3b38b8c7d50306c1f96b0285fdfd736b2b22f606b011d444bc222e53144ac0"
+	usageError13TaxonomySHA256 = "30aef7c41c199251cf0dcd8b434e86b5ee1f8f11efd2ffb65a4cf15ce4e154ff"
+	usageError15ManifestSHA256 = "a0ef2701179d0e7ee06523f407b6d359476a4d25c0a390c2e451a5749da58f84"
 )
 
 type taxonomy13 struct {
@@ -103,11 +103,24 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
 		"compare_policy_with_result_files": {"user", "",
 			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
-		"new_eval_invalid_options":     {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
-		"new_eval_skill_unavailable":   {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
-		"new_eval_skill_invalid":       {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
-		"new_eval_output_exists":       {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
-		"new_eval_output_write_failed": {"user", "", "Check that the output directory exists and is writable."},
+		"new_eval_invalid_options":          {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
+		"new_eval_skill_unavailable":        {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
+		"new_eval_skill_invalid":            {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
+		"new_eval_output_exists":            {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
+		"new_eval_output_write_failed":      {"user", "", "Check that the output directory exists and is writable."},
+		"grade_spec_not_found":              {"user", "", "Check the eval spec path passed to `waza grade`."},
+		"grade_spec_invalid":                {"user", "", "Fix the eval spec, and run `waza check` on it to see the problem."},
+		"grade_task_unavailable":            {"user", "", "Select an enabled task ID from the eval, or add an enabled task."},
+		"grade_unsupported_mode":            {"user", "", "Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`."},
+		"grade_workspace_invalid":           {"user", "", "Point `--workspace` at the preserved workspace directory from the original run."},
+		"grade_results_unreadable":          {"user", "", "Pass a readable results file written by `waza run --output`."},
+		"grade_results_invalid":             {"user", "", "Use an unmodified results file written by `waza run --output` for this eval."},
+		"grade_results_no_matching_runs":    {"user", "", "Use results from the same eval that include a recorded run for each selected task."},
+		"grade_evidence_invalid":            {"user", "", "Record a fresh run with `waza run` so the saved evidence matches the results file."},
+		"grade_judge_provider_failed":       {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"grade_judge_start_failed":          {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"grade_judge_session_create_failed": {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"grade_judge_session_send_failed":   {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {

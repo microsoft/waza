@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `waza run` classification change declares. A test checks that every code
   `internal/usagetelemetry` declares names identifiers that exist, and that
   codes not yet declared are listed as pending (#1256).
+- Taxonomy 1.3 adds 13 codes for failures after `waza grade` starts, each tied
+  to its command with `outcome: runtime_error`. No CLI sends these codes yet
+  (#1635).
 - Taxonomy 1.3 adds `run_discovery_incomplete` for a `waza run --discover
   --strict` run that rejects some skills without an eval while others have one;
   `run_discovery_empty` now covers only discovery that finds no eval. No CLI
