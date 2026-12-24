@@ -14,6 +14,7 @@ on:
       - 'internal/graders/**'
       - 'internal/judgeevidence/**'
       - 'internal/models/**'
+      - 'internal/randname/**'
   workflow_call:
     inputs:
       pr_completeness_plan:
