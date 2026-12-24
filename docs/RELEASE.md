@@ -649,9 +649,13 @@ unless all of the following hold:
 
 - the dispatch ref is `main`;
 - `release_published.sh` confirms that the stable CLI release `vX.Y.Z` is published with every required asset;
+- `vX.Y.Z` is the newest published stable `vX.Y.Z` release (GitHub's *Latest* release is
+  usually the paired extension release), so an older release's registry entry and
+  guidance cannot replace a newer one's;
 - the tag resolves to a commit, through a lightweight or an annotated tag;
 - every CLI binary's `.source-sha.txt` release asset records that commit, and the
-  release has no other `waza-*.source-sha.txt` asset.
+  release has no other `waza-*.source-sha.txt` asset;
+- no `push` run of `release.yml` for that commit is queued or in progress.
 
 A failed lookup or download is not a refusal: admission exits 2, not 1, and the
 run fails without deciding whether the release qualifies.
@@ -669,7 +673,10 @@ release scripts from `main`. Limits:
 - An existing extension release still stops the job before `azd x release`;
   recovery does not resume after that point.
 - The `release-extension-<version>` concurrency group serializes publication of
-  one version, and a newer pending run replaces an older pending one.
+  one version, and a newer pending run replaces an older pending one. The tag's
+  original `Release` run is not part of that group, so do not re-run it, or any of
+  its jobs, after dispatching recovery: a re-run that starts after admission is not
+  serialized with the recovery run.
 
 ### Policy-restricted registry-sync handoff
 

@@ -61,7 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `Release` workflow dispatch from `main` with `recover_extension_tag`
   republishes the azd extension of an already published CLI release from the
   tag's commit, without a new tag. Admission requires the published release
-  and every CLI binary's source-sha asset to match the tag's commit
+  to be the newest stable CLI release, every CLI binary's source-sha asset to
+  match the tag's commit, and no `release.yml` push run for that commit to be
+  active
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Changed

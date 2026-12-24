@@ -37,6 +37,10 @@ jobs:
     name: Setup Version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Version and recovery admission only read releases, refs and workflow runs.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -482,6 +486,9 @@ jobs:
   registry-sync:
     name: Registry sync PR
     needs: [setup-version, release-extension]
+    # A recovery dispatch skips qualification and the runner image upstream.
+    if: >-
+      !cancelled() && needs.setup-version.result == 'success' && needs.release-extension.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:

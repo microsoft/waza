@@ -632,7 +632,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			outputPath := filepath.Join(dir, "github-output")
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", steps[2].Run)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_REF_NAME="+ref, "GITHUB_OUTPUT="+outputPath)
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME="+ref, "GITHUB_OUTPUT="+outputPath)
 			output, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(output), "::error::Release ref must start with v") {
 				t.Fatalf("unexpected ref %q must fail with an actionable diagnostic: %v, output %s", ref, err, output)

@@ -29,6 +29,7 @@ var releaseJobConditions = map[string]string{
 	"release-extension": "needs.setup-version.result == 'success' && !cancelled() && " + //nolint:misspell // GitHub's exact status function.
 		"((github.event_name == 'push' && needs.qualification.result == 'success' && needs.runner-reference.result == 'success') || " +
 		"(github.event_name == 'workflow_dispatch' && needs.qualification.result == 'skipped' && needs.runner-reference.result == 'skipped'))",
+	"registry-sync": "!cancelled() && needs.setup-version.result == 'success' && needs.release-extension.result == 'success'", //nolint:misspell // GitHub's exact status function.
 }
 
 var releaseExtensionSteps = []string{
@@ -1287,7 +1288,7 @@ func testTagVersionPropagation(t *testing.T, workflow releaseWorkflow) {
 			outputPath := filepath.Join(dir, "version-output")
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", detector.Run)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_REF_NAME="+tc.tag, "GITHUB_OUTPUT="+outputPath)
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME="+tc.tag, "GITHUB_OUTPUT="+outputPath)
 			if output, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("production version detector: %v\n%s", err, output)
 			}
