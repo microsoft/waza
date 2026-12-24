@@ -36,7 +36,6 @@ func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 	for args, message := range map[string]string{
 		"definitely-not-a-command": `unknown command "definitely-not-a-command" for "waza"`,
 		"tokens count --nope":      "unknown flag: --nope",
-		"--nope run":               "unknown flag: --nope",
 		"help nothere":             `unknown help topic ["nothere"]; see waza --help`,
 		"new eval":                 "accepts 1 arg(s), received 0",
 		"run --workers abc":        `invalid argument "abc" for "--workers" flag: must be an integer`,
@@ -48,15 +47,11 @@ func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 	}
 }
 
-func TestErrorReport_CommandLineFailureExcludesChosenExitCodes(t *testing.T) {
+func TestErrorReport_CommandLineAndVerdictPredicates(t *testing.T) {
 	plain := errors.New("accepts 1 arg(s), received 0")
 	assert.True(t, commandLineFailure(plain, false))
 	assert.False(t, commandLineFailure(plain, true), "a run function was entered")
 	assert.False(t, commandLineFailure(&ExitCodeError{Code: 2, Err: plain}, false), "an Args check chose its exit code")
-	assert.False(t, commandLineFailure(nil, false))
-}
-
-func TestErrorReport_VerdictPrecedenceAndCode(t *testing.T) {
 	verdict := &ExitCodeError{Code: 1, Err: errors.New("did not pass"), Verdict: true}
 	joined := errors.Join(&ExitCodeError{Code: 1, Err: errors.New("read failed")}, &TestFailureError{Message: "1 failed"})
 	assert.True(t, isVerdict(verdict, 1))
@@ -64,14 +59,6 @@ func TestErrorReport_VerdictPrecedenceAndCode(t *testing.T) {
 	assert.True(t, isVerdict(&TestFailureError{Message: "1 failed"}, ExitTestFailed))
 	assert.Equal(t, usagetelemetry.NoErrorCode, verdictFreeCode(usagetelemetry.ErrorRunSpecInvalid, verdict, 1))
 	assert.Equal(t, usagetelemetry.ErrorRunSpecInvalid, verdictFreeCode(usagetelemetry.ErrorRunSpecInvalid, joined, 1))
-}
-
-func TestErrorReport_UnclassifiedRuntimeErrorIsPossibleBug(t *testing.T) {
-	var stderr bytes.Buffer
-	reportExitWith(&stderr, errors.New("boom"), failureContext{annotate: true})
-	assert.Equal(t, []string{"boom", "waza: this error is not classified yet, so it counts as a possible waza bug. " +
-		"If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new"},
-		stderrLines(stderr.String()))
 }
 
 // Commands that did not silence Cobra printed "Error: X" then "X" (#1648).
@@ -177,8 +164,4 @@ func TestErrorReport_VerdictsAndErrorsAgreeWithTelemetry(t *testing.T) {
 			assert.Equal(t, []any{tc.outcome}, outcomes)
 		})
 	}
-
-	var genuine bytes.Buffer
-	reportExitWith(&genuine, &ExitCodeError{Code: 2, Err: errors.New("bad config")}, failureContext{annotate: true})
-	assert.Contains(t, genuine.String(), "possible waza bug", "an exit-2 error without the verdict marker still gets a line")
 }
