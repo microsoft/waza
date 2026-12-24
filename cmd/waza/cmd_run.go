@@ -645,15 +645,7 @@ func resolveSpecPaths(args []string) ([]skillSpecPath, error) {
 		if len(wsCtx.Skills) == 0 {
 			return nil, fmt.Errorf("skill %q not found", arg)
 		}
-		evalPath, err := resolveEvalPath(&wsCtx.Skills[0])
-		if err != nil {
-			return nil, err
-		}
-		return []skillSpecPath{{
-			evalSpecPath: evalPath,
-			skillName:    wsCtx.Skills[0].Name,
-			skillDir:     wsCtx.Skills[0].Dir,
-		}}, nil
+		return collectWorkspaceSpecPaths(wsCtx.Skills[:1], resolveEvalPath)
 	}
 
 	// No args — workspace detection

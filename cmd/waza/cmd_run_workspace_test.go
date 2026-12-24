@@ -233,3 +233,16 @@ func TestResolveSpecPathsSingleSkillWithoutEvalIsCoded(t *testing.T) {
 	require.EqualError(t, err, `no eval file found for skill "lone"`)
 	require.Equal(t, usagetelemetry.ErrorRunWorkspaceNoEval, classifyRunError(err))
 }
+
+func TestResolveSpecPathsNamedSkillWithoutEvalIsCoded(t *testing.T) {
+	resetRunGlobals()
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills", "named")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: named\ndescription: \"test\"\n---\n# Body\n"), 0o644))
+	t.Chdir(dir)
+
+	_, err := resolveSpecPaths([]string{"named"})
+	require.EqualError(t, err, `no eval file found for skill "named"`)
+	require.Equal(t, usagetelemetry.ErrorRunWorkspaceNoEval, classifyRunError(err))
+}
