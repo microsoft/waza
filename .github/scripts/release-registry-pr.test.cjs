@@ -12,7 +12,9 @@ async function fixture(t, version = '1.2.3') {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const env = {
     GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_SERVER_URL: 'https://github.com',
-    GITHUB_SHA: 'a'.repeat(40), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
+    RELEASE_SOURCE_SHA: 'a'.repeat(40), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
+    // A recovery dispatch runs from a workflow commit other than the release source.
+    GITHUB_SHA: 'c'.repeat(40),
     REGISTRY_HANDOFF_RUN_ATTEMPT: '2', VERSION: version,
     RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: path.join(dir, 'summary'), GITHUB_OUTPUT: path.join(dir, 'output'),
   };
@@ -87,7 +89,7 @@ test('policy denial waits for an authorized exact PR and retains run-bound recei
   assert.equal(f.state.polls, 4);
   const receipt = JSON.parse(fs.readFileSync(path.join(f.handoff, 'receipt.json')));
   assert.equal(receipt.pr_number, 42);
-  assert.equal(receipt.source_sha, f.env.GITHUB_SHA);
+  assert.equal(receipt.source_sha, f.env.RELEASE_SOURCE_SHA);
   assert.equal(receipt.sync_sha, f.request.sync_sha);
   assert.equal(receipt.run_id, '123');
   assert.equal(receipt.run_attempt, '2');
@@ -97,6 +99,18 @@ test('policy denial waits for an authorized exact PR and retains run-bound recei
   assert.match(instructions, /registry-sync-123-2/);
   assert.match(instructions, /Do not retry publication/);
   assert.match(instructions, /single parent/);
+});
+
+test('prepare requires the explicit release source instead of the workflow commit', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-pr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bodyFile = path.join(dir, 'body');
+  fs.writeFileSync(bodyFile, '## Summary\n');
+  const env = { GITHUB_REPOSITORY: 'microsoft/waza', GITHUB_SERVER_URL: 'https://github.com',
+    GITHUB_SHA: 'a'.repeat(40), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', VERSION: '1.2.3',
+    RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: path.join(dir, 'summary') };
+  await assert.rejects(main(['prepare', 'b'.repeat(40), bodyFile], env, { log() {} }), /Missing RELEASE_SOURCE_SHA/);
+  assert.equal(fs.existsSync(path.join(dir, 'registry-sync-handoff')), false);
 });
 
 for (const state of ['existing', 'created', 'later-page', 'crlf-body', 'verifier-rerun']) {
@@ -139,7 +153,7 @@ for (const state of ['timeout', 'create-success-no-pr', 'unrelated-create-error'
     f.state.exists = !['timeout', 'create-success-no-pr', 'unrelated-create-error', 'lookup-after-create-error'].includes(state);
     if (state === 'unrelated-create-error') f.state.createError = true;
     if (state === 'stale-attempt') f.env.REGISTRY_HANDOFF_RUN_ATTEMPT = '3';
-    if (state === 'stale-source') f.env.GITHUB_SHA = 'c'.repeat(40);
+    if (state === 'stale-source') f.env.RELEASE_SOURCE_SHA = 'c'.repeat(40);
     if (state === 'local-body-edit') fs.appendFileSync(path.join(f.handoff, 'pr-body.md'), 'changed');
     const gh = f.dependencies.gh;
     f.dependencies.gh = (args) => {
