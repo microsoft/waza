@@ -285,6 +285,7 @@ in the taxonomy's `faults` list; neither is an event field.
 | `adversarial_*` (9 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza adversarial` options, spec, skill and output writes, and forwarded typed Copilot failures |
 | `check_*` (6 codes) | `input`, `execute` | `user` | `waza check` options, working directory, skill lookup and SKILL.md frontmatter, unreadable inputs and report writes |
 | `coverage_*` (7 codes) | `input`, `execute` | `user` | `waza coverage` options, working directory, root, `.waza.yaml`, no skills, unreadable directories and report writes |
+| `spec_*` (17 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza spec verify` options and judge model, working directory, skill and eval lookup, task and dataset definitions, unreadable inputs, typed Copilot failures and report writes |
 
 It is the 1.4 command shape with `taxonomy_version: "1.3"`, and each code
 is tied to its command, outcome and stage. The `cli_*` codes are valid for any

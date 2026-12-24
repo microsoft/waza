@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 13 codes for failures after `waza check` and `waza
   coverage` start, and `run_cwd_unavailable` for `waza run`. No CLI sends these
   codes yet (#1634).
+- Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
+  CLI sends these codes yet (#1634).
 - Taxonomy 1.3 adds `run_discovery_incomplete` for a `waza run --discover
   --strict` run that rejects some skills without an eval while others have one;
   `run_discovery_empty` now covers only discovery that finds no eval. No CLI

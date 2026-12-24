@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "4dbea74f1a91ae0f3dc0c9f2c4ef0c02589be9cb831f9ff77dce62e4a7a564aa"
-	usageError13TaxonomySHA256 = "f0cd2f8b4cb6f04e3534c876fab64aa4262e62c2cfba97741ba1c5fa209ae2a0"
-	usageError15ManifestSHA256 = "3ab0fd91391a9a4ff0f547405aff549672f77e1ef752df0156a17036770cfe8e"
+	usageError15SchemaSHA256   = "0901e5834beefb2deb9c37799b260338758f55a298e685ae99b4ab3e191e0510"
+	usageError13TaxonomySHA256 = "15d9264e2fd7f67cb2ce77bf6c2f56d1dbcae5d6d6e256938b882c7ca14fa731"
+	usageError15ManifestSHA256 = "165b20a899ff37c5a9758f8f0a9da2242330cd4a80295bd780d390cc583a7e4e"
 )
 
 type taxonomy13 struct {
@@ -152,6 +152,23 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"coverage_no_skills":                        {"user", "", "Run from the project root, or pass `--path` with the directory that holds your skills."},
 		"coverage_input_unreadable":                 {"user", "", "Check the read permissions of the skill and eval directories."},
 		"coverage_output_write_failed":              {"user", "", "Check that the output pipe or redirect target is still open and writable."},
+		"spec_invalid_options":                      {"user", "", "Use `--format human`, `json` or `github-actions`, and a `--threshold` of at least 1."},
+		"spec_judge_model_missing":                  {"user", "", "Pass `--judge-model`, or set `config.judge_model` or `config.model` in eval.yaml."},
+		"spec_cwd_unavailable":                      {"user", "", "Run waza from an existing directory you can read."},
+		"spec_skill_not_found":                      {"user", "", "Pass a SKILL.md file or a skill directory, or run from a skill directory."},
+		"spec_skill_ambiguous":                      {"user", "", "Pass `--skill` with one skill directory, or run from inside a skill directory."},
+		"spec_skill_invalid":                        {"user", "", "Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter."},
+		"spec_eval_not_found":                       {"user", "", "Pass `--eval` with the eval.yaml path, or add eval.yaml beside SKILL.md or under `evals/<skill>/`."},
+		"spec_eval_invalid":                         {"user", "", "Fix the eval.yaml errors shown above, and run `waza check` to list schema errors."},
+		"spec_tasks_missing":                        {"user", "", "Check the `tasks` globs in eval.yaml, which resolve relative to that file."},
+		"spec_task_invalid":                         {"user", "", "Fix the YAML of the task file named in the error."},
+		"spec_dataset_invalid":                      {"user", "", "Check the CSV `tasks_from` path and `range` in eval.yaml."},
+		"spec_input_unreadable":                     {"user", "", "Check the read permissions of SKILL.md, eval.yaml and the task files."},
+		"spec_copilot_provider_failed":              {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"spec_copilot_start_failed":                 {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"spec_copilot_auth_failed":                  {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+		"spec_copilot_session_create_failed":        {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"spec_output_write_failed":                  {"user", "", "Check that the output pipe or redirect target is still open and writable."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
