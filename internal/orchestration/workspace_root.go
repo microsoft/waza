@@ -393,8 +393,9 @@ func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
 		return fmt.Errorf("workspace root %q cannot be directly inside the %s %q", workspaceRoot, description, specDir)
 	}
 	// A root that is or contains the eval directory lets task writes replace its definitions.
-	contains, relErr := pathIsWithinDirectory(canonicalRoot, canonicalEval)
-	if relErr != nil || !contains {
+	rel, relErr := filepath.Rel(canonicalRoot, canonicalEval)
+	contains := relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if !contains {
 		if contains, err = existingAncestorHasIdentity(canonicalEval, canonicalRoot); err != nil {
 			return fmt.Errorf("comparing %s %q with workspace root %q: %w", description, specDir, workspaceRoot, err)
 		}
