@@ -14,12 +14,15 @@ import (
 const (
 	reportIssueURL   = "https://github.com/microsoft/waza/issues/new"
 	unclassifiedHint = "If the error message does not point to your input or setup, report it at " + reportIssueURL
+	commandLineHint  = "Check the command, its arguments and its flags with waza help <command>."
 )
 
 // failureContext carries what runMain knows about a failure beyond the error.
 type failureContext struct {
 	code     usagetelemetry.ErrorCode
 	annotate bool
+	// commandLine marks unknown commands, flags or arguments: the user's input.
+	commandLine bool
 }
 
 // annotatedCommand reports whether a command's failures get a fault line.
@@ -36,19 +39,45 @@ func annotatedCommand(cmd *cobra.Command) bool {
 	return true
 }
 
-// faultApplies excludes completed verdicts, cancellations and deadlines. A
-// classified code always applies; an unclassified exit 1 may be a verdict.
-func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
+// isVerdict reports a completed negative result. Like reportExitWith, an
+// ExitCodeError decides first; otherwise a TestFailureError that exits 1.
+func isVerdict(err error, exit int) bool {
+	if exitErr, ok := errors.AsType[*ExitCodeError](err); ok {
+		return exitErr.Verdict
+	}
+	_, testFailure := errors.AsType[*TestFailureError](err)
+	return testFailure && exit == ExitTestFailed
+}
+
+// verdictFreeCode drops the error code of a verdict, which is not an error.
+func verdictFreeCode(code usagetelemetry.ErrorCode, err error, exit int) usagetelemetry.ErrorCode {
+	if isVerdict(err, exit) {
+		return usagetelemetry.NoErrorCode
+	}
+	return code
+}
+
+// faultApplies excludes completed verdicts, cancellations and deadlines.
+func faultApplies(err error, exit int) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if exitErr, ok := errors.AsType[*ExitCodeError](err); ok && exitErr.Verdict {
-		return false
+	return !isVerdict(err, exit)
+}
+
+// commandLineFailure reports a Cobra parse, dispatch or argument error. An
+// ExitCodeError returned before the run function is the command's own choice.
+func commandLineFailure(err error, entered bool) bool {
+	_, chosen := errors.AsType[*ExitCodeError](err)
+	return err != nil && !entered && !chosen
+}
+
+// failureLine reports an unclassified command-line failure as a setup problem.
+func failureLine(fc failureContext) string {
+	if fc.commandLine && fc.code == usagetelemetry.NoErrorCode {
+		return "waza: command-line problem, not a waza bug. " + commandLineHint
 	}
-	if _, verdict := errors.AsType[*TestFailureError](err); verdict && exit == ExitTestFailed {
-		return false
-	}
-	return code != usagetelemetry.NoErrorCode || exit != ExitTestFailed
+	return faultLine(fc.code)
 }
 
 // faultLine is the one line printed after the error message.
@@ -66,15 +95,14 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 	return fmt.Sprintf("waza: this looks like a waza bug (%s). %s Report it at %s", code, spec.Hint, reportIssueURL)
 }
 
-// writeFailure prints the diagnostic message and, when it applies, the fault
-// line.
+// writeFailure prints the message and, when it applies, the fault line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
-	applies := fc.annotate && faultApplies(err, exit, fc.code)
+	applies := fc.annotate && faultApplies(err, exit)
 	if writeJSONFailure(diagnostics, message, exit, fc, applies) {
 		return
 	}
 	_, _ = fmt.Fprintln(diagnostics, message)
 	if applies {
-		_, _ = fmt.Fprintln(diagnostics, faultLine(fc.code))
+		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))
 	}
 }

@@ -550,7 +550,7 @@ deck
 
 #### Summary
 
-Band header (Release): what the latest published waza release changed, quoted from its changelog entry.
+Band header (Release): what one published waza release changed, quoted from its changelog entry.
 
 #### Keywords
 
@@ -558,7 +558,7 @@ release, changelog, patch release, waza check, compatibility
 
 #### Captions
 
-- What's new right now?
+- What did one release change?
 - A small patch, read straight from the changelog rather than from memory.
 
 ### waza check now validates compatibility {#release-0-42-5}

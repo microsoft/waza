@@ -5,7 +5,7 @@ description: Complete reference for all waza commands and flags.
 
 Complete reference for all `waza` CLI commands and their options.
 
-**Version boundary (December 10, 2026):** published standalone `v0.42.5`
+**Version boundary (December 19, 2026):** published standalone `v0.42.9`
 includes the Copilot SDK v2 migration and the protocol-4 and optional billing-field
 limits described below, along with prior CLI capabilities. Install the release
 or run `waza update`; a source build is optional. Explicit opt-in and platform
@@ -560,8 +560,10 @@ When given an eval file, `waza get` resolves each `graders[].ref`, downloads the
 
 ```bash
 waza get eval.yaml
-waza get github.com/waza-evals/fact#factuality@v1.0.0
+waza get example.com/acme/fact#factuality@v1.0.0
 ```
+
+`example.com/acme/fact` is a placeholder; replace it with the `host/owner/repo` of a published module that contains a `waza.registry.yaml`. If git reports that the repository does not exist, Waza fails with `registry module <host/owner/repo> was not found at <url>` and suggests `git ls-remote <url>` to check the ref and your access.
 
 `waza run` is strict: evals with remote grader refs require a valid `waza.lock` and local cache entry. If the lock is missing, cache is unavailable, or the digest mismatches, the run fails instead of resolving mutable refs implicitly.
 
@@ -653,6 +655,11 @@ Creates:
 | `--template` | Scenario template: `repository` (default), `cli`, or `mcp`; requires `--scenario`. |
 
 The generated eval filename, task glob, and task filename suffix come from `.waza.yaml` `files` settings when configured.
+The skill flow creates each file exclusively: it refuses to overwrite any
+existing file or link, including one created by another process during
+scaffolding, and on failure removes only files it created and still owns. A
+file another process puts at a generated path is kept, and rollback reports it.
+Like scenario mode, it rejects symlinked parent directories in the output path.
 Scenario mode creates one `workflow<files.taskFileSuffix>` task under `tasks/`
 when selected by `files.taskGlob`, otherwise in its matching literal directory,
 and a `fixtures/` directory beside the eval file; the repository template includes
@@ -688,8 +695,8 @@ aliases are accepted only when their targets exactly match the expected
 parent path cannot redirect subsequent file creation. Moving an admitted
 directory can move its outputs; rollback removes only this attempt's owned
 files, not unrelated content or whole directories. This is not a filesystem
-sandbox. This parent policy applies to scenario generation, not legacy
-skill/eval scaffolding.
+sandbox. This parent policy applies to both scenario and skill eval
+scaffolding.
 
 Scenario templates honor configured task discovery, including literal custom
 directories such as `cases/*.task.yaml`. An incompatible glob/suffix, unsafe
@@ -1355,6 +1362,11 @@ The command parses the skill description, `USE FOR` triggers, `DO NOT USE FOR` t
 | `[skill-path]` | Path to `SKILL.md` or a skill directory |
 | `[eval.yaml]` | Path to the eval spec |
 
+Without an eval path, the command looks for `eval.yaml` or `eval.yml` next to
+`SKILL.md` and in its `evals/` and `tests/` directories, then in the workspace
+layout `waza check` uses: `evals/<skill-name>/eval.yaml`, honoring
+`.waza.yaml` `paths.evals` and `files.evalFile`.
+
 ### Flags
 
 | Flag | Description |
@@ -1476,6 +1488,12 @@ waza coverage [root]
 | Argument | Description |
 |----------|-------------|
 | `[root]` | Root directory to scan (default: current directory) |
+
+Skills are discovered in `skills/`, `.github/skills/`, the `.waza.yaml`
+`paths.skills` directory, and the root itself when it contains `SKILL.md`.
+Evals are discovered in `evals/`, the `.waza.yaml` `paths.evals` directory, and
+each skill's directory, as `eval.yaml`, `eval.yml` or the configured
+`files.evalFile`. An invalid `.waza.yaml` is reported as an error.
 
 ### Flags
 
@@ -1681,6 +1699,9 @@ back to `main`).
 exempt from threshold checks (no baseline to compare) but still subject to
 absolute limit checks when `--strict` is set.
 
+A threshold breach, or with `--strict` an absolute-limit breach, exits 1 after
+printing the report. Invalid refs, flags or configuration exit 2.
+
 ### waza tokens profile
 
 Structural analysis of SKILL.md files — reports token count, section count, code block count, and workflow step detection.
@@ -1841,12 +1862,10 @@ waza cache clear --cache-dir .my-cache
 
 Discover shared registry artifacts and add remote grader presets to an eval.
 
-Registry discovery uses configured index sources. The default public source is `https://github.com/waza-evals`; project `.waza.yaml` files can override sources with:
+Registry discovery uses configured index sources. No public registry index is published yet ([#1202](https://github.com/microsoft/waza/issues/1202)), so the default `public` source is the reserved placeholder `https://example.com/waza-registry`; project `.waza.yaml` files can override sources with:
 
 ```yaml
 registries:
-  - name: public
-    url: https://github.com/waza-evals
   - name: company
     url: https://github.com/myorg/waza-registry
     priority: 10
@@ -1854,7 +1873,7 @@ registries:
 
 ### waza registry search
 
-Search configured registry indexes. The current implementation returns bundled sample metadata while live registry index integration is pending.
+Search configured registry indexes. The current implementation returns bundled placeholder entries on the reserved `example.com` host, with zero stars. They are not published and will not resolve; a note on stderr says so in both table and JSON formats.
 
 ```bash
 waza registry search factual
@@ -1876,10 +1895,12 @@ waza registry search factual --format json
 Append a remote grader preset reference to `eval.yaml`, resolve it with the shared remote grader resolver, and update `waza.lock` with the pinned commit SHA and `sha256:` content digest.
 
 ```bash
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --eval eval.yaml
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --name factuality_strict --set config.threshold=0.9
+waza registry add example.com/acme/fact#factuality@v1.0.0
+waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml
+waza registry add example.com/acme/fact#factuality@v1.0.0 --name factuality_strict --set config.threshold=0.9
 ```
+
+`example.com/acme/fact` is a placeholder; replace it with the `host/owner/repo` of a published module.
 
 Remote program graders require `--allow-exec` or interactive confirmation before `waza.lock` marks the ref as trusted.
 
@@ -2858,7 +2879,9 @@ waza run eval.yaml --baseline -o results.json
 ## waza quality
 
 Evaluate skill content quality using an LLM-as-Judge. Scores the skill across five dimensions: clarity, completeness, trigger precision, scope coverage, and anti-patterns.
-This makes model calls and may incur charges.
+This makes model calls and may incur charges. A missing, empty or unparsable
+`SKILL.md` is reported before waza starts Copilot, so fix local input errors
+without authenticating first.
 
 ```bash
 waza quality <skill-path>

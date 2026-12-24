@@ -32,6 +32,9 @@ func newCLIError(message string, exit int, fc failureContext, applies bool) cliE
 		return report
 	}
 	fault, hint := string(usagetelemetry.FaultWaza), unclassifiedHint
+	if fc.commandLine {
+		fault, hint = string(usagetelemetry.FaultUser), commandLineHint
+	}
 	if spec, ok := usagetelemetry.LookupError(fc.code); ok {
 		code := string(fc.code)
 		report.ErrorCode = &code
