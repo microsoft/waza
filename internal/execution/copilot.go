@@ -2370,13 +2370,17 @@ func IsSkillAvailable(skillDirs []string, skillName string) bool {
 	return err == nil && sd != nil
 }
 
-// TriggerSkillRoutingAvailable keeps a requested routing control only when the
-// target is in the SDK's skill roots, warning when it is dropped (#1674).
+// TriggerSkillRoutingAvailable keeps a requested routing control only when a
+// SKILL.md for the target is in the SDK's skill roots, warning when it is dropped.
+// The SDK skill tool cannot invoke an agent-only target (#1674, #1688).
 func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
-	if !requested || IsSkillAvailable(skillDirs, skillName) {
-		return requested
+	if !requested {
+		return false
 	}
-	slog.Warn("trigger_skill_routing requested but the target skill is not in the session's skill directories; routing instruction omitted", "skill", skillName, "dirs", skillDirs)
+	if sd, err := findSkillDefinitionWithReader(skillDirs, skillName, false, routingDefinitionReader); err == nil && sd != nil {
+		return true
+	}
+	slog.Warn("trigger_skill_routing requested but no SKILL.md for the target skill is in the session's skill directories; routing instruction omitted", "skill", skillName, "dirs", skillDirs)
 	return false
 }
 func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition, error) {
@@ -2385,14 +2389,17 @@ func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition
 
 // definitionReader reads a definition file. strictSkill reports every SKILL.md
 // read error other than absence instead of falling back to agent files.
+// skillOnly never falls back to agent files.
 type definitionReader struct {
 	read        func(string) ([]byte, error)
 	strictSkill bool
+	skillOnly   bool
 }
 
 var (
 	runtimeDefinitionReader = definitionReader{read: os.ReadFile}
 	offlineDefinitionReader = definitionReader{read: workspace.ReadSkillDefinition, strictSkill: true}
+	routingDefinitionReader = definitionReader{read: os.ReadFile, skillOnly: true}
 )
 
 func findSkillDefinitionWithLogging(skillDirs []string, skillName string, logRaw bool) (*skillDefinition, error) {
@@ -2539,8 +2546,12 @@ func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionRea
 }
 
 // listAgentEntries applies the reader's SKILL.md policy to the directory
-// listing: strict readers report every failure other than absence.
+// listing: strict readers report every failure other than absence, and
+// skillOnly readers list no agents.
 func listAgentEntries(dir string, reader definitionReader) ([]os.DirEntry, error) {
+	if reader.skillOnly {
+		return nil, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && reader.strictSkill && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("listing agents in %q: %w", dir, err)
