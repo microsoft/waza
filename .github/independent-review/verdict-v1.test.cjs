@@ -48,6 +48,8 @@ test('preserves bounded findings and distinguishes incomplete from findings', ()
   assert.equal(validateVerdict(run({ verdict: 'incomplete' }), source, authors).findings, undefined);
   assert.throws(() => admit(run({ verdict: 'incomplete' })), /Nonpassing review: incomplete/);
   assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
+  for (const verdict of ['pass', 'incomplete'])
+    assert.throws(() => run({ verdict, findings }), /Invalid review findings/);
 });
 
 test('a finding blocks only when an independent second family confirms it', () => {

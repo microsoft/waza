@@ -57,7 +57,10 @@ function confirm(findings, diff, authors, reviewerFamily, invoke) {
 }
 function decide(result, diff, authors, reviewer, invoke) {
   const { verdict, findings } = result;
-  if (verdict !== 'findings') return { verdict };
+  if (verdict !== 'findings') {
+    if (findings !== undefined) throw new Error('Invalid review findings');
+    return { verdict };
+  }
   if (!validFindings(findings)) throw new Error('Invalid review findings');
   const { confirmer, dispositions } = confirm(findings, diff, authors, reviewer.family, invoke);
   return { verdict: dispositions.every(item => item === 'refuted') ? 'pass' : 'findings',
