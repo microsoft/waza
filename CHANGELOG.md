@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frontmatter, an existing eval file, and a scaffold file that cannot be
   written. A failed close or rollback stays unclassified. Error text and exit
   codes are unchanged (#1635).
+- `waza grade` failures print a setup-problem or GitHub Copilot line with a fix
+  hint: a missing or invalid spec, an unknown or disabled task, an unsupported
+  regrade mode, an invalid `--workspace`, an unreadable, invalid or unmatched
+  results file, and saved evidence that does not match (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
