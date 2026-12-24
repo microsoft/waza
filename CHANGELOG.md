@@ -69,6 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cover and what an error event still reveals (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
+- A `Release` workflow dispatch from `main` with `recover_extension_tag`
+  republishes the azd extension of an already published CLI release from the
+  tag's commit, without a new tag. Admission requires the published release
+  to be the newest stable CLI release, every CLI binary's source-sha asset to
+  match the tag's commit, and no `release.yml` push run for that commit to be
+  active
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Changed
 
