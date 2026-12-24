@@ -56,7 +56,10 @@ func publishedFaults(t *testing.T) map[string]faultEntry {
 }
 
 // Every code in taxonomies 1.0 through 1.3 has exactly one faults item, and
-// every published code is registered with the same fault, service and hint.
+// every registered code is published with the same fault, service and hint.
+// Taxonomy 1.3 stays open until the v0.43.0 cut, so its contract can publish
+// a code before the CLI layer that registers it; earlier codes must all be
+// registered.
 func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	published := publishedFaults(t)
 	var taxonomy []string
@@ -74,7 +77,11 @@ func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 		require.True(t, ok, "registered code %s is not published", spec.Code)
 		require.Equal(t, faultEntry{string(spec.Code), string(spec.Fault), spec.Service, spec.Hint}, f)
 	}
+	open := map[string]bool{}
+	for _, code := range taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		open[code] = true
+	}
 	for code := range published {
-		require.True(t, registered[code], "published code %s is not registered", code)
+		require.True(t, registered[code] || open[code], "published code %s is not registered", code)
 	}
 }
