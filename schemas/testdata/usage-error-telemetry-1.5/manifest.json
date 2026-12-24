@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "4c69622f3f0eabcc248e841a68174bc83afa62f7f796006f9d7a3e9e95d8cdb7"
+      "sha256": "0e450f356d981cd388d2f4d7cccd0ed28ba1e5851d8455cbc9049e7fe64269d5"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "250958cd2c30d18e08cffbd677169d75d1a14966bafd93f76da8e2aa35d43376"
+      "sha256": "3948c48f97c37035949a5258f0655f79596b5b083361aac911222fabcfe020bf"
     }
   ],
   "fixtures": [
@@ -80,71 +80,6 @@
       "sha256": "54b0d3fb2c6d1fd2483ca77823519602c31e171a18aff2846be9edf6bff5e45b"
     },
     {
-      "path": "invalid-mismatch-grade-evidence-invalid.json",
-      "expected": "invalid",
-      "sha256": "f17b280f55ad018e2b1abfae8c75f77d4d03ddc40ee6331bcc3b228c141a32de"
-    },
-    {
-      "path": "invalid-mismatch-grade-judge-provider-failed.json",
-      "expected": "invalid",
-      "sha256": "9cc82a85007b339efb19af503dc6a215d56c8c341cd3f7670c8f98dba812fba8"
-    },
-    {
-      "path": "invalid-mismatch-grade-judge-session-create-failed.json",
-      "expected": "invalid",
-      "sha256": "576adb0ce86a9d6e841e253f02614ff45c07784cee885cd003fd1737d820261a"
-    },
-    {
-      "path": "invalid-mismatch-grade-judge-session-send-failed.json",
-      "expected": "invalid",
-      "sha256": "bd7aa18eaead87bdcc6d89b2d5fc885489a144fc55346b893a6759d9735f4af1"
-    },
-    {
-      "path": "invalid-mismatch-grade-judge-start-failed.json",
-      "expected": "invalid",
-      "sha256": "9c8b81e5dde23fc75a46c9a21b2b43e5e5f5a646087fdba5c4a837b11ceb09e0"
-    },
-    {
-      "path": "invalid-mismatch-grade-results-invalid.json",
-      "expected": "invalid",
-      "sha256": "52f5078725852c76b7c2be7ed0930ad66d87ab448069d451791d95b4e660bb16"
-    },
-    {
-      "path": "invalid-mismatch-grade-results-no-matching-runs.json",
-      "expected": "invalid",
-      "sha256": "da64d055c6c015ea1867c9eeee894e2ba05ba0dceed53f38e01262af9d1e4967"
-    },
-    {
-      "path": "invalid-mismatch-grade-results-unreadable.json",
-      "expected": "invalid",
-      "sha256": "c346b4f8745c910fded3dde54fb8a9cf36d282d14789d94f5048544855650816"
-    },
-    {
-      "path": "invalid-mismatch-grade-spec-invalid.json",
-      "expected": "invalid",
-      "sha256": "b93688e8eaa57fd1a147c31845e79ba47157d4503748f8974feb042e6d28fd7d"
-    },
-    {
-      "path": "invalid-mismatch-grade-spec-not-found.json",
-      "expected": "invalid",
-      "sha256": "8673d4a97fff16f26b3af7f32158fd5adf6505b1f5e07bf37a056687d9a97c4e"
-    },
-    {
-      "path": "invalid-mismatch-grade-task-unavailable.json",
-      "expected": "invalid",
-      "sha256": "c9cd075ce60f375100487d70d19a1dd7536eb34e11f8724f8088c8cb5a2ebe67"
-    },
-    {
-      "path": "invalid-mismatch-grade-unsupported-mode.json",
-      "expected": "invalid",
-      "sha256": "a022943a8e30b3b668a6dea643ef82aabee6d2a36dd9618da1dd45dca0865cc0"
-    },
-    {
-      "path": "invalid-mismatch-grade-workspace-invalid.json",
-      "expected": "invalid",
-      "sha256": "3663e032d7badb46a6288815f79089cbb58a548f2558bdf9c91e4c04ca599223"
-    },
-    {
       "path": "invalid-mismatch-new-eval-invalid-options.json",
       "expected": "invalid",
       "sha256": "3bcc38fca3dc0c6c8b8032a34870c996e5d7dbb25e359140c85d8c84d2656e1e"
@@ -188,6 +123,11 @@
       "path": "invalid-mismatch-run-discovery-empty.json",
       "expected": "invalid",
       "sha256": "f8152b6c90d65f46221bc89af20d51abb9cd5aebcec40385208255e5d4e69c56"
+    },
+    {
+      "path": "invalid-mismatch-run-discovery-incomplete.json",
+      "expected": "invalid",
+      "sha256": "e8bc1d73a7b2c938207b36b55a27e4dbd070258a4bf9091310fe817f5baef425"
     },
     {
       "path": "invalid-mismatch-run-duplicate-model.json",
@@ -300,71 +240,6 @@
       "sha256": "619e943b7e1ff3f6c8715439bed46b8b19d0178505ea7c505e9e868dbe578b06"
     },
     {
-      "path": "valid-grade-evidence-invalid.json",
-      "expected": "valid",
-      "sha256": "e53f87eeb4bd064aba52def313afcafe3d053374ff398be73307aec693647db1"
-    },
-    {
-      "path": "valid-grade-judge-provider-failed.json",
-      "expected": "valid",
-      "sha256": "c41afd35a940a6a0f9781c82c191f095c80c1ea60d430a047fc7daf193e43b5f"
-    },
-    {
-      "path": "valid-grade-judge-session-create-failed.json",
-      "expected": "valid",
-      "sha256": "bb2f1152ce816263cf6566c167da1c280b38cbbe458133349d59c6cdc212b70c"
-    },
-    {
-      "path": "valid-grade-judge-session-send-failed.json",
-      "expected": "valid",
-      "sha256": "5e469477be87eaf2301aa36c24617a98affd9b55a2e71c043cfbc01559b3ba31"
-    },
-    {
-      "path": "valid-grade-judge-start-failed.json",
-      "expected": "valid",
-      "sha256": "1a6a9abdb539641c8fe29043d66784fa5c27e9d0818ee812a4531e31d9f8735a"
-    },
-    {
-      "path": "valid-grade-results-invalid.json",
-      "expected": "valid",
-      "sha256": "f2fea4c87b7c44787c960b67a7088efbe585743883b568782ba975f16576dded"
-    },
-    {
-      "path": "valid-grade-results-no-matching-runs.json",
-      "expected": "valid",
-      "sha256": "4577908d79cfd69922840a0d31c021b55961f3046ce7b14aed62dc6bcda717ad"
-    },
-    {
-      "path": "valid-grade-results-unreadable.json",
-      "expected": "valid",
-      "sha256": "1feeb3a93217324af8f999d13620da3b0ab4dd7163d24349d9e5dbbebf8c98de"
-    },
-    {
-      "path": "valid-grade-spec-invalid.json",
-      "expected": "valid",
-      "sha256": "b6506d30e5be4bea0566358f4d4c689de02acfbbf9cc5e6283e0ceb1c0cdae92"
-    },
-    {
-      "path": "valid-grade-spec-not-found.json",
-      "expected": "valid",
-      "sha256": "118c50735bc63b5bcc6127f2a73b3039a24a277f8085e96bb7c458667f3174f1"
-    },
-    {
-      "path": "valid-grade-task-unavailable.json",
-      "expected": "valid",
-      "sha256": "ef77f2d7c2da4426601f3a7a96e930c20e4de3ef7bb1edc2cc41f367f5ee3a01"
-    },
-    {
-      "path": "valid-grade-unsupported-mode.json",
-      "expected": "valid",
-      "sha256": "37e314031ff5be87fac98bd17ebb648a34f7a0dd953a6370bb8049d5aa5c512f"
-    },
-    {
-      "path": "valid-grade-workspace-invalid.json",
-      "expected": "valid",
-      "sha256": "36691acfa1b8143acc7cb8bd0255c6296e14d6c1651cec900b264319830bb40e"
-    },
-    {
       "path": "valid-new-eval-invalid-options.json",
       "expected": "valid",
       "sha256": "0de30ac16ec3c875b3264e5df570686362d4c3e62f0a1b332a6a4177dc52669c"
@@ -408,6 +283,11 @@
       "path": "valid-run-discovery-empty.json",
       "expected": "valid",
       "sha256": "ec03f48f7e1fd57ed3990258801bd153ac221e136505f57375df1b6f4287c264"
+    },
+    {
+      "path": "valid-run-discovery-incomplete.json",
+      "expected": "valid",
+      "sha256": "d52bcffb3dc6dafe48514d845f3522ccb06ee2b5de479994f45afbd3c44c8e4d"
     },
     {
       "path": "valid-run-duplicate-model.json",

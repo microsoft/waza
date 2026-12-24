@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/microsoft/waza/schemas"
@@ -27,73 +28,103 @@ var taxonomy13PendingSources = map[string]string{
 	"run_duplicate_model":                 "#1636",
 	"run_invalid_options":                 "#1636",
 	"run_discovery_empty":                 "#1636",
+	"run_discovery_incomplete":            "#1636",
 	"run_workspace_no_eval":               "#1636",
 	"run_output_write_failed":             "#1636",
 	"run_skill_not_found":                 "#1636",
-	"cli_unknown_command":                 "#1633",
-	"cli_unknown_flag":                    "#1633",
-	"cli_invalid_flag_value":              "#1633",
-	"cli_invalid_arguments":               "#1633",
 	"cli_missing_required_flag":           "#1633",
 	"cli_invalid_flag_combination":        "#1633",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
-	"grade_spec_not_found":                "#1635",
-	"grade_spec_invalid":                  "#1635",
-	"grade_task_unavailable":              "#1635",
-	"grade_unsupported_mode":              "#1635",
-	"grade_workspace_invalid":             "#1635",
-	"grade_results_unreadable":            "#1635",
-	"grade_results_invalid":               "#1635",
-	"grade_results_no_matching_runs":      "#1635",
-	"grade_evidence_invalid":              "#1635",
-	"grade_judge_provider_failed":         "#1635",
-	"grade_judge_start_failed":            "#1635",
-	"grade_judge_session_create_failed":   "#1635",
-	"grade_judge_session_send_failed":     "#1635",
 	"new_eval_invalid_options":            "#1635",
 	"new_eval_skill_unavailable":          "#1635",
 	"new_eval_skill_invalid":              "#1635",
-	"new_eval_output_exists":              "#1635",
 	"new_eval_output_write_failed":        "#1635",
 }
 
-// sourceExternalQualifiers are packages outside this module that a source may
-// name.
-var sourceExternalQualifiers = map[string]bool{
-	"context": true, "exec": true, "filepath": true, "fs": true, "os": true, "pflag": true,
+// taxonomy13ProseSources lists the codes whose source describes a mechanism
+// rather than naming a Go identifier, with the reason. Every other source must
+// name at least one identifier.
+var taxonomy13ProseSources = map[string]string{
+	"cli_unknown_command": "a dispatch condition across Cobra lookup paths, not one Go identifier",
+}
+
+// sourceExternalSymbols are the identifiers outside this module that a source
+// may name. A source naming any other symbol of these packages fails.
+var sourceExternalSymbols = map[string]bool{
+	"exec.ErrNotFound": true, "exec.ExitError": true, "filepath.ErrBadPattern": true,
+	"fs.ErrExist": true, "fs.ErrNotExist": true, "fs.ErrPermission": true, "fs.PathError": true,
+	"pflag.InvalidSyntaxError": true, "pflag.InvalidValueError": true, "pflag.NotExistError": true,
+	"pflag.ValueRequiredError": true,
+}
+
+func externalQualifier(qualifier string) bool {
+	for symbol := range sourceExternalSymbols {
+		if strings.HasPrefix(symbol, qualifier+".") {
+			return true
+		}
+	}
+	return false
 }
 
 var (
 	qualifiedSourceIdent   = regexp.MustCompile(`(\*?)\b([a-z]\w*)\.([A-Z]\w*)`)
+	compositeFieldIdent    = regexp.MustCompile(`\b([a-z]\w*)\.[A-Z]\w*\{\w+:\s*([A-Z]\w*)\}`)
+	methodSourceIdent      = regexp.MustCompile(`(?:^|[^.\w*])([A-Z]\w*)\.([A-Z]\w*)`)
 	unqualifiedSourceIdent = regexp.MustCompile(`(\*?)\b([a-z]\w*[A-Z]\w*)\b|(\*)\b([A-Z]\w*)\b`)
 )
 
+// sourceIdent is one Go identifier a source names. recv names the type of a
+// method reference; pointer marks a *Type reference.
 type sourceIdent struct {
-	pointer         bool
-	qualifier, name string
+	pointer               bool
+	qualifier, recv, name string
+}
+
+func (id sourceIdent) String() string {
+	name := id.name
+	if id.recv != "" {
+		name = id.recv + "." + name
+	}
+	if id.qualifier != "" {
+		name = id.qualifier + "." + name
+	}
+	if id.pointer {
+		name = "*" + name
+	}
+	return name
 }
 
 // sourceIdents returns the Go identifiers a source value names: qualified
-// pkg.Name references, unqualified camelCase names and unqualified *Type
+// pkg.Name references, the constant in a pkg.Type{Field: Const} literal,
+// Type.Method references, unqualified camelCase names and unqualified *Type
 // references. A leading * names a type.
 func sourceIdents(value string) []sourceIdent {
 	var idents []sourceIdent
-	for _, m := range qualifiedSourceIdent.FindAllStringSubmatch(value, -1) {
-		idents = append(idents, sourceIdent{m[1] == "*", m[2], m[3]})
+	for _, m := range compositeFieldIdent.FindAllStringSubmatch(value, -1) {
+		idents = append(idents, sourceIdent{qualifier: m[1], name: m[2]})
 	}
-	for _, m := range unqualifiedSourceIdent.FindAllStringSubmatch(qualifiedSourceIdent.ReplaceAllString(value, ""), -1) {
+	for _, m := range qualifiedSourceIdent.FindAllStringSubmatch(value, -1) {
+		idents = append(idents, sourceIdent{pointer: m[1] == "*", qualifier: m[2], name: m[3]})
+	}
+	for _, m := range methodSourceIdent.FindAllStringSubmatch(value, -1) {
+		idents = append(idents, sourceIdent{recv: m[1], name: m[2]})
+	}
+	rest := methodSourceIdent.ReplaceAllString(qualifiedSourceIdent.ReplaceAllString(value, ""), "")
+	for _, m := range unqualifiedSourceIdent.FindAllStringSubmatch(rest, -1) {
 		if m[4] != "" {
-			idents = append(idents, sourceIdent{true, "", m[4]})
+			idents = append(idents, sourceIdent{pointer: true, name: m[4]})
 			continue
 		}
-		idents = append(idents, sourceIdent{m[1] == "*", "", m[2]})
+		idents = append(idents, sourceIdent{pointer: m[1] == "*", name: m[2]})
 	}
 	return idents
 }
 
-// Every implemented taxonomy 1.3 code names a source its package declares, so
-// the contract cannot describe a boundary the CLI does not have.
+// Every taxonomy 1.3 source names identifiers its package declares, so the
+// contract cannot describe a boundary the CLI does not have. A code whose CLI
+// change has not landed is listed in taxonomy13PendingSources, and stays
+// listed only while its source still names an undeclared identifier.
 func TestUsageErrorTaxonomy13SourcesNameDeclaredIdentifiers(t *testing.T) {
 	var doc struct {
 		Entries []struct {
@@ -104,34 +135,77 @@ func TestUsageErrorTaxonomy13SourcesNameDeclaredIdentifiers(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(schemas.UsageErrorTelemetryTaxonomy13JSON), &doc))
 	packages := modulePackages(t)
 	codes := map[string]bool{}
-	checked := 0
 	for _, e := range doc.Entries {
 		codes[e.ErrorCode] = true
-		if _, pending := taxonomy13PendingSources[e.ErrorCode]; pending {
-			continue
-		}
 		own, ok := strings.CutPrefix(e.Source.Package, "github.com/microsoft/waza/")
 		require.True(t, ok, "%s names a package in this module", e.ErrorCode)
 		idents := sourceIdents(e.Source.Value)
-		require.NotEmpty(t, idents, "%s names an identifier", e.ErrorCode)
-		for _, id := range idents {
-			if sourceExternalQualifiers[id.qualifier] {
-				continue
-			}
-			dirs := []string{filepath.Join("..", filepath.FromSlash(own))}
-			if id.qualifier != "" {
-				dirs = packages[id.qualifier]
-				require.NotEmpty(t, dirs, "%s names package %s", e.ErrorCode, id.qualifier)
-			}
-			require.True(t, declaresIdent(t, dirs, id), "%s names %s%s, which its package does not declare",
-				e.ErrorCode, map[bool]string{true: "*"}[id.pointer], strings.TrimPrefix(id.qualifier+"."+id.name, "."))
+		if reason, prose := taxonomy13ProseSources[e.ErrorCode]; prose {
+			assert.Empty(t, idents, "%s names an identifier; remove it from taxonomy13ProseSources (%s)", e.ErrorCode, reason)
+			continue
 		}
-		checked++
+		if !assert.NotEmpty(t, idents, "%s source names no Go identifier", e.ErrorCode) {
+			continue
+		}
+		var missing []string
+		for _, id := range idents {
+			if !sourceIdentDeclared(t, packages, own, id) {
+				missing = append(missing, id.String())
+			}
+		}
+		if issue, pending := taxonomy13PendingSources[e.ErrorCode]; pending {
+			assert.NotEmpty(t, missing, "%s names only declared identifiers; remove it from taxonomy13PendingSources (%s)", e.ErrorCode, issue)
+			continue
+		}
+		assert.Empty(t, missing, "%s names identifiers its package does not declare", e.ErrorCode)
 	}
-	require.Positive(t, checked)
 	for code := range taxonomy13PendingSources {
 		require.True(t, codes[code], "pending source %s is a taxonomy 1.3 code", code)
 	}
+	for code := range taxonomy13ProseSources {
+		require.True(t, codes[code], "prose source %s is a taxonomy 1.3 code", code)
+	}
+}
+
+// The resolver accepts every source form the taxonomy uses and rejects a
+// near miss of each, so the check above cannot pass vacuously.
+func TestUsageErrorTaxonomy13SourceResolver(t *testing.T) {
+	packages := modulePackages(t)
+	for value, want := range map[string]bool{
+		"*execution.CopilotFailure{Code: CodeSend}":    true,
+		"*execution.CopilotFailure{Code: CodeMissing}": false,
+		"*execution.CopilotFailure":                    true,
+		"*execution.CopilotFailureMissing":             false,
+		"*execution.CodeSend":                          false,
+		"CopilotEngine.Execute":                        true,
+		"CopilotEngine.ExecuteMissing":                 false,
+		"newCopilotFailure":                            false,
+		"copilotFailure":                               true,
+		"fs.ErrPermission under the file read":         true,
+		"fs.ErrPermissionDenied":                       false,
+		"*pflag.NotExistError":                         true,
+	} {
+		idents := sourceIdents(value)
+		require.NotEmpty(t, idents, value)
+		all := true
+		for _, id := range idents {
+			all = all && sourceIdentDeclared(t, packages, "internal/execution", id)
+		}
+		require.Equal(t, want, all, value)
+	}
+}
+
+func sourceIdentDeclared(t *testing.T, packages map[string][]string, own string, id sourceIdent) bool {
+	t.Helper()
+	if externalQualifier(id.qualifier) {
+		return sourceExternalSymbols[id.qualifier+"."+id.name]
+	}
+	dirs := []string{filepath.Join("..", filepath.FromSlash(own))}
+	if id.qualifier != "" {
+		dirs = packages[id.qualifier]
+		require.NotEmpty(t, dirs, "package %s exists", id.qualifier)
+	}
+	return declaresIdent(t, dirs, id)
 }
 
 // modulePackages maps each Go package name in this module to its directories.
@@ -165,21 +239,42 @@ func modulePackages(t *testing.T) map[string][]string {
 	return packages
 }
 
-// declaresIdent reports whether any of dirs declares id at package level; a
-// pointer reference must name a type.
+// declaresIdent reports whether any of dirs declares id at package level. A
+// pointer reference must name a type, and a method reference a method on recv.
 func declaresIdent(t *testing.T, dirs []string, id sourceIdent) bool {
 	t.Helper()
+	found := false
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		forEachGoFile(t, dir, func(file *ast.File) { found = found || fileDeclares(file, id) })
+	}
+	return found
+}
+
+// forEachGoFile parses each non-test Go file in dir.
+func forEachGoFile(t *testing.T, dir string, visit func(*ast.File)) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
 		require.NoError(t, err)
-		for _, entry := range entries {
-			name := entry.Name()
-			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-				continue
+		visit(file)
+	}
+}
+
+func fileDeclares(file *ast.File, id sourceIdent) bool {
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if !id.pointer && d.Name.Name == id.name && receiverName(d) == id.recv {
+				return true
 			}
-			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
-			require.NoError(t, err)
-			if fileDeclares(file, id) {
+		case *ast.GenDecl:
+			if id.recv == "" && genDeclDeclares(d, id) {
 				return true
 			}
 		}
@@ -187,29 +282,35 @@ func declaresIdent(t *testing.T, dirs []string, id sourceIdent) bool {
 	return false
 }
 
-func fileDeclares(file *ast.File, id sourceIdent) bool {
-	for _, decl := range file.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if !id.pointer && d.Recv == nil && d.Name.Name == id.name {
+func genDeclDeclares(d *ast.GenDecl, id sourceIdent) bool {
+	for _, spec := range d.Specs {
+		switch s := spec.(type) {
+		case *ast.TypeSpec:
+			if s.Name.Name == id.name {
 				return true
 			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
-				case *ast.TypeSpec:
-					if s.Name.Name == id.name {
-						return true
-					}
-				case *ast.ValueSpec:
-					for _, n := range s.Names {
-						if !id.pointer && n.Name == id.name {
-							return true
-						}
-					}
+		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				if !id.pointer && n.Name == id.name {
+					return true
 				}
 			}
 		}
 	}
 	return false
+}
+
+// receiverName returns the receiver type name of a method, or "" for a function.
+func receiverName(d *ast.FuncDecl) string {
+	if d.Recv == nil || len(d.Recv.List) == 0 {
+		return ""
+	}
+	typ := d.Recv.List[0].Type
+	if star, ok := typ.(*ast.StarExpr); ok {
+		typ = star.X
+	}
+	if ident, ok := typ.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return ""
 }

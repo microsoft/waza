@@ -272,12 +272,12 @@ in the taxonomy's `faults` list; neither is an event field.
 | `run_task_timed_out` | `execute` | `user` | A task exceeded its own `timeout_seconds` while the run was live |
 | `run_tool_policy_denied` | `execute` | `user` | A tool call denied by the agent's `tools:` allow-list |
 | `run_duplicate_model`, `run_invalid_options` | `input` | `user` | Repeated `--model` values, or conflicting or invalid run options |
-| `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
+| `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run, including a `--strict` run where no skill has one |
+| `run_discovery_incomplete` | `input` | `user` | `--discover --strict` found evals for some skills and rejected the skills without one |
 | `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
 | `run_skill_not_found` | `input` | `user` | A skill name argument that matches no skill |
 | `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
-| `grade_*` (13 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza grade` spec, task, mode, workspace, results and evidence inputs, and the evidence judge's typed Copilot provider, start, session-create and send failures |
 | `new_eval_*` (5 codes) | `input`, `execute` | `user` | `waza new eval` options, SKILL.md lookup or frontmatter, an existing eval directory and scaffold writes |
 
 It is the 1.4 command shape with `taxonomy_version: "1.3"`, and each code
