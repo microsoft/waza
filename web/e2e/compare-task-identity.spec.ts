@@ -22,9 +22,9 @@ async function compare(page: Page, a: ReturnType<typeof task>[], b: ReturnType<t
 
 test("same display name does not drop tasks or open a different trajectory", async ({ page }) => {
   const rows = await compare(page, [
-    task("alpha", "Solve", 0.1, "read_alpha"), task("beta", "Solve", 0.2, "read_beta"),
+    task("alpha", "Solve", 0.1, "read_alpha_a"), task("beta", "Solve", 0.2, "read_beta_a"),
   ], [
-    task("beta", "Solve", 0.8, "read_beta"), task("alpha", "Solve", 0.9, "read_alpha"),
+    task("beta", "Solve", 0.8, "read_beta_b"), task("alpha", "Solve", 0.9, "read_alpha_b"),
   ]);
   await expect(rows).toHaveCount(2);
   for (const [id, before, after] of [["alpha", "10%", "90%"], ["beta", "20%", "80%"]]) {
@@ -32,7 +32,11 @@ test("same display name does not drop tasks or open a different trajectory", asy
     await expect(row.locator("td").nth(3)).toHaveText(before);
     await expect(row.locator("td").nth(4)).toHaveText(after);
     await row.click();
-    await expect(page.getByText(`read_${id}`, { exact: true })).toBeVisible();
+    const other = id === "alpha" ? "beta" : "alpha";
+    for (const side of ["a", "b"]) {
+      await expect(page.getByText(`read_${id}_${side}`, { exact: true })).toBeVisible();
+      await expect(page.getByText(`read_${other}_${side}`, { exact: true })).toHaveCount(0);
+    }
   }
 });
 
