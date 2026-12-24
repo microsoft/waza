@@ -269,6 +269,10 @@ in the taxonomy's `faults` list; neither is an event field.
 | `run_discovery_empty`, `run_workspace_no_eval` | `input` | `user` | `--discover` or workspace detection found no eval to run |
 | `run_output_write_failed` | `execute` | `user` | A results or summary write denied or missing its output directory |
 | `run_skill_not_found` | `input` | `user` | A skill name argument that matches no skill |
+| `grade_*` (13 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza grade` spec, task, mode, workspace, results and evidence inputs, and the evidence judge's typed Copilot provider, start, session-create and send failures |
+| `quality_*` (8 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza quality` options and SKILL.md lookup or frontmatter, the judge's typed Copilot failures, and an unusable judge response |
+| `adversarial_*` (9 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza adversarial` options, spec, skill and output writes, and forwarded typed Copilot failures |
+| `new_eval_*` (5 codes) | `input`, `execute` | `user` | `waza new eval` options, SKILL.md lookup or frontmatter, an existing eval directory and scaffold writes |
 | `cli_unknown_command`, `cli_unknown_flag`, `cli_invalid_flag_value`, `cli_invalid_arguments`, `cli_missing_required_flag`, `cli_invalid_flag_combination` | `input` | `user` | Command-line parsing failures before a command runs, sent for the failing command (`root` for an unknown top-level command) with `outcome: setup_error` |
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 

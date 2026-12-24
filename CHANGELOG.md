@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
   no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
   CLI sends these codes yet (#1633, #1636).
+- Taxonomy 1.3 adds 35 codes for failures after `waza grade`, `waza quality`,
+  `waza adversarial` and `waza new eval` start, each tied to its command with
+  `outcome: runtime_error`, and nine new categories. No CLI sends these codes
+  yet (#1635).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
