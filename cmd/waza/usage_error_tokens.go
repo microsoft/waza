@@ -1,7 +1,7 @@
 package main
 
 import (
-	"strings"
+	"slices"
 
 	"github.com/microsoft/waza/cmd/waza/tokens"
 	"github.com/microsoft/waza/internal/execution"
@@ -14,7 +14,7 @@ func classifyTokensError(command string, err error) usagetelemetry.ErrorCode {
 	return classifySingleCause(err, func(err error) (usagetelemetry.ErrorCode, bool) {
 		switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifySingleCause.
 		case *tokens.CodedError:
-			if !strings.HasPrefix(string(node.Code), "tokens_") {
+			if !slices.Contains(tokensCodeCommands[node.Code], command) {
 				return usagetelemetry.NoErrorCode, true
 			}
 			return node.Code, true
@@ -35,4 +35,12 @@ var tokensCopilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.Erro
 	execution.CodeStart:    usagetelemetry.ErrorTokensCopilotStartFailed,
 	execution.CodeAuth:     usagetelemetry.ErrorTokensCopilotAuthFailed,
 	execution.CodeCreate:   usagetelemetry.ErrorTokensCopilotSessionCreateFailed,
+}
+
+// tokensCodeCommands lists the subcommands the taxonomy 1.3 contract admits
+// for each tokens code, so a code never classifies another subcommand.
+var tokensCodeCommands = map[usagetelemetry.ErrorCode][]string{
+	usagetelemetry.ErrorTokensInvalidOptions:    {"tokens count", "tokens check", "tokens compare", "tokens profile", "tokens suggest"},
+	usagetelemetry.ErrorTokensCompareNotGit:     {"tokens compare"},
+	usagetelemetry.ErrorTokensOutputWriteFailed: {"tokens count", "tokens check", "tokens compare", "tokens profile"},
 }

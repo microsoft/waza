@@ -97,6 +97,7 @@ func TestTokensErrorCodesCarryHints(t *testing.T) {
 	assert.EqualError(t, err, "not a git repository; compare command requires git")
 	requireTokensCode(t, "tokens compare", err, usagetelemetry.ErrorTokensCompareNotGit,
 		"Run inside a git repository, or use `waza tokens count` instead.")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", err, true), "a compare code never classifies count")
 }
 
 func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
