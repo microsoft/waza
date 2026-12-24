@@ -47,7 +47,7 @@
     {"taxonomy_version": "1.3", "error_code": "compare_policy_with_result_files", "error_stage": "input", "category": "command_options", "severity": "error", "classification": "expected_configuration", "source": {"kind": "sentinel", "value": "errAssessmentPositionalResults", "package": "github.com/microsoft/waza/cmd/waza", "boundary": "compare Args when release-policy, collection or assessment flags meet positional files"}, "coordinates": [{"event": "command_completed", "command": "compare", "surface": null, "outcome": "setup_error", "taxonomy_version": "1.3", "error_code": "compare_policy_with_result_files", "error_stage": "input", "classification": "expected_configuration"}]}
   ],
   "commands": {
-    "default": "One code maps to one coordinate, and codes are command-prefixed; category groups the same failure kind across commands.",
+    "default": "One code maps to one coordinate, and a command-specific code is prefixed with its command; category groups the same failure kind across commands. The cli_* codes are the only exception: they name no command and use the wildcard.",
     "family": "A code may list several subcommands of one command family when the same typed source raises it in each; every listed command shares one parent.",
     "wildcard": "Command \"*\" stands for every usage-telemetry 1.0 $defs/command value. The event carries the command that failed, which is root for an unknown top-level command, and each command forms its own group.",
     "outcome": "The outcome is the one the CLI's command outcome rule assigns: setup_error before the command is entered, runtime_error after."
