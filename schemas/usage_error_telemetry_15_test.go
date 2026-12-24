@@ -17,8 +17,8 @@ import (
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
 	usageError15SchemaSHA256   = "0901e5834beefb2deb9c37799b260338758f55a298e685ae99b4ab3e191e0510"
-	usageError13TaxonomySHA256 = "15d9264e2fd7f67cb2ce77bf6c2f56d1dbcae5d6d6e256938b882c7ca14fa731"
-	usageError15ManifestSHA256 = "165b20a899ff37c5a9758f8f0a9da2242330cd4a80295bd780d390cc583a7e4e"
+	usageError13TaxonomySHA256 = "50cb36f88833e85dd0138449460a8ba1996b0f6cd29af0d77c7060b270f1e3a0"
+	usageError15ManifestSHA256 = "b2c7f3c9e953f7fd002ea98f15ad4658945e5015916d3e9842a3e51427bd8a0f"
 )
 
 type taxonomy13 struct {
