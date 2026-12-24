@@ -275,3 +275,38 @@ func TestGradeMixedEvidenceAndLegacyPromptGraders(t *testing.T) {
 	require.Contains(t, validations, "legacy")
 	require.True(t, validations["legacy"].Passed)
 }
+
+func TestGradeMixedPromptGradersKeepRecordedRunError(t *testing.T) {
+	spec, results, original := savedEvidenceFixture(t)
+	source, err := os.ReadFile(spec)
+	require.NoError(t, err)
+	source = append(source, []byte(`  - name: legacy
+    type: prompt
+    config:
+      prompt: Check whether the answer says hello.
+`)...)
+	require.NoError(t, os.WriteFile(spec, source, 0600))
+	run := &original.TestOutcomes[0].Runs[0]
+	run.Status, run.ErrorMsg, run.FinalOutput = models.StatusError, "recorded actor failure", "partial"
+	original.TestOutcomes[0].Status = models.StatusError
+	data, err := json.Marshal(original)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(results, data, 0600))
+	injectGradeJudge(t, func(string) execution.AgentEngine {
+		t.Fatal("a legacy grader must not judge a run without a complete candidate output")
+		return nil
+	})
+	evidenceCalls := 0
+	output := filepath.Join(t.TempDir(), "graded.json")
+
+	err = runGradeWithJudge(t.Context(), io.Discard, io.Discard, spec, "task", results, filepath.Dir(spec), "", output, false, "",
+		successfulSavedEvidenceJudge(t, &evidenceCalls))
+	require.ErrorContains(t, err, "recorded execution errors remain")
+	require.Zero(t, evidenceCalls)
+	graded, err := models.LoadEvaluationOutcome(output)
+	require.NoError(t, err)
+	saved := graded.TestOutcomes[0].Runs[0]
+	require.Equal(t, models.StatusError, saved.Status)
+	require.Equal(t, "recorded actor failure", saved.ErrorMsg)
+	require.Empty(t, saved.Validations)
+}

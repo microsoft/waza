@@ -540,7 +540,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 			gradedRun.Evidence = updated
 		}
 	}
-	if !usesEvidence && (gradedRun.ErrorMsg != "" || gradedRun.Status == models.StatusError) {
+	if keepsRecordedError(spec.Graders, tc, &gradedRun, usesEvidence) {
 		gradedRun.Validations = map[string]models.GraderResults{}
 		gradedRun.Status = models.StatusError
 		gradedRun.RequirementExplanations = evidence.ExplainRegradedRequirements(spec, tc, &gradedRun)

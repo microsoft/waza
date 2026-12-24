@@ -559,7 +559,7 @@
     {
       "file": "cmd/waza/cmd_grade.go",
       "function": "gradeRunWithJudge",
-      "complexity": 38
+      "complexity": 36
     },
     {
       "file": "cmd/waza/cmd_grade.go",

@@ -165,6 +165,16 @@ func savedOutputPresent(run *models.RunResult) bool {
 	return run.ErrorMsg == "" && run.Status != models.StatusError
 }
 
+// keepsRecordedError reports whether a run that recorded an execution error
+// stays an error instead of being regraded. Legacy prompt graders need its
+// output as the candidate, even when mixed with evidence_context graders.
+func keepsRecordedError(configs []models.GraderConfig, task *models.TestCase, run *models.RunResult, usesEvidence bool) bool {
+	if savedOutputPresent(run) {
+		return false
+	}
+	return !usesEvidence || usesLegacyPromptJudge(configs, task)
+}
+
 // regradeUsageSnapshot omits regrade_usage when only legacy judging was
 // possible and no judge session ran; evidence regrades always report it.
 func regradeUsageSnapshot(scope *execution.UsageScope, evidenceRequested bool) *models.EvaluationUsage {
