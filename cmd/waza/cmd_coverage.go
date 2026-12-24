@@ -90,6 +90,9 @@ Use --path to add additional directories to scan for eval and skill files.`,
 			if len(args) > 0 {
 				root = args[0]
 			}
+			if !slices.Contains([]string{"text", "markdown", "json"}, outputFormat) {
+				return fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat)
+			}
 
 			report, err := buildCoverageReport(root, searchPaths)
 			if err != nil {
@@ -105,8 +108,6 @@ Use --path to add additional directories to scan for eval and skill files.`,
 				if err := renderCoverageJSON(cmd.OutOrStdout(), report); err != nil {
 					return err
 				}
-			default:
-				return fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat)
 			}
 			return nil
 		},

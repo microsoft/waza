@@ -326,6 +326,25 @@ func TestCheckCommand_WorkspaceByName(t *testing.T) {
 	assert.NotContains(t, result, "CHECK SUMMARY")
 }
 
+func TestCheckCommand_WorkspaceUnknownNameReportsLookupError(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills", "alpha")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	content := "---\nname: alpha\ndescription: \"A test skill description.\"\n---\n# Body\n"
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644))
+	t.Chdir(dir)
+
+	cmd := newCheckCommand()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"bogus"})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "bogus" not found`)
+	assert.NotContains(t, err.Error(), "no SKILL.md found")
+}
+
 func TestCheckCommand_ExplicitPathStillWorks(t *testing.T) {
 	// Backward compatibility: explicit path arg works as before
 	tmpDir := t.TempDir()
