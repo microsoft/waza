@@ -464,7 +464,7 @@
     {
       "file": "cmd/waza/cmd_adversarial.go",
       "function": "runAdversarial",
-      "complexity": 36
+      "complexity": 33
     },
     {
       "file": "cmd/waza/cmd_assure.go",

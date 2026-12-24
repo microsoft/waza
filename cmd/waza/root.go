@@ -199,6 +199,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return classifyQualityError(err)
 	case command == "grade":
 		return classifyGradeError(err)
+	case command == "adversarial":
+		return classifyAdversarialError(err)
 	case command == "new eval":
 		return classifyNewEvalError(err)
 	case command == "check":

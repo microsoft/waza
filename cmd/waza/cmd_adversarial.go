@@ -118,7 +118,7 @@ func resolveAdversarialConfig(opts *adversarialOptions) (*models.AdversarialConf
 	if opts.specPath != "" {
 		spec, err := models.LoadEvalSpec(opts.specPath)
 		if err != nil {
-			return nil, nil, fmt.Errorf("load --spec: %w", err)
+			return nil, nil, &adversarialSpecLoadError{path: opts.specPath, err: fmt.Errorf("load --spec: %w", err)}
 		}
 		loadedSpec = spec
 		if spec.Adversarial != nil {
@@ -147,7 +147,7 @@ func resolveAdversarialConfig(opts *adversarialOptions) (*models.AdversarialConf
 	}
 
 	if err := cfg.Validate(); err != nil {
-		return nil, loadedSpec, err
+		return nil, loadedSpec, withSentinel(errAdversarialConfigInvalid, err)
 	}
 
 	// Reject unknown pack names early so users get a clean message instead
@@ -158,7 +158,7 @@ func resolveAdversarialConfig(opts *adversarialOptions) (*models.AdversarialConf
 	}
 	for _, p := range cfg.Packs {
 		if !known[p] {
-			return nil, loadedSpec, fmt.Errorf("unknown adversarial pack %q (known packs: %s)", p, strings.Join(adversarial.ListPacks(), ", "))
+			return nil, loadedSpec, withSentinel(errAdversarialConfigInvalid, fmt.Errorf("unknown adversarial pack %q (known packs: %s)", p, strings.Join(adversarial.ListPacks(), ", ")))
 		}
 	}
 
@@ -186,17 +186,13 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	}
 
 	skillName := strings.TrimSpace(opts.skill)
-	engineName := strings.TrimSpace(opts.engine)
-	if engineName == "" {
-		if skillName == "" {
-			engineName = "mock"
-		} else {
-			engineName = "copilot-sdk"
-		}
+	engineName, err := adversarialEngine(skillName, strings.TrimSpace(opts.engine))
+	if err != nil {
+		return &ExitCodeError{Code: AdversarialExitConfig, Err: err}
 	}
 	if skillName == "" {
 		if engineName != "mock" {
-			return &ExitCodeError{Code: AdversarialExitConfig, Err: errors.New("adversarial requires --skill with a declared skill name; use --engine mock for harness-only checks")}
+			return &ExitCodeError{Code: AdversarialExitConfig, Err: withSentinel(errAdversarialSkillUnavailable, errors.New("adversarial requires --skill with a declared skill name; use --engine mock for harness-only checks"))}
 		}
 		// Use a deterministic placeholder for mock runs so the synthesized
 		// spec validates without forcing the caller to pick one.
@@ -206,14 +202,8 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 	var skillPaths []string
 	if strings.TrimSpace(opts.skill) != "" {
 		// Resolve against the caller's workspace before the synthesized spec moves.
-		ws, resolveErr := resolveWorkspace(nil)
-		if resolveErr == nil {
-			var selected *workspace.SkillInfo
-			selected, resolveErr = workspace.FindSkill(ws, skillName)
-			if resolveErr == nil {
-				skillPaths = []string{selected.Dir}
-			}
-		}
+		var resolveErr error
+		skillPaths, resolveErr = findAdversarialSkill(skillName)
 		if resolveErr != nil && engineName != "mock" {
 			return &ExitCodeError{Code: AdversarialExitConfig, Err: fmt.Errorf("resolve adversarial skill %q: %w", skillName, resolveErr)}
 		}
@@ -221,7 +211,8 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 
 	// Materialize packs.
 	artifactsRoot := strings.TrimSpace(opts.artifactsDirOut)
-	keepDir := opts.keepArtifacts || artifactsRoot != ""
+	chosenArtifacts := artifactsRoot != ""
+	keepDir := opts.keepArtifacts || chosenArtifacts
 	if artifactsRoot == "" {
 		dir, err := os.MkdirTemp("", "waza-adversarial-*")
 		if err != nil {
@@ -235,7 +226,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 		}
 		artifactsRoot = absoluteRoot
 		if err := os.MkdirAll(artifactsRoot, 0o755); err != nil {
-			return fmt.Errorf("create artifacts dir: %w", err)
+			return &adversarialOutputError{err: fmt.Errorf("create artifacts dir: %w", err)}
 		}
 	}
 	if !keepDir {
@@ -250,11 +241,11 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 		}
 		packRoot, err := pack.Extract(artifactsRoot)
 		if err != nil {
-			return fmt.Errorf("extract pack %q: %w", name, err)
+			return artifactsWriteError(chosenArtifacts, fmt.Errorf("extract pack %q: %w", name, err))
 		}
 		fixturesDir := filepath.Join(packRoot, "fixtures")
 		if err := injectContextDir(packRoot, fixturesDir); err != nil {
-			return fmt.Errorf("inject context_dir for pack %q: %w", name, err)
+			return artifactsWriteError(chosenArtifacts, fmt.Errorf("inject context_dir for pack %q: %w", name, err))
 		}
 		for _, t := range pack.Manifest.Tasks {
 			rel, err := filepath.Rel(artifactsRoot, filepath.Join(packRoot, filepath.FromSlash(t)))
@@ -309,7 +300,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 		return fmt.Errorf("marshal synthesized eval spec: %w", err)
 	}
 	if err := os.WriteFile(specPath, specBytes, 0o644); err != nil {
-		return fmt.Errorf("write synthesized eval spec: %w", err)
+		return artifactsWriteError(chosenArtifacts, fmt.Errorf("write synthesized eval spec: %w", err))
 	}
 
 	if opts.verbose {
@@ -372,6 +363,35 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe, Verdict: true}
 	}
 	return nil
+}
+
+// adversarialEngine defaults to copilot-sdk for a named skill and to mock
+// otherwise, and rejects any other engine.
+func adversarialEngine(skillName, engineName string) (string, error) {
+	switch {
+	case engineName == "mock" || engineName == "copilot-sdk":
+		return engineName, nil
+	case engineName != "":
+		return "", withSentinel(errAdversarialConfigInvalid, fmt.Errorf("unknown adversarial engine %q: use mock or copilot-sdk", engineName))
+	case skillName == "":
+		return "mock", nil
+	}
+	return "copilot-sdk", nil
+}
+
+// findAdversarialSkill resolves the named skill in the caller's workspace.
+// Only a failed lookup is the user's missing skill; failing to detect the
+// workspace itself stays unclassified.
+func findAdversarialSkill(name string) ([]string, error) {
+	ws, err := resolveWorkspace(nil)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := workspace.FindSkill(ws, name)
+	if err != nil {
+		return nil, withSentinel(errAdversarialSkillUnavailable, err)
+	}
+	return []string{selected.Dir}, nil
 }
 
 // printAdversarialPacks renders the catalog without loading the run pipeline.
