@@ -96,6 +96,14 @@ repository, and are never sent as telemetry fields.
 | `grade_task_unavailable` | user | Select an enabled task ID from the eval, or add an enabled task. |
 | `grade_unsupported_mode` | user | Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`. |
 | `grade_workspace_invalid` | user | Point `--workspace` at the preserved workspace directory from the original run. |
+| `quality_invalid_options` | user | Use `--format table` or `--format json`, and omit `--rubric`, which is reserved. |
+| `quality_judge_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `quality_judge_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `quality_judge_response_invalid` | external (GitHub Copilot) | Retry, or choose another judge model with `--model`. |
+| `quality_judge_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `quality_judge_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `quality_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
+| `quality_skill_unavailable` | user | Pass an existing SKILL.md, or a skill directory that contains one. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
@@ -111,5 +119,9 @@ cannot be written. The thirteen `grade_*` codes classify `waza grade` input
 failures (the spec, task, mode, `--workspace`, results file and saved
 evidence) and failures of the evidence judge's own Copilot session. A judge
 failure that also involves cleanup, a policy denial, cancellation or a
-deadline stays unclassified. Other taxonomy 1.3 codes are listed here once the
-CLI reports them.
+deadline stays unclassified. The eight `quality_*` codes classify `waza
+quality` failures: invalid flags, a missing or invalid SKILL.md, the judge's
+Copilot provider, start, authentication and session failures, and a judge
+answer that is empty or not valid JSON. A rubric validation issue prints a
+warning, the command still succeeds, and no code is recorded. Other taxonomy
+1.3 codes are listed here once the CLI reports them.

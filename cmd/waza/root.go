@@ -195,6 +195,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorIsolationInvalidInput
 	case command == "run":
 		return classifyRunError(err)
+	case command == "quality":
+		return classifyQualityError(err)
 	case command == "grade":
 		return classifyGradeError(err)
 	case command == "new eval":

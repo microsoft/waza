@@ -1,6 +1,9 @@
 package main
 
-import "github.com/microsoft/waza/internal/usagetelemetry"
+import (
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/usagetelemetry"
+)
 
 // codedError marks a failure that its producer proved to be one typed cause.
 // It never changes the error text or what the error wraps.
@@ -69,4 +72,13 @@ func classifyErrorTree(err error, node errorNodeClassifier) usagetelemetry.Error
 		}
 	}
 	return usagetelemetry.NoErrorCode
+}
+
+// copilotFailureNode admits a typed Copilot failure through a per-command
+// table; a diagnostic code missing from the table stays unclassified.
+func copilotFailureNode(err error, codes map[execution.DiagnosticCode]usagetelemetry.ErrorCode) (usagetelemetry.ErrorCode, bool) {
+	if failure, ok := err.(*execution.CopilotFailure); ok { //nolint:errorlint // Exact per-node inspection.
+		return codes[failure.Code], true
+	}
+	return usagetelemetry.NoErrorCode, false
 }

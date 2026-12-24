@@ -39,12 +39,12 @@ func LoadSkill(skillPath string) (*SkillInput, error) {
 
 	content, err := os.ReadFile(skillFile)
 	if err != nil {
-		return nil, fmt.Errorf("reading SKILL.md: %w", err)
+		return nil, &SkillError{Err: fmt.Errorf("reading SKILL.md: %w", err)}
 	}
 
 	var sk skill.Skill
 	if err := sk.UnmarshalTextWithoutTokenCount(content); err != nil {
-		return nil, fmt.Errorf("parsing SKILL.md: %w", err)
+		return nil, &SkillError{Invalid: true, Err: fmt.Errorf("parsing SKILL.md: %w", err)}
 	}
 	return &SkillInput{Path: skillFile, Content: content}, nil
 }
@@ -87,7 +87,7 @@ func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillI
 		return nil, fmt.Errorf("judge execution: %w", err)
 	}
 	if resp == nil {
-		return nil, errors.New("empty engine response from judge")
+		return nil, &JudgeResponseError{Err: errors.New("empty engine response from judge")}
 	}
 	if err := resp.Failure(); err != nil {
 		return nil, fmt.Errorf("judge execution: %w", err)
@@ -95,12 +95,12 @@ func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillI
 
 	judgeResp, err := ParseJudgeResponse(resp.FinalOutput)
 	if err != nil {
-		return nil, fmt.Errorf("parsing judge response: %w", err)
+		return nil, &JudgeResponseError{Err: fmt.Errorf("parsing judge response: %w", err)}
 	}
 
 	issues := ValidateJudgeResponse(judgeResp, rubric)
 	if len(issues) > 0 {
-		return judgeResp, fmt.Errorf("judge response validation: %s", strings.Join(issues, "; "))
+		return judgeResp, &JudgeResponseError{Err: fmt.Errorf("judge response validation: %s", strings.Join(issues, "; "))}
 	}
 
 	return judgeResp, nil
@@ -181,10 +181,11 @@ func extractJSON(raw string) string {
 	return trimmed[start : end+1]
 }
 
-// resolveSkillFile resolves a path to a SKILL.md file.
+// resolveSkillFile resolves a path to a SKILL.md file. Every failure except
+// an unavailable working directory is a SkillError.
 func resolveSkillFile(input string) (string, error) {
 	if strings.TrimSpace(input) == "" {
-		return "", errors.New("skill path is required")
+		return "", &SkillError{Err: errors.New("skill path is required")}
 	}
 
 	resolved := input
@@ -199,9 +200,9 @@ func resolveSkillFile(input string) (string, error) {
 	info, err := os.Stat(resolved)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("skill path does not exist: %s", input)
+			return "", &SkillError{Err: fmt.Errorf("skill path does not exist: %s", input)}
 		}
-		return "", fmt.Errorf("checking skill path: %w", err)
+		return "", &SkillError{Err: fmt.Errorf("checking skill path: %w", err)}
 	}
 
 	if info.IsDir() {
@@ -209,13 +210,13 @@ func resolveSkillFile(input string) (string, error) {
 	}
 
 	if filepath.Base(resolved) != "SKILL.md" {
-		return "", fmt.Errorf("expected SKILL.md or skill directory, got %s", input)
+		return "", &SkillError{Err: fmt.Errorf("expected SKILL.md or skill directory, got %s", input)}
 	}
 	if _, err := os.Stat(resolved); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("no SKILL.md found in %s", input)
+			return "", &SkillError{Err: fmt.Errorf("no SKILL.md found in %s", input)}
 		}
-		return "", fmt.Errorf("checking SKILL.md: %w", err)
+		return "", &SkillError{Err: fmt.Errorf("checking SKILL.md: %w", err)}
 	}
 	return resolved, nil
 }
