@@ -3,13 +3,13 @@ package artifactmanifest
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/microsoft/waza/internal/randname"
 	"github.com/microsoft/waza/internal/rootedfile"
 )
 
@@ -121,7 +121,7 @@ func (l *Local) createObject(ctx context.Context, key string, data []byte) (bool
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	name := ".pending-" + rand.Text()
+	name := ".pending-" + randname.Text()
 	openStage := l.openStage
 	if openStage == nil {
 		openStage = func(name string) (stageFile, error) {
