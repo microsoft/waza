@@ -288,6 +288,12 @@ func findConfigFile(dir string) (string, []byte, error) {
 		if err == nil {
 			return p, data, nil
 		}
+		if errors.Is(err, os.ErrNotExist) {
+			// A dangling symlink is present but unreadable; don't skip it.
+			if _, lstatErr := os.Lstat(p); lstatErr == nil {
+				err = errNotRegularFile
+			}
+		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", nil, fmt.Errorf("reading %q: %w", p, err)
 		}
