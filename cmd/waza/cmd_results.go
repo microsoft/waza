@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/storage"
 	"github.com/spf13/cobra"
 )
@@ -58,9 +57,9 @@ Examples:
 			if format != "table" && format != "json" {
 				return fmt.Errorf("invalid format %q: expected table or json", format)
 			}
-			cfg, err := projectconfig.Load(".")
-			if err != nil || cfg == nil {
-				cfg = projectconfig.New()
+			cfg, err := loadProjectConfig(".")
+			if err != nil {
+				return err
 			}
 
 			if cfg.Storage.Provider == "" || !cfg.Storage.Enabled {
@@ -165,9 +164,9 @@ Examples:
 			if format != "table" && format != "json" {
 				return fmt.Errorf("invalid format %q: expected table or json", format)
 			}
-			cfg, err := projectconfig.Load(".")
-			if err != nil || cfg == nil {
-				cfg = projectconfig.New()
+			cfg, err := loadProjectConfig(".")
+			if err != nil {
+				return err
 			}
 
 			if cfg.Storage.Provider == "" || !cfg.Storage.Enabled {

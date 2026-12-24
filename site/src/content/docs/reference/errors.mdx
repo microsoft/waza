@@ -1,0 +1,90 @@
+---
+title: Troubleshooting errors
+description: What the fault line after a waza error means, how to read errors as JSON, and every classified error code with its fix.
+---
+
+When a waza command fails, it prints the error message and then one line that
+says whose problem the failure is and what to do next. Exit codes are unchanged.
+
+## Fault classes
+
+| Fault | Meaning | Line printed after the message |
+|---|---|---|
+| `user` | A file, flag, argument, environment variable or config value you control. | `waza: setup problem (<code>), not a waza bug. <hint>` |
+| `external` | An outside service, such as authentication, network, the model provider or rate limits. | `waza: <service> failure (<code>), not a waza bug. <hint>` |
+| `waza` | A defect in waza. | `waza: this looks like a waza bug (<code>). <hint> Report it at https://github.com/microsoft/waza/issues/new` |
+| command line | An unknown command, flag, flag value, argument or help topic, found before the command runs. It counts as `user`. | `waza: command-line problem, not a waza bug. Check the command, its arguments and its flags with waza help <command>.` |
+| unclassified | waza has no code for this failure yet. It counts as `waza`. | `waza: this error is not classified yet, so it counts as a possible waza bug. If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new` |
+
+No fault line is printed for a completed negative verdict (failed tests, a
+`waza gate` regression or golden failure, an unsafe `waza adversarial` outcome,
+files over their token limits, or a `waza replay` divergence), for a
+cancellation or deadline, or for the
+`waza runner` protocol commands, whose stderr is part of the runner contract.
+Hints are fixed sentences and never repeat paths, secrets or values from your
+command.
+
+## JSON errors
+
+Set `WAZA_ERROR_FORMAT=json` to replace the message and fault line with one JSON
+object on stderr, described by
+[`schemas/cli-error-1.0.schema.json`](/waza/schemas/cli-error-1.0.schema.json):
+
+```json
+{"schema_version":"1.0","message":"failed to load spec: open eval.yaml: no such file or directory","error_code":"run_spec_not_found","fault":"user","hint":"Check the eval spec path, or run from the directory that contains it.","exit_code":2}
+```
+
+`error_code` is `null` for an unclassified failure, which reports `fault` as
+`waza`, and for a command-line problem, which reports `fault` as `user`.
+`fault` and `hint` are `null` only for a verdict, cancellation or
+deadline. `service` is present only for an `external` fault. A command that
+already reported its own result and exits with only a status, such as
+`waza check --format json`, prints no error object.
+
+## Error codes
+
+The same codes classify usage telemetry. The fault and hint of every code are
+published in
+[`schemas/usage-error-taxonomy-1.2.json`](/waza/schemas/usage-error-taxonomy-1.2.json)
+and, for taxonomy 1.3 codes, in `schemas/usage-error-taxonomy-1.3.json` in the
+repository, and are never sent as telemetry fields.
+
+| Code | Fault | Hint |
+|---|---|---|
+| `aggregate_invalid_input` | user | Check the aggregate inputs against the manifest-aggregate-1.0 schema. |
+| `copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `copilot_session_send_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `isolation_invalid_input` | user | Check the isolation request and host declaration against the execution-isolation-1.0 schema. |
+| `run_module_offline_unavailable` | user | Run `waza get` while online to cache the module, then retry offline. |
+| `run_program_grader_untrusted` | user | Trust the remote program grader with `waza add --allow-exec`, or remove it from the spec. |
+| `run_spec_invalid` | user | Fix the eval spec errors shown above; the eval YAML reference lists every field. |
+| `run_spec_not_found` | user | Check the eval spec path, or run from the directory that contains it. |
+| `run_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `run_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `run_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `run_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `run_no_tasks_selected` | user | Check the task files and any task or tag filters, because none were selected. |
+| `run_setup_hook_failed` | user | Fix the before_run hook in the eval spec; run its command by hand to see the error. |
+| `run_copilot_send_failed` | external (GitHub Copilot) | The Copilot service rejected or dropped the request; check its status and retry. |
+| `run_copilot_resume_failed` | external (GitHub Copilot) | Copilot could not resume the session; rerun the evaluation. |
+| `run_copilot_first_event_timeout` | external (GitHub Copilot) | Copilot did not start the turn in time; check its status, or raise the first-event timeout. |
+| `run_task_timed_out` | user | Raise `timeout_seconds` in the eval config, or shorten the task. |
+| `run_tool_policy_denied` | user | Add the tool to the agent's `tools:` allow-list, or change the task so it does not need it. |
+| `run_duplicate_model` | user | Pass each `--model` value only once. |
+| `run_invalid_options` | user | Fix the conflicting or invalid `waza run` options shown above. |
+| `run_discovery_empty` | user | Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`. |
+| `run_workspace_no_eval` | user | Run from a skill workspace, or pass the eval spec path. |
+| `run_output_write_failed` | user | Make the output directory writable and rerun. |
+
+The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
+classify `waza run` failures after the spec loads. The CLI prints their fault
+line and sends them as schema 1.4 telemetry. The ten codes after them come
+from taxonomy 1.3. The CLI prints the fault line for `run_duplicate_model`,
+`run_invalid_options`, `run_discovery_empty`, `run_workspace_no_eval` and
+`run_output_write_failed` now; the first five follow when `waza run`
+classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
+telemetry once that collector is live. Other taxonomy 1.3 codes are listed
+here once the CLI reports them.
