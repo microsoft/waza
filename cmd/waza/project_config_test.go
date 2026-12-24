@@ -15,7 +15,9 @@ func TestRunProjectConfigAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, diagnostic string
 		customResults            int
+		zeroByte                 bool
 	}{
+		{name: "zero byte", zeroByte: true, diagnostic: ".waza.yaml: expected a YAML mapping"},
 		{name: "missing"},
 		{name: "valid", config: results, customResults: 1},
 		{name: "unknown", config: results + "defaults:\n  unexpected: secret-marker\n",
@@ -40,7 +42,7 @@ config: {trials_per_task: 1, timeout_seconds: 10, executor: mock, model: config-
 tasks: [task.yaml]
 `)
 			writeProjectConfigTestFile(t, "task.yaml", "id: config-test\nname: Config test\ninputs:\n  prompt: Hello\n")
-			if tc.config != "" {
+			if tc.config != "" || tc.zeroByte {
 				writeProjectConfigTestFile(t, ".waza.yaml", tc.config)
 			}
 			if tc.diagnostic == "" {

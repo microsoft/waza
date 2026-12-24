@@ -241,7 +241,9 @@ func Load(startDir string) (*ProjectConfig, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 
-	if err := decoder.Decode(&fileCfg); err != nil {
+	if err := decoder.Decode(&fileCfg); errors.Is(err, io.EOF) {
+		return nil, &LoadError{detail: "expected a YAML mapping"}
+	} else if err != nil {
 		return nil, parseLoadError(err)
 	}
 	var extra yaml.Node

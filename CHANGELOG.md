@@ -89,9 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1645](https://github.com/microsoft/waza/issues/1645)).
 - `waza coverage --format` rejects an unsupported format before scanning
   ([#1647](https://github.com/microsoft/waza/issues/1647)).
-- `waza run` and `waza results` now report an invalid `.waza.yaml` with exit
-  code 2 instead of silently falling back to defaults. A missing file still
-  uses defaults (#1666).
+- `waza run`, `waza results list` and `waza results compare` now report an
+  invalid `.waza.yaml` with exit code 2 instead of silently falling back to
+  defaults. A missing file still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
