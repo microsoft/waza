@@ -369,7 +369,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 			return nil
 		}
 		cmd.SilenceErrors = true
-		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe}
+		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe, Verdict: true}
 	}
 	return nil
 }

@@ -913,13 +913,8 @@
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
-      "function": "TestRecoveryCommandMockOutput",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/recovery_output_unix_test.go",
       "function": "TestRecoveryCommandMockPassThroughOutput",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
