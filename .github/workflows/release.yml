@@ -7,6 +7,7 @@
 #
 # Triggers:
 #   - Tag push matching v*.*.*
+#   - Manual dispatch from main that recovers the azd extension of a published release
 #
 # See docs/RELEASE.md for usage details.
 
@@ -16,6 +17,13 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Recovers a failed azd extension publication without a new tag; see docs/RELEASE.md.
+  workflow_dispatch:
+    inputs:
+      recover_extension_tag:
+        description: Published CLI release tag (vX.Y.Z) whose azd extension publication failed
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -29,9 +37,14 @@ jobs:
     name: Setup Version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Version and recovery admission only read releases, refs and workflow runs.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
       - name: Check out version admission
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,8 +54,15 @@ jobs:
       - name: Determine Version
         id: version
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RECOVER_EXTENSION_TAG: ${{ inputs.recover_extension_tag }}
         run: |
           set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+            bash .github/scripts/extension_recovery_admission.sh "$RECOVER_EXTENSION_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "$GITHUB_REF_NAME" != v* ]]; then
             printf '::error::Release ref must start with v (for example v1.2.3): %s\n' "$GITHUB_REF_NAME" >&2
             exit 1
@@ -53,6 +73,7 @@ jobs:
 
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           echo "Releasing version: $VERSION (tag: $GITHUB_REF_NAME)"
 
   # ════════════════════════════════════════════════
@@ -62,6 +83,8 @@ jobs:
   qualification:
     name: Shared candidate and release qualification
     needs: [setup-version]
+    # A recovery dispatch publishes only the extension of an already qualified release.
+    if: github.event_name == 'push'
     uses: ./.github/workflows/release-qualification.yml
     with:
       release_stage: released
@@ -201,6 +224,14 @@ jobs:
   release-extension:
     name: Release Extension
     needs: [setup-version, qualification, runner-reference]
+    # A recovery dispatch skips qualification and the runner image; its tag push published both.
+    if: >-
+      needs.setup-version.result == 'success' && !cancelled() &&
+      ((github.event_name == 'push' && needs.qualification.result == 'success' && needs.runner-reference.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && needs.qualification.result == 'skipped' && needs.runner-reference.result == 'skipped'))
+    concurrency:
+      group: release-extension-${{ needs.setup-version.outputs.version }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -208,20 +239,30 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.setup-version.outputs.version }}
-      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_SHA: ${{ needs.setup-version.outputs.source_sha }}
       RELEASE_DASHBOARD_MANIFEST_SHA256: ${{ needs.qualification.outputs.dashboard_manifest_sha256 }}
       RELEASE_DASHBOARD_RUN_ATTEMPT: ${{ needs.qualification.outputs.dashboard_run_attempt }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.setup-version.outputs.source_sha }}
           fetch-depth: 0
           lfs: true
 
       - name: Require exact validated source
         run: |
           source_sha="$(git rev-parse HEAD)"
-          test "$source_sha" = "$GITHUB_SHA"
+          test "$source_sha" = "$SOURCE_SHA"
+
+      # Release logic comes from the workflow commit; on a tag push that is the source.
+      - name: Extract release logic
+        shell: bash
+        run: |
+          logic="$RUNNER_TEMP/release-logic"
+          mkdir "$logic"
+          git archive "$GITHUB_SHA" .github/scripts | tar -x -f - -C "$logic"
+          echo "RELEASE_LOGIC=$logic/.github/scripts" >> "$GITHUB_ENV"
 
       - name: Setup Go Environment
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -229,10 +270,20 @@ jobs:
           go-version: '1.27'
           cache-dependency-path: go.sum
 
+      # build.sh builds the dashboard from the tag source on a recovery dispatch.
+      - name: Set up Node.js
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      # Push-only: a dispatch has no qualification dashboard, and build.sh runs these checks itself.
       - name: Set dashboard artifact path
+        if: github.event_name == 'push'
         run: echo "RELEASE_DASHBOARD_ARTIFACT=$RUNNER_TEMP/release-dashboard" >> "$GITHUB_ENV"
 
       - name: Download exact-source dashboard
+        if: github.event_name == 'push'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.qualification.outputs.dashboard_artifact_name }}
@@ -242,12 +293,15 @@ jobs:
         run: sh .github/scripts/go_mod_download.sh golang.org/x/net golang.org/x/sys
 
       - name: Install exact-source dashboard
+        if: github.event_name == 'push'
         run: bash .github/scripts/release_dashboard_handoff.sh install
 
       - name: Require built dashboard output
+        if: github.event_name == 'push'
         run: GOOS= GOARCH= GOPROXY=off GOSUMDB=off go run ./.github/scripts/release-dashboard-check
 
       - name: Require clean packaged source
+        if: github.event_name == 'push'
         run: bash .github/scripts/release_source_check.sh
 
       - name: Install Azure Developer CLI
@@ -256,7 +310,7 @@ jobs:
       # The pinned Extensions Kit builds and packs the exact source before the
       # irreversible extension tag; extension_prepare.sh owns the Kit pin.
       - name: Prepare extension packages
-        run: bash .github/scripts/extension_prepare.sh "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
+        run: bash "$RELEASE_LOGIC/extension_prepare.sh" "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/extension-release-notes.md"
 
       - name: Record extension artifact provenance
         run: |
@@ -268,7 +322,7 @@ jobs:
             test -f "$package"
           done
           {
-            printf 'source_sha=%s\n' "$GITHUB_SHA"
+            printf 'source_sha=%s\n' "$SOURCE_SHA"
             sha256sum "${packages[@]}"
           } > artifacts/release-provenance.txt
 
@@ -290,7 +344,7 @@ jobs:
       # A tag an earlier attempt created at this source is reused only while no
       # extension release exists, so a rerun resumes publication.
       - name: Create or reuse exact extension tag
-        run: bash .github/scripts/extension_tag.sh "$VERSION" "$SOURCE_SHA"
+        run: bash "$RELEASE_LOGIC/extension_tag.sh" "$VERSION" "$SOURCE_SHA"
 
       - name: Release Extension
         run: |
@@ -333,7 +387,7 @@ jobs:
 
       - name: Update registry guidance
         shell: bash
-        run: node .github/scripts/registry-guidance.cjs
+        run: node "$RELEASE_LOGIC/registry-guidance.cjs"
 
       # ── Commit version + registry changes back via PR ──
       # Preserve the exact sync before offering a credential-free handoff.
@@ -382,9 +436,9 @@ jobs:
             existing_tree="$(git rev-parse "$existing_sha^{tree}")"
             intended_tree="$(git rev-parse 'HEAD^{tree}')"
             if [ "$fetched_sha" != "$existing_sha" ] || \
-              [ "$existing_parents" != "$existing_sha $GITHUB_SHA" ] || \
+              [ "$existing_parents" != "$existing_sha $SOURCE_SHA" ] || \
               [ "$existing_tree" != "$intended_tree" ]; then
-              echo "Registry-sync branch $BRANCH already exists at $existing_sha and is not the registry sync of $GITHUB_SHA. It was not replaced; inspect it, or release a new version." >&2
+              echo "Registry-sync branch $BRANCH already exists at $existing_sha and is not the registry sync of $SOURCE_SHA. It was not replaced; inspect it, or release a new version." >&2
               exit 1
             fi
             echo "Registry-sync branch $BRANCH already holds this sync at $existing_sha; reusing it without pushing."
@@ -403,7 +457,7 @@ jobs:
 
           PR_BODY="$(mktemp)"
           trap 'rm -f "$PR_BODY"' EXIT
-          awk -v version="$VERSION" -v sha="$GITHUB_SHA" \
+          awk -v version="$VERSION" -v sha="$SOURCE_SHA" \
             -v run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" '
             $0 == "## Summary" { print; print "\nRegistry synchronization for extension v" version ". Packages and provenance were published by [this workflow](" run ") from " sha "."; next }
             $0 == "## Related issue" { print; print "\nRelease metadata synchronization; no issue is automatically closed."; next }
@@ -420,7 +474,7 @@ jobs:
           ' .github/PULL_REQUEST_TEMPLATE.md > "$PR_BODY"
 
           sync_sha="${existing_sha:-$(git rev-parse HEAD)}"
-          node .github/scripts/release-registry-pr.cjs prepare "$sync_sha" "$PR_BODY"
+          RELEASE_SOURCE_SHA="$SOURCE_SHA" node "$RELEASE_LOGIC/release-registry-pr.cjs" prepare "$sync_sha" "$PR_BODY"
 
       - name: Upload registry-sync handoff
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -432,6 +486,9 @@ jobs:
   registry-sync:
     name: Registry sync PR
     needs: [setup-version, release-extension]
+    # A recovery dispatch skips qualification and the runner image upstream.
+    if: >-
+      !cancelled() && needs.setup-version.result == 'success' && needs.release-extension.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -442,6 +499,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       VERSION: ${{ needs.setup-version.outputs.version }}
       REGISTRY_HANDOFF_RUN_ATTEMPT: ${{ needs.release-extension.outputs.extension_package_run_attempt }}
+      RELEASE_SOURCE_SHA: ${{ needs.setup-version.outputs.source_sha }}
     steps:
       - name: Checkout exact registry verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

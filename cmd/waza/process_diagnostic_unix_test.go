@@ -143,7 +143,7 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 				switch control {
 				case "ordinary-error":
 					args, code = []string{"--stderr-exit-control"}, 2
-					wantDiagnostic = "Error: unknown flag: --stderr-exit-control\nunknown flag: --stderr-exit-control\n"
+					wantDiagnostic = "unknown flag: --stderr-exit-control\n" + failureLine(failureContext{commandLine: true}) + "\n"
 				case "cancel-term", "cancel-int":
 					code = 3
 					wantDiagnostic = "runner run: " + string(runnerterminal.Canceled) + "\n"

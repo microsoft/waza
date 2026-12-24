@@ -1362,6 +1362,11 @@ The command parses the skill description, `USE FOR` triggers, `DO NOT USE FOR` t
 | `[skill-path]` | Path to `SKILL.md` or a skill directory |
 | `[eval.yaml]` | Path to the eval spec |
 
+Without an eval path, the command looks for `eval.yaml` or `eval.yml` next to
+`SKILL.md` and in its `evals/` and `tests/` directories, then in the workspace
+layout `waza check` uses: `evals/<skill-name>/eval.yaml`, honoring
+`.waza.yaml` `paths.evals` and `files.evalFile`.
+
 ### Flags
 
 | Flag | Description |
@@ -1483,6 +1488,12 @@ waza coverage [root]
 | Argument | Description |
 |----------|-------------|
 | `[root]` | Root directory to scan (default: current directory) |
+
+Skills are discovered in `skills/`, `.github/skills/`, the `.waza.yaml`
+`paths.skills` directory, and the root itself when it contains `SKILL.md`.
+Evals are discovered in `evals/`, the `.waza.yaml` `paths.evals` directory, and
+each skill's directory, as `eval.yaml`, `eval.yml` or the configured
+`files.evalFile`. An invalid `.waza.yaml` is reported as an error.
 
 ### Flags
 
@@ -1687,6 +1698,9 @@ back to `main`).
 `--threshold` sets a percentage-change gate for CI — newly added files are
 exempt from threshold checks (no baseline to compare) but still subject to
 absolute limit checks when `--strict` is set.
+
+A threshold breach, or with `--strict` an absolute-limit breach, exits 1 after
+printing the report. Invalid refs, flags or configuration exit 2.
 
 ### waza tokens profile
 
@@ -3049,6 +3063,7 @@ A newer version of waza is available: v0.24.0 → v0.28.0. Run: curl -fsSL ... |
 | `WAZA_CACHE` | Cache directory (default: `.waza-cache`) |
 | `WAZA_NO_UPDATE_CHECK` | Set to `1` to disable automatic version check |
 | `WAZA_TELEMETRY_OPTOUT` | Set to `1` or `true` to disable product usage telemetry |
+| `WAZA_ERROR_FORMAT` | Set to `json` to print a failed command's error as one [`cli-error-1.0`](/waza/schemas/cli-error-1.0.schema.json) object on stderr instead of the message and fault line. See [Troubleshooting errors](/waza/reference/errors/). |
 | `WAZA_EVIDENCE_JUDGE_CLI` | Set to `embedded` so `evidence_context` judges use Waza's embedded runtime and ignore `COPILOT_CLI_PATH`, letting the actor keep a pinned CLI. `embedded` is the only accepted value. |
 | `COPILOT_GH_HOST` / `GH_HOST` | GitHub host for a hosted token. Also passed to `evidence_context` judges, so GitHub Enterprise Cloud tokens work. |
 

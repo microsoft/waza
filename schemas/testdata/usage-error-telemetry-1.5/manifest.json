@@ -1,0 +1,268 @@
+{
+  "kind": "waza.usage-error-telemetry-conformance",
+  "schema_version": "1.5",
+  "taxonomy_version": "1.3",
+  "canonicalization": "UTF-8 JSON with LF newlines; SHA-256 is computed over exact raw bytes",
+  "artifacts": [
+    {
+      "path": "../../usage-error-telemetry-1.5.schema.json",
+      "sha256": "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
+    },
+    {
+      "path": "../../usage-error-taxonomy-1.3.json",
+      "sha256": "21c07cf391f0654d8bbf6bab0ad66203567602e3dc62df896be9e4e91ec4ab49"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "invalid-ci.json",
+      "expected": "invalid",
+      "sha256": "d68ac4b5e72fadfa58fb3da2b17b263b3f0954fc31f726585bac1292062645f9"
+    },
+    {
+      "path": "invalid-cli-command-not-collected.json",
+      "expected": "invalid",
+      "sha256": "649602592bdaad62703cf0ba85ebfccbb5f047debc1565880fda514db3a2e4e8"
+    },
+    {
+      "path": "invalid-cli-runtime-error.json",
+      "expected": "invalid",
+      "sha256": "7f2e77a29422b75fa95d05000dbfacee155b165ecc5fa184f43918718a22a6bf"
+    },
+    {
+      "path": "invalid-command-runner-run.json",
+      "expected": "invalid",
+      "sha256": "531e705ae9f9e4453865044e5f28f55d919cafa184e4ed86bc097761bef323dc"
+    },
+    {
+      "path": "invalid-execution-completed.json",
+      "expected": "invalid",
+      "sha256": "4b6edc129510e50fa939c477e98f70427e2037e31604f74701a3c38c55835e27"
+    },
+    {
+      "path": "invalid-mismatch-assure-calibrate-output-unsupported.json",
+      "expected": "invalid",
+      "sha256": "9c508236e6f8b204e8f7392a1731d4c4e87efb364e47fae6d898be36eacb8038"
+    },
+    {
+      "path": "invalid-mismatch-cli-invalid-arguments.json",
+      "expected": "invalid",
+      "sha256": "ae26b8a67de261882c938c1b90a91e73ddb0909469049dbc6257a5a4e11b75c9"
+    },
+    {
+      "path": "invalid-mismatch-cli-invalid-flag-combination.json",
+      "expected": "invalid",
+      "sha256": "13279b2c3d9ce1e08bfe431fe57a9f13334ce7ead2e398a192162a85d5646e08"
+    },
+    {
+      "path": "invalid-mismatch-cli-invalid-flag-value.json",
+      "expected": "invalid",
+      "sha256": "0d529bcb95dc3e56bd892ff2fe71544309c894154aaca814b39642b5abf7a840"
+    },
+    {
+      "path": "invalid-mismatch-cli-missing-required-flag.json",
+      "expected": "invalid",
+      "sha256": "8581ceaa6b3784347046fce5a470e3f78ad2c9f6a70a260b236179c1a1e32591"
+    },
+    {
+      "path": "invalid-mismatch-cli-unknown-command.json",
+      "expected": "invalid",
+      "sha256": "032a161fffdc3e40683eca94e60d7cd6aba67076d3e50132f41955b936e88b23"
+    },
+    {
+      "path": "invalid-mismatch-cli-unknown-flag.json",
+      "expected": "invalid",
+      "sha256": "031f3d2a28e2d720a7ec00c0aaa93e069b7c1ac1b0acb7144cfda33584572908"
+    },
+    {
+      "path": "invalid-mismatch-compare-policy-with-result-files.json",
+      "expected": "invalid",
+      "sha256": "54b0d3fb2c6d1fd2483ca77823519602c31e171a18aff2846be9edf6bff5e45b"
+    },
+    {
+      "path": "invalid-mismatch-run-copilot-first-event-timeout.json",
+      "expected": "invalid",
+      "sha256": "90c888c2dafd13c1e236218eaf22d54a9aa5af95bde0b3aeb1e414636591b856"
+    },
+    {
+      "path": "invalid-mismatch-run-copilot-resume-failed.json",
+      "expected": "invalid",
+      "sha256": "1816a7c0efe9cbb37222234d80a5f81938348168142893dab24577a0dc2e00db"
+    },
+    {
+      "path": "invalid-mismatch-run-copilot-send-failed.json",
+      "expected": "invalid",
+      "sha256": "86d921a4dd1c59853684a6702b55f61a3cc1053723bac3f85ed0780daa8108c4"
+    },
+    {
+      "path": "invalid-mismatch-run-discovery-empty.json",
+      "expected": "invalid",
+      "sha256": "f8152b6c90d65f46221bc89af20d51abb9cd5aebcec40385208255e5d4e69c56"
+    },
+    {
+      "path": "invalid-mismatch-run-duplicate-model.json",
+      "expected": "invalid",
+      "sha256": "135a7f86044f98b5c0251c162f3fc0f13faca6318edcc49db6694bdd371ce3e3"
+    },
+    {
+      "path": "invalid-mismatch-run-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "02c4ebad9f54f2cad862817a908b662a5539f7100992eaab91db8e9f5adab8c3"
+    },
+    {
+      "path": "invalid-mismatch-run-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "7f8326bbd13e9160c4618235473479ab64adf247a49560b7d01eb3082c3bb09d"
+    },
+    {
+      "path": "invalid-mismatch-run-skill-not-found.json",
+      "expected": "invalid",
+      "sha256": "ea0708b6dcb0c0acf5445e246a051b144a6b808ca6e39d4f914dc76208eaf3e7"
+    },
+    {
+      "path": "invalid-mismatch-run-task-timed-out.json",
+      "expected": "invalid",
+      "sha256": "b49f245eab399fdaf6aee67a85eb701fcaedf893efe63b5c1c194d40597d0f8a"
+    },
+    {
+      "path": "invalid-mismatch-run-tool-policy-denied.json",
+      "expected": "invalid",
+      "sha256": "6156be81a7a8d580b35b3e05ee97499c62252b0c16b40053ae0eaa3d6797a3f2"
+    },
+    {
+      "path": "invalid-mismatch-run-workspace-no-eval.json",
+      "expected": "invalid",
+      "sha256": "68b2a345ecf8ad8f0240a86159e4c55f8d4b85f467914e7b2c287d3f472dbca0"
+    },
+    {
+      "path": "invalid-missing-installation-id.json",
+      "expected": "invalid",
+      "sha256": "29288492a2795d5fc500085e6a75680dd114758ff18f6fb77730e18b50b783cd"
+    },
+    {
+      "path": "invalid-model-name.json",
+      "expected": "invalid",
+      "sha256": "baae92545e1fc46cde940a912ba82892eb9fff8fc9977f46d58267322066c0d4"
+    },
+    {
+      "path": "invalid-schema-1.4-run-code.json",
+      "expected": "invalid-1.4",
+      "sha256": "556f35518910bb4ed1f8b1662f118cc7613e58473aaef53cae1021a471b8de8e"
+    },
+    {
+      "path": "invalid-taxonomy-1.1-code.json",
+      "expected": "invalid",
+      "sha256": "0870e98a2bd1c6a76e43bbe413a7018baa988e424b6f229d9b082196d70e37e3"
+    },
+    {
+      "path": "invalid-taxonomy-1.2-code.json",
+      "expected": "invalid",
+      "sha256": "e4302de1662e933b4aa6b05fb376756d81fec76859e316bbdc10207b369ea9d9"
+    },
+    {
+      "path": "invalid-taxonomy-version-1.2.json",
+      "expected": "invalid",
+      "sha256": "206744dbe0e1ce5ee21ff5804e37c062e900855c0a4314f652e9bf334d0f4e58"
+    },
+    {
+      "path": "invalid-test-failed.json",
+      "expected": "invalid",
+      "sha256": "40f5319ea537c182bbd338f6090c8c8b1b637dd438af793daa784f8c86cf2dc6"
+    },
+    {
+      "path": "valid-assure-calibrate-output-unsupported.json",
+      "expected": "valid",
+      "sha256": "781de97b75a9a94777e91de3740bedc6d4af31a529812e39bb9b2e7f9837fb0d"
+    },
+    {
+      "path": "valid-cli-invalid-arguments.json",
+      "expected": "valid",
+      "sha256": "999fac20caf70f65625357f9c136ec178fa0cc56fafbea4710e067e127543123"
+    },
+    {
+      "path": "valid-cli-invalid-flag-combination.json",
+      "expected": "valid",
+      "sha256": "b0cd6eaa0913c0fe8d7e2770d0a1eb53cb63fb72855a627a94f467e5ed1d8418"
+    },
+    {
+      "path": "valid-cli-invalid-flag-value.json",
+      "expected": "valid",
+      "sha256": "8b45f99aa4225fb8bab1201da3641fdc4be207b69d3c171021c492792abd0ddd"
+    },
+    {
+      "path": "valid-cli-missing-required-flag.json",
+      "expected": "valid",
+      "sha256": "7438665815126a4f857081b4c2d0afb8170f9cfdf9e46c9e36059dd1156ec6b1"
+    },
+    {
+      "path": "valid-cli-unknown-command.json",
+      "expected": "valid",
+      "sha256": "e69f3c934c053230f39d81aaf0cc09f0f0f81ab159008ac9c47f32d2c03a6eca"
+    },
+    {
+      "path": "valid-cli-unknown-flag.json",
+      "expected": "valid",
+      "sha256": "df69a1c2e5ed43f8b1c519d497284bf66a38a05ffa4fa78fe411b8783f5f7551"
+    },
+    {
+      "path": "valid-compare-policy-with-result-files.json",
+      "expected": "valid",
+      "sha256": "619e943b7e1ff3f6c8715439bed46b8b19d0178505ea7c505e9e868dbe578b06"
+    },
+    {
+      "path": "valid-run-copilot-first-event-timeout.json",
+      "expected": "valid",
+      "sha256": "c608103148792dda7184e17274bfaf83da698b805661f8463a12496eda9cf61a"
+    },
+    {
+      "path": "valid-run-copilot-resume-failed.json",
+      "expected": "valid",
+      "sha256": "c60003b7269257d3f5055d6939d8ecd43de4b17568a92da0babd03e110deafdc"
+    },
+    {
+      "path": "valid-run-copilot-send-failed.json",
+      "expected": "valid",
+      "sha256": "515662ac297f0fd18de702cf25c3a71e44fa707c4c1bee26666535ba4416df60"
+    },
+    {
+      "path": "valid-run-discovery-empty.json",
+      "expected": "valid",
+      "sha256": "ec03f48f7e1fd57ed3990258801bd153ac221e136505f57375df1b6f4287c264"
+    },
+    {
+      "path": "valid-run-duplicate-model.json",
+      "expected": "valid",
+      "sha256": "57d0ba141559934fb0191e8ec3d0534e86dcd68d9ae6c031f6bec01fcc81e2ac"
+    },
+    {
+      "path": "valid-run-invalid-options.json",
+      "expected": "valid",
+      "sha256": "61309b6b73014f6f4e9b61d8ab6c1a651e96c8132a989f65a2eaf8b76bb0ad72"
+    },
+    {
+      "path": "valid-run-output-write-failed.json",
+      "expected": "valid",
+      "sha256": "b99bacabcf4c1f0bc0c9adad158b91eeebb316985d672cf97429de323bead319"
+    },
+    {
+      "path": "valid-run-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "7f7f8ffe3cc15493d0fd85df0e0d824694226cf39d3b44c69cc37afa482f88b0"
+    },
+    {
+      "path": "valid-run-task-timed-out.json",
+      "expected": "valid",
+      "sha256": "fa763e558cfb33c69b0ed4032c0ba6fc0fb850755f577432f3d43e84430f121e"
+    },
+    {
+      "path": "valid-run-tool-policy-denied.json",
+      "expected": "valid",
+      "sha256": "99dcc8923cf6938e1af385dc2bce078c670c40bf329015c5dd4cc7dfb519b8f3"
+    },
+    {
+      "path": "valid-run-workspace-no-eval.json",
+      "expected": "valid",
+      "sha256": "4b37f4365be886251d34c508a4e831e9e28637ddb656614cbca88f79544d70ed"
+    }
+  ]
+}

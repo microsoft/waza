@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -76,19 +75,24 @@ func runMain(diagnostics io.Writer, args []string) int {
 	usagetelemetry.Start(policy, version)
 
 	cmd, entered, err := execute(diagnostics, args)
-	code := reportExit(diagnostics, err)
+	errCode := commandErrorCode(commandName(cmd), err, entered)
+	code := reportExitWith(diagnostics, err, failureContext{code: errCode, annotate: annotatedCommand(cmd), commandLine: commandLineFailure(err, entered)})
+	errCode = verdictFreeCode(errCode, err, code)
 
 	// Cobra returns a nil error without running anything for --help and for
 	// parent commands that only print help; those are not usage.
 	if collectableCommand(cmd) && (entered || err != nil) {
-		usagetelemetry.RecordCommandError(commandName(cmd), commandOutcome(err, code, entered), time.Since(started),
-			commandErrorCode(commandName(cmd), err, entered))
+		usagetelemetry.RecordCommandError(commandName(cmd), commandOutcome(err, code, entered), time.Since(started), errCode)
 	}
 	usagetelemetry.Shutdown(usagetelemetry.ShutdownTimeout)
 	return code
 }
 
 func reportExit(diagnostics io.Writer, err error) int {
+	return reportExitWith(diagnostics, err, failureContext{})
+}
+
+func reportExitWith(diagnostics io.Writer, err error, fc failureContext) int {
 	if err == nil {
 		return ExitSuccess
 	}
@@ -96,7 +100,7 @@ func reportExit(diagnostics io.Writer, err error) int {
 	var exitErr *ExitCodeError
 	if errors.As(err, &exitErr) {
 		if exitErr.Err != nil && exitErr.Err.Error() != "" {
-			_, _ = fmt.Fprintln(diagnostics, exitErr.Err.Error())
+			writeFailure(diagnostics, err, exitErr.Err.Error(), exitErr.Code, fc)
 		}
 		return exitErr.Code
 	}
@@ -108,6 +112,6 @@ func reportExit(diagnostics io.Writer, err error) int {
 	if completedBenchmarkContinues(err) && !benchmarkError && errors.As(err, &testFailureErr) {
 		code = ExitTestFailed
 	}
-	_, _ = fmt.Fprintln(diagnostics, err)
+	writeFailure(diagnostics, err, err.Error(), code, fc)
 	return code
 }

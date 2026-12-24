@@ -354,7 +354,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "testQualifiedTagRelease",
-      "complexity": 52
+      "complexity": 47
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -394,7 +394,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "validateQualifiedTagRelease",
-      "complexity": 76
+      "complexity": 72
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -434,7 +434,7 @@
     {
       "file": ".github/scripts/release_publication_test.go",
       "function": "validateRegistrySync",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": ".github/scripts/runner_native_test.go",
@@ -539,17 +539,12 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 23
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "discoverEvalFiles",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/cmd_coverage.go",
-      "function": "discoverSkillFiles",
-      "complexity": 19
+      "complexity": 16
     },
     {
       "file": "cmd/waza/cmd_gate.go",
@@ -669,7 +664,7 @@
     {
       "file": "cmd/waza/cmd_results.go",
       "function": "newResultsListCommand",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -694,7 +689,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 76
+      "complexity": 73
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -704,7 +699,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runDiscoverMode",
-      "complexity": 22
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -918,13 +913,8 @@
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
-      "function": "TestRecoveryCommandMockOutput",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/recovery_output_unix_test.go",
       "function": "TestRecoveryCommandMockPassThroughOutput",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",

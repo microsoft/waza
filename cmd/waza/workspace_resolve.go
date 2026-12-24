@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,12 @@ import (
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 )
+
+// errNoSkillsDetected marks workspace detection that found no skill.
+var errNoSkillsDetected = errors.New("no skills detected in workspace; provide a path or skill name")
+
+// errNoWorkspaceEval marks a detected skill that has no eval file.
+var errNoWorkspaceEval = errors.New("no eval file found")
 
 type projectWorkspaceDetectPaths struct {
 	configDir string
@@ -102,7 +109,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 	case workspace.ContextSingleSkill, workspace.ContextMultiSkill:
 		return ctx, nil
 	default:
-		return nil, fmt.Errorf("no skills detected in workspace; provide a path or skill name")
+		return nil, errNoSkillsDetected
 	}
 }
 
@@ -132,7 +139,7 @@ func resolveEvalPath(si *workspace.SkillInfo) (string, error) {
 		return "", err
 	}
 	if evalPath == "" {
-		return "", fmt.Errorf("no eval file found for skill %q", si.Name)
+		return "", fmt.Errorf("%w for skill %q", errNoWorkspaceEval, si.Name)
 	}
 	return evalPath, nil
 }
