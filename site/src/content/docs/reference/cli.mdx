@@ -2187,12 +2187,21 @@ file and never invokes an agent or judge model.
 Re-grade previous evaluation results without re-executing the agent.
 
 File-based graders require the actual preserved agent workspace via `--workspace`. Snapshot hashes and tool events cannot reconstruct those files. Prompt graders may contact the configured judge model.
+Legacy prompt graders (without `config.evidence_context`) judge each run's saved
+final output with the grader's own `model`, then `--judge-model`, then
+`config.judge_model`, then `config.model`.
+`grade` starts this judge only when such a grader runs, so deterministic regrades
+never start Copilot; its new sessions are recorded in `regrade_usage`, which is
+omitted when no judge ran. Graders with `continue_session: true` cannot resume
+the ended actor session and are rejected before grading; rerun them with `waza run`.
 
 Final prompt graders with `config.evidence_context` instead verify the persisted
 `judge_evidence` bundle and create fresh isolated judge sessions, never resuming
 saved actor/judge sessions or fetching `snapshot_path`. Evidence-only grading
-does not inspect `--workspace`. Do not mix it with legacy prompt graders or
-`--evidence-snapshot`; newly selected files must already be captured.
+does not inspect `--workspace`. Legacy prompt graders in the same task judge the
+saved final output, as in `waza run`, so that regrade still needs `--workspace`.
+Do not combine evidence regrading with `--evidence-snapshot`; newly selected
+files must already be captured.
 
 ```bash
 waza grade examples/evidence-judge/eval.yaml --results results.json --task report --output regraded.json

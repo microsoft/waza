@@ -730,7 +730,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 		cmd.Env = append(os.Environ(),
 			"GITHUB_OUTPUT="+outputPath, "GITHUB_REF_NAME="+tag,
 			"EVENT_NAME="+event, "EVENT_REF="+ref, "REF="+ref, "EVENT_SHA="+sha,
-			"CANDIDATE_SHA="+sha, "SOURCE_SHA="+sha, "RELEASE_STAGE="+stage,
+			"CANDIDATE_SHA="+sha, "SOURCE_SHA="+sha, "GITHUB_SHA="+sha, "RELEASE_STAGE="+stage,
 			"VERSION_INPUT="+version, "REPOSITORY=microsoft/waza", "GITHUB_RUN_ID=123",
 			"QUALIFICATION_RUN_ATTEMPT=1", "QUALIFICATION_ARTIFACT_NAME=release-qualification-evidence-"+sha+"-123-1",
 		)
@@ -750,7 +750,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 		case 1:
 			want += "release_stage=released\n"
 		case 2:
-			want = "version=" + version + "\ntag=" + tag + "\n"
+			want = "version=" + version + "\ntag=" + tag + "\nsource_sha=" + sha + "\n"
 		}
 		if execErr != nil || readErr != nil || string(recorded) != want {
 			return errors.Join(fmt.Errorf("publishable %q: output %s, identity %q; want %q", version, output, recorded, want), execErr, readErr)

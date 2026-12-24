@@ -30,6 +30,8 @@ It provides tools to run benchmarks, validate agent behavior, and measure
 performance against predefined test cases.`,
 		Version:      version,
 		SilenceUsage: true,
+		// reportExit alone prints errors, so none print twice (#1648).
+		SilenceErrors: true,
 	}
 
 	logLevel := &slog.LevelVar{}
@@ -174,7 +176,7 @@ func commandOutcome(err error, code int, entered bool) string {
 		return usagetelemetry.CommandCancelled
 	case !entered:
 		return usagetelemetry.CommandSetupError
-	case code == ExitTestFailed:
+	case isVerdict(err, code):
 		return usagetelemetry.CommandTestFailed
 	}
 	return usagetelemetry.CommandRuntimeError

@@ -441,10 +441,8 @@ func TestRecoveryCommandMockPassThroughOutput(t *testing.T) {
 				emitClosed = true
 				data, err := io.ReadAll(output)
 				require.NoError(t, err)
+				// The mock's exit status is not a diagnostic (#1648).
 				expected := payload
-				if test.code != 0 {
-					expected += fmt.Sprintf("Error: exit code %d\n", test.code)
-				}
 				require.Equal(t, expected, string(data))
 				waitErr = <-done
 				waited = true
@@ -623,20 +621,12 @@ func TestRecoveryCommandMockOutput(t *testing.T) {
 				require.NoError(t, output.SetReadDeadline(time.Now().Add(10*time.Second)))
 
 				var waitErr error
-				diagnostic := ""
-				if test.code != 0 {
-					diagnostic = fmt.Sprintf("Error: exit code %d\n", test.code)
-				}
 				if test.signal == nil {
 					require.NoError(t, emit.Close())
 					emitClosed = true
 					data, err := io.ReadAll(output)
 					require.NoError(t, err)
-					expected := payload
-					if stream == "stderr" {
-						expected += diagnostic
-					}
-					require.Equal(t, expected, string(data))
+					require.Equal(t, payload, string(data), "the mock's exit status is not a diagnostic (#1648)")
 					waitErr = <-done
 					waited = true
 				} else {
@@ -675,11 +665,7 @@ func TestRecoveryCommandMockOutput(t *testing.T) {
 					}
 				}
 				require.NoError(t, ctx.Err(), "process required the safety timeout")
-				if stream == "stdout" {
-					require.Equal(t, diagnostic, other.String())
-				} else {
-					require.Empty(t, other.String())
-				}
+				require.Empty(t, other.String())
 				if test.signal != nil {
 					var exit *exec.ExitError
 					require.ErrorAs(t, waitErr, &exit, "interruption must not become configured success after draining")

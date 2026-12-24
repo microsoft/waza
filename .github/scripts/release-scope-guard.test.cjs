@@ -14,10 +14,10 @@ const pull = {
   baseRefName: 'main', repository: { nameWithOwner: repository },
 };
 
-function closed(closer = pull, id = 'closure_1') {
+function closed(closer = pull, id = 'closure_1', createdAt = closedAt) {
   return {
     state: 'CLOSED', stateReason: 'COMPLETED', closedAt, milestone: { title: tag },
-    timelineItems: { nodes: [{ __typename: 'ClosedEvent', id, createdAt: closedAt, closer }] },
+    timelineItems: { nodes: [{ __typename: 'ClosedEvent', id, createdAt, closer }] },
   };
 }
 
@@ -140,6 +140,33 @@ test('rechecks live closure and publication before writing or reopening', async 
   assert.deepEqual(publishedAfterNote.writes.map(([action]) => action), ['comment']);
 });
 
+test('reopens unpublished milestone issues with small closure timestamp differences', async () => {
+  for (const createdAt of [
+    '2026-12-22T15:44:43Z', '2026-12-22T15:44:45Z',
+    '2026-12-22T15:44:42Z', '2026-12-22T15:44:46Z',
+  ]) {
+    const { run, writes } = fixture({ issue: closed(pull, 'closure_1', createdAt) });
+    await run();
+    assert.deepEqual(writes.map(([action]) => action), ['comment', 'reopen'], createdAt);
+    assert.ok(writes[0][1].endsWith(marker), createdAt);
+  }
+});
+
+test('rejects a stale ClosedEvent or a timestamp outside the skew window without writing', async () => {
+  for (const createdAt of ['2026-12-22T15:44:41Z', '2026-12-22T15:44:47Z']) {
+    const { run, writes } = fixture({ issue: closed(pull, 'closure_1', createdAt) });
+    await assert.rejects(run(), /does not match its live closure/, createdAt);
+    assert.deepEqual(writes, [], createdAt);
+  }
+});
+
+test('rejects malformed closure timestamps even when the raw values match', async () => {
+  const issue = { ...closed(pull, 'closure_1', 'invalid'), closedAt: 'invalid' };
+  const { run, writes } = fixture({ issue });
+  await assert.rejects(run(), /does not match its live closure/);
+  assert.deepEqual(writes, []);
+});
+
 test('does not reopen after a published release or uncertain API reads', async () => {
   const released = fixture({ release: published });
   await released.run();
@@ -147,7 +174,4 @@ test('does not reopen after a published release or uncertain API reads', async (
   const forbidden = fixture({ release: Object.assign(new Error('Forbidden'), { status: 403 }) });
   await assert.rejects(forbidden.run(), /Forbidden/);
   assert.deepEqual(forbidden.writes, []);
-  const stale = fixture({ issue: { ...closed(), closedAt: '2026-12-23T00:00:00Z' } });
-  await assert.rejects(stale.run(), /does not match its live closure/);
-  assert.deepEqual(stale.writes, []);
 });

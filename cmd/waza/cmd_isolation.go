@@ -72,7 +72,7 @@ code 2 means invalid input.`,
 				return err
 			}
 			if err := report.Admit(); err != nil {
-				return &ExitCodeError{Code: ExitTestFailed, Err: err}
+				return &ExitCodeError{Code: ExitTestFailed, Err: err, Verdict: true}
 			}
 			return nil
 		},

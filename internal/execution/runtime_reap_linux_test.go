@@ -50,7 +50,30 @@ func startDecoyRuntime(t *testing.T, exe string) *exec.Cmd {
 		_ = decoy.Process.Kill()
 		_ = decoy.Wait()
 	})
+	awaitDecoyToken(t)
 	return decoy
+}
+
+// decoyTokenTimeout bounds waiting for a started decoy to expose its token.
+const decoyTokenTimeout = 5 * time.Second
+
+// awaitDecoyToken waits until the decoy's environment carries its token:
+// exec.Cmd.Start can return before the kernel publishes the new program's
+// environment, and until then /proc/<pid>/environ reads empty (#1608).
+func awaitDecoyToken(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(decoyTokenTimeout)
+	for {
+		owned, err := locateOwnedRuntime("decoy")
+		if err == nil && owned != nil {
+			return
+		}
+		if !time.Now().Before(deadline) {
+			require.NoError(t, err)
+			require.FailNow(t, "decoy did not expose its owner token", "within %s", decoyTokenTimeout)
+		}
+		time.Sleep(reapPollInterval)
+	}
 }
 
 func ownedStdioEngine(t *testing.T, exe, pidFile, hang string) *CopilotEngine {

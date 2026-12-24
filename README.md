@@ -1989,7 +1989,7 @@ injection or a complete waza verdict from filesystem rewards alone.
 
 Run graders against agent output without executing an agent. Designed for standalone grading of previous eval runs.
 
-File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model. The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
+File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model; legacy prompt graders judge the saved final output, and the judge starts only when such a grader runs (`continue_session` graders are rejected because the actor session has ended). The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
 
 Final prompt graders can opt into `config.evidence_context: {}` to judge frozen
 task/conversation/tool/output evidence in a fresh isolated session, without actor
