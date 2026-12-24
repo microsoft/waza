@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
-	usageError13TaxonomySHA256 = "21c07cf391f0654d8bbf6bab0ad66203567602e3dc62df896be9e4e91ec4ab49"
-	usageError15ManifestSHA256 = "b42f157d4034cfe4243f8ad1133cd3b0faa062f78ac729601a082ee9fe1281a9"
+	usageError15SchemaSHA256   = "4c69622f3f0eabcc248e841a68174bc83afa62f7f796006f9d7a3e9e95d8cdb7"
+	usageError13TaxonomySHA256 = "250958cd2c30d18e08cffbd677169d75d1a14966bafd93f76da8e2aa35d43376"
+	usageError15ManifestSHA256 = "57862cf583f956b1411be15e5435762d25a0917b988d26ea5760c3ce886f49e4"
 )
 
 type taxonomy13 struct {
@@ -102,6 +102,24 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
 		"compare_policy_with_result_files": {"user", "",
 			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
+		"grade_spec_not_found":              {"user", "", "Check the eval spec path passed to `waza grade`."},
+		"grade_spec_invalid":                {"user", "", "Fix the eval spec, and run `waza check` on it to see the problem."},
+		"grade_task_unavailable":            {"user", "", "Select an enabled task ID from the eval, or add an enabled task."},
+		"grade_unsupported_mode":            {"user", "", "Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`."},
+		"grade_workspace_invalid":           {"user", "", "Point `--workspace` at the preserved workspace directory from the original run."},
+		"grade_results_unreadable":          {"user", "", "Pass a readable results file written by `waza run --output`."},
+		"grade_results_invalid":             {"user", "", "Use an unmodified results file written by `waza run --output` for this eval."},
+		"grade_results_no_matching_runs":    {"user", "", "Use results from the same eval that include a recorded run for each selected task."},
+		"grade_evidence_invalid":            {"user", "", "Record a fresh run with `waza run` so the saved evidence matches the results file."},
+		"grade_judge_provider_failed":       {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"grade_judge_start_failed":          {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"grade_judge_session_create_failed": {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"grade_judge_session_send_failed":   {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"new_eval_invalid_options":          {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
+		"new_eval_skill_unavailable":        {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
+		"new_eval_skill_invalid":            {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
+		"new_eval_output_exists":            {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
+		"new_eval_output_write_failed":      {"user", "", "Check that the output directory exists and is writable."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
