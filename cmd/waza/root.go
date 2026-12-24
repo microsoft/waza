@@ -177,7 +177,7 @@ func commandOutcome(err error, code int, entered bool) string {
 		return usagetelemetry.CommandCancelled
 	case !entered:
 		return usagetelemetry.CommandSetupError
-	case code == ExitTestFailed:
+	case isVerdict(err, code):
 		return usagetelemetry.CommandTestFailed
 	}
 	return usagetelemetry.CommandRuntimeError

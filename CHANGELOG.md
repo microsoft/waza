@@ -18,9 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waza bug (`waza`), with the code's fix hint. Unknown commands, flags,
   arguments and help topics are reported as command-line problems. Other
   unclassified errors count as possible waza bugs and link to the issue
-  tracker; completed verdicts,
-  cancellations, deadlines and the `waza runner` protocol print no line. Exit
-  codes and telemetry events are unchanged (#1632).
+  tracker; completed verdicts, cancellations, deadlines and the `waza runner`
+  protocol print no line. Exit codes and telemetry fields are unchanged (#1632).
+- A command that fails with exit 1 without a negative verdict, such as a
+  missing required flag or an unreadable input, now prints the fault line and
+  records the `runtime_error` outcome instead of `test_failed`. Completed
+  verdicts, including gate golden failures at exit 2, record `test_failed`
+  (#1632).
 
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to

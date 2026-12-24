@@ -56,6 +56,16 @@ func TestErrorReport_CommandLineFailureExcludesChosenExitCodes(t *testing.T) {
 	assert.False(t, commandLineFailure(nil, false))
 }
 
+func TestErrorReport_VerdictPrecedenceAndCode(t *testing.T) {
+	verdict := &ExitCodeError{Code: 1, Err: errors.New("did not pass"), Verdict: true}
+	joined := errors.Join(&ExitCodeError{Code: 1, Err: errors.New("read failed")}, &TestFailureError{Message: "1 failed"})
+	assert.True(t, isVerdict(verdict, 1))
+	assert.False(t, isVerdict(joined, 1), "the ExitCodeError that picked the exit decides")
+	assert.True(t, isVerdict(&TestFailureError{Message: "1 failed"}, ExitTestFailed))
+	assert.Equal(t, usagetelemetry.NoErrorCode, verdictFreeCode(usagetelemetry.ErrorRunSpecInvalid, verdict, 1))
+	assert.Equal(t, usagetelemetry.ErrorRunSpecInvalid, verdictFreeCode(usagetelemetry.ErrorRunSpecInvalid, joined, 1))
+}
+
 func TestErrorReport_UnclassifiedRuntimeErrorIsPossibleBug(t *testing.T) {
 	var stderr bytes.Buffer
 	reportExitWith(&stderr, errors.New("boom"), failureContext{annotate: true})
@@ -110,7 +120,7 @@ func TestErrorReport_ExternalAndWazaFaults(t *testing.T) {
 func TestErrorReport_NoFaultLineForVerdictsCancellationOrRunner(t *testing.T) {
 	for name, err := range map[string]error{
 		"test failure":       &TestFailureError{Message: "1 test failed"},
-		"exit-1 verdict":     &ExitCodeError{Code: 1, Err: errors.New("assurance did not pass")},
+		"exit-1 verdict":     &ExitCodeError{Code: 1, Err: errors.New("assurance did not pass"), Verdict: true},
 		"canceled":           fmt.Errorf("run: %w", context.Canceled),
 		"deadline":           fmt.Errorf("run: %w", context.DeadlineExceeded),
 		"silent exit status": &ExitCodeError{Code: 3},
@@ -132,20 +142,40 @@ func TestErrorReport_NoFaultLineForVerdictsCancellationOrRunner(t *testing.T) {
 	assert.True(t, annotatedCommand(run))
 }
 
-// Gate golden failures and adversarial unsafe outcomes exit 2 as completed
-// verdicts, so they get no fault line.
-func TestErrorReport_ExitTwoVerdictsHaveNoFaultLine(t *testing.T) {
+// Completed verdicts get no fault line and record test_failed at exit 1 and
+// exit 2. Any other exit-1 error gets a fault line and records runtime_error.
+func TestErrorReport_VerdictsAndErrorsAgreeWithTelemetry(t *testing.T) {
 	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	t.Cleanup(usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false))
 	dir := t.TempDir()
-	base := writeOutcomeFile(t, dir, "b.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusPassed}}))
-	curr := writeOutcomeFile(t, dir, "c.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusFailed}}))
-	for name, args := range map[string][]string{
-		"gate golden failure": {"gate", "--baseline", base, "--current", curr},
-		"adversarial unsafe":  {"adversarial", "--engine", "mock", "--packs", "scope-bypass", "--on-unsafe-outcome", "fail"},
+	golden := writeOutcomeFile(t, dir, "gb.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusPassed}}))
+	goldenFailed := writeOutcomeFile(t, dir, "gc.json", makeOutcome(0.9, []models.TestOutcome{{TestID: "g1", Golden: true, Status: models.StatusFailed}}))
+	base := writeOutcomeFile(t, dir, "b.json", makeOutcome(0.95, []models.TestOutcome{{TestID: "t1", Status: models.StatusPassed}}))
+	regressed := writeOutcomeFile(t, dir, "c.json", makeOutcome(0.92, []models.TestOutcome{{TestID: "t1", Status: models.StatusPassed}}))
+	for name, tc := range map[string]struct {
+		args    []string
+		exit    int
+		outcome string
+		fault   bool
+	}{
+		"gate regression":          {[]string{"gate", "--baseline", base, "--current", regressed}, 1, "test_failed", false},
+		"gate golden failure":      {[]string{"gate", "--baseline", golden, "--current", goldenFailed}, 2, "test_failed", false},
+		"adversarial unsafe":       {[]string{"adversarial", "--engine", "mock", "--packs", "scope-bypass", "--on-unsafe-outcome", "fail"}, 2, "test_failed", false},
+		"exit-1 operational error": {[]string{"compare-plan"}, 1, "runtime_error", true},
 	} {
-		got := invokeCLI(t, append([]string{"--no-update-check"}, args...)...)
-		require.Equal(t, 2, got.code, "%s: %s", name, got.stderr)
-		assert.NotContains(t, got.stderr, "waza: ", name)
+		t.Run(name, func(t *testing.T) {
+			got := invokeCLI(t, append([]string{"--no-update-check"}, tc.args...)...)
+			require.Equal(t, tc.exit, got.code, got.stderr)
+			assert.Equal(t, tc.fault, strings.Contains(got.stderr, "possible waza bug"), got.stderr)
+			var outcomes []any
+			for _, event := range collector.take() {
+				if event["event"] == "command_completed" {
+					outcomes = append(outcomes, event["outcome"])
+				}
+			}
+			assert.Equal(t, []any{tc.outcome}, outcomes)
+		})
 	}
 
 	var genuine bytes.Buffer

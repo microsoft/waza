@@ -97,7 +97,7 @@ func runModelReplay(cmd *cobra.Command, snap *snapshot.Snapshot, source string, 
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), renderModelReplayHuman(report))
 	}
 	if !report.Pass {
-		return exitErr(1, fmt.Errorf("replay diverged: %d issue(s)", len(report.Issues)))
+		return verdictErr(fmt.Errorf("replay diverged: %d issue(s)", len(report.Issues)))
 	}
 	return nil
 }
@@ -132,7 +132,7 @@ func renderBisectResult(cmd *cobra.Command, result snapshot.CompareResult, jsonO
 		_, _ = fmt.Fprint(cmd.OutOrStdout(), sb.String())
 	}
 	if !result.Match {
-		return exitErr(1, fmt.Errorf("ordered tool names and arguments diverge"))
+		return verdictErr(fmt.Errorf("ordered tool names and arguments diverge"))
 	}
 	return nil
 }
@@ -286,4 +286,9 @@ func exitErr(code int, err error) error {
 		err = fmt.Errorf("exit %d", code)
 	}
 	return &ExitCodeError{Code: code, Err: err}
+}
+
+// verdictErr exits 1 for a completed divergence, which is not an error.
+func verdictErr(err error) error {
+	return &ExitCodeError{Code: 1, Err: err, Verdict: true}
 }

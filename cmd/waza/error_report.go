@@ -40,19 +40,30 @@ func annotatedCommand(cmd *cobra.Command) bool {
 	return true
 }
 
-// faultApplies excludes completed verdicts, cancellations and deadlines. A
-// classified code always applies; an unclassified exit 1 may be a verdict.
-func faultApplies(err error, exit int, code usagetelemetry.ErrorCode) bool {
+// isVerdict reports a completed negative result. Like reportExitWith, an
+// ExitCodeError decides first; otherwise a TestFailureError that exits 1.
+func isVerdict(err error, exit int) bool {
+	if exitErr, ok := errors.AsType[*ExitCodeError](err); ok {
+		return exitErr.Verdict
+	}
+	_, testFailure := errors.AsType[*TestFailureError](err)
+	return testFailure && exit == ExitTestFailed
+}
+
+// verdictFreeCode drops the error code of a verdict, which is not an error.
+func verdictFreeCode(code usagetelemetry.ErrorCode, err error, exit int) usagetelemetry.ErrorCode {
+	if isVerdict(err, exit) {
+		return usagetelemetry.NoErrorCode
+	}
+	return code
+}
+
+// faultApplies excludes completed verdicts, cancellations and deadlines.
+func faultApplies(err error, exit int) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if exitErr, ok := errors.AsType[*ExitCodeError](err); ok && exitErr.Verdict {
-		return false
-	}
-	if _, verdict := errors.AsType[*TestFailureError](err); verdict && exit == ExitTestFailed {
-		return false
-	}
-	return code != usagetelemetry.NoErrorCode || exit != ExitTestFailed
+	return !isVerdict(err, exit)
 }
 
 // commandLineFailure reports a Cobra parse, dispatch or argument error. An
@@ -88,7 +99,7 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 // writeFailure prints the diagnostic message and, when it applies, the fault
 // line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
-	applies := fc.annotate && faultApplies(err, exit, fc.code)
+	applies := fc.annotate && faultApplies(err, exit)
 	_, _ = fmt.Fprintln(diagnostics, message)
 	if applies {
 		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))

@@ -103,6 +103,11 @@ fields to the same event; see [Error classification](#error-classification).
 | `task_count_bucket` | `0`, `1`, `2_5`, `6_20`, `21_100`, `gt_100` |
 | `feature` | `llm_judge`, `http_api`, `dashboard`, `mcp_server`, recorded at most once per process |
 
+A command's `test_failed` outcome means it completed with a negative verdict,
+such as failed tests, a gate regression or a strict check that did not pass.
+Other failures after the command starts are `runtime_error`, even when they
+exit 1, so they also print the CLI fault line.
+
 Benchmark counts include each task at most once per pass across actor turns,
 trials, and retries; cache hits and tasks proven not to have reached an actor
 are excluded. Copilot observes the SDK's assistant-turn-start event, while mock
