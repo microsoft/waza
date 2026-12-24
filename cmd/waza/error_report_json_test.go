@@ -19,20 +19,23 @@ import (
 func TestErrorReport_JSONPrintsOneObject(t *testing.T) {
 	isolateUsageTelemetry(t)
 	t.Setenv(ErrorFormatEnv, "json")
-	for name, args := range map[string][]string{
-		"tokens":   {"tokens", "count", "--format", "xml"},
-		"coverage": {"coverage", filepath.Join(t.TempDir(), "missing")},
-		"grade":    {"grade", "eval.yaml"},
-		"new eval": {"new", "eval"},
+	for name, tc := range map[string]struct {
+		args  []string
+		fault string
+	}{
+		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, "waza"},
+		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, "waza"},
+		"grade":    {[]string{"grade", "eval.yaml"}, "user"},
+		"new eval": {[]string{"new", "eval"}, "user"},
 	} {
-		got := invokeCLI(t, append([]string{"--no-update-check"}, args...)...)
+		got := invokeCLI(t, append([]string{"--no-update-check"}, tc.args...)...)
 		require.Equal(t, ExitError, got.code, name)
 		lines := stderrLines(got.stderr)
 		require.Len(t, lines, 1, "%s: %s", name, got.stderr)
 		var body map[string]any
 		require.NoError(t, json.Unmarshal([]byte(lines[0]), &body), name)
 		assert.NotContains(t, body["message"], "Error: ", name)
-		assert.Equal(t, "waza", body["fault"], name)
+		assert.Equal(t, tc.fault, body["fault"], name)
 	}
 }
 func TestErrorReport_JSONMatchesSchema(t *testing.T) {
@@ -49,7 +52,8 @@ func TestErrorReport_JSONMatchesSchema(t *testing.T) {
 	t.Setenv(ErrorFormatEnv, "json")
 	for args, want := range map[string]map[string]any{
 		"run|" + filepath.Join(t.TempDir(), "missing.yaml"): {"error_code": "run_spec_not_found", "fault": "user", "exit_code": float64(2)},
-		"definitely-not-a-command":                          {"error_code": nil, "fault": "waza", "exit_code": float64(2)},
+		"definitely-not-a-command":                          {"error_code": nil, "fault": "user", "hint": commandLineHint, "exit_code": float64(2)},
+		"tokens|count|--format|xml":                         {"error_code": nil, "fault": "waza", "hint": unclassifiedHint, "exit_code": float64(2)},
 	} {
 		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Split(args, "|")...)...)
 		lines := stderrLines(got.stderr)
