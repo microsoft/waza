@@ -91,7 +91,8 @@ func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	}
 }
 
-// The troubleshooting page lists every published code with its fault and hint.
+// The troubleshooting page lists every code the CLI reports, which is every
+// registered code, with its published fault and hint.
 func TestTroubleshootingPageListsEveryCode(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join("..", "site", "src", "content", "docs", "reference", "errors.mdx"))
 	require.NoError(t, err)
@@ -104,8 +105,11 @@ func TestTroubleshootingPageListsEveryCode(t *testing.T) {
 		}
 	}
 	published := publishedFaults(t)
-	require.Equal(t, len(published), rows, "one table row per published code")
-	for _, f := range published {
+	registered := usagetelemetry.RegisteredErrors()
+	require.Equal(t, len(registered), rows, "one table row per registered code")
+	for _, spec := range registered {
+		f, ok := published[string(spec.Code)]
+		require.True(t, ok, "registered code %s is published", spec.Code)
 		fault := f.Fault
 		if f.Service != "" {
 			fault = fmt.Sprintf("%s (%s)", fault, f.Service)
