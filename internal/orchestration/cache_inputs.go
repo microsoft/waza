@@ -460,28 +460,6 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 			inputs.SkillDirs = append(inputs.SkillDirs, dir)
 		}
 	}
-	return r.appendEvalDirSkills(inputs)
-}
-
-// appendEvalDirSkills hashes each skill directly under the eval directory,
-// which the SDK now lists as a skill root (#1674).
-func (r *EvalRunner) appendEvalDirSkills(inputs *cache.ConsumedInputs) (*cache.ConsumedInputs, error) {
-	evalDir, err := filepath.Abs(r.cfg.SpecDir())
-	if err != nil {
-		return nil, fmt.Errorf("resolving eval directory: %w", err)
-	}
-	entries, err := os.ReadDir(evalDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return inputs, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("listing eval directory skills: %w", err)
-	}
-	for _, entry := range entries {
-		dir := filepath.Join(evalDir, entry.Name())
-		if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil && entry.IsDir() && !withinAny(dir, inputs.SkillDirs) {
-			inputs.SkillDirs = append(inputs.SkillDirs, dir)
-		}
-	}
 	return inputs, nil
 }
 

@@ -755,7 +755,7 @@ When `false`, Waza keeps Copilot SDK skill discovery enabled but does not add th
 **Type:** boolean
 **Default:** false
 
-When `true` with `inject_skill_body: false`, Waza appends a scoped trigger-precision routing instruction: invoke the target skill when the task is in scope, otherwise do not invoke it. The flag does not inject the skill body, does not emit a synthetic `<available_skills>` summary, and has no effect when normal skill-body injection is enabled. The target is found in the working directory, `skill_directories`, or the eval file's directory; if it is not found, Waza logs a warning and omits the instruction.
+When `true` with `inject_skill_body: false`, Waza appends a scoped trigger-precision routing instruction: invoke the target skill when the task is in scope, otherwise do not invoke it. The flag does not inject the skill body, does not emit a synthetic `<available_skills>` summary, and has no effect when normal skill-body injection is enabled. The target must be in a session skill directory: the working directory or a `skill_directories` entry. To run from anywhere with the skill beside `eval.yaml`, set `skill_directories: ["."]`. If the target is not found, Waza logs a warning and omits the instruction.
 
 ```yaml
 config:

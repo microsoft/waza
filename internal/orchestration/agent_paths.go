@@ -25,8 +25,10 @@ func (r *EvalRunner) targetDefinitionDirs(tc *models.TestCase, cwd string) []str
 	return execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), r.cfg.SpecDir())
 }
 
-// triggerSkillRouting checks the roots the engine gives the SDK, whose cwd is
-// the process cwd because orchestration leaves SourceDir unset (#1674).
+// triggerSkillRouting checks the roots the engine gives the SDK: the process
+// cwd (orchestration leaves SourceDir unset) and skill paths. The eval
+// directory is a definition fallback only, never an SDK skill root, so a
+// target found only there cannot be invoked and routing is omitted (#1674).
 func (r *EvalRunner) triggerSkillRouting(tc *models.TestCase, noSkills bool) (bool, error) {
 	spec := r.cfg.Spec()
 	if noSkills || !spec.Config.ShouldTriggerSkillRouting() {
@@ -36,5 +38,5 @@ func (r *EvalRunner) triggerSkillRouting(tc *models.TestCase, noSkills bool) (bo
 	if err != nil {
 		return false, fmt.Errorf("resolving skill routing working directory: %w", err)
 	}
-	return execution.TriggerSkillRoutingAvailable(true, r.targetDefinitionDirs(tc, cwd), spec.SkillName), nil
+	return execution.TriggerSkillRoutingAvailable(true, execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), ""), spec.SkillName), nil
 }

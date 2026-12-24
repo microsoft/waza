@@ -1,8 +1,11 @@
 package orchestration
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/config"
@@ -60,21 +63,36 @@ func TestAgentDefinitionInWorkingDirectoryPrecedesEvalDir(t *testing.T) {
 	require.Equal(t, execution.ToolPolicyDenyAll, req.ToolPolicy.Mode)
 }
 
-// #1674: routing for a SKILL.md beside eval.yaml must not depend on cwd.
-func TestTriggerSkillRoutingFindsSkillBesideEval(t *testing.T) {
+// #1674: routing follows the SDK's skill roots (cwd and skill_directories). The
+// eval directory is not one, so from elsewhere the control is omitted with a
+// warning unless skill_directories names it.
+func TestTriggerSkillRoutingFollowsSDKSkillRoots(t *testing.T) {
 	evalDir := t.TempDir()
 	writeAgentFile(t, evalDir, "SKILL.md", "---\nname: my-skill\ndescription: test\n---\nbody\n")
 	inject := false
-	spec := &models.EvalSpec{SkillName: "my-skill", Config: models.Config{EngineType: "mock", ModelID: "mock",
-		InjectSkillBody: &inject, TriggerSkillRouting: true}}
-	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(evalDir)), execution.NewMockEngine("mock"))
-	for name, cwd := range map[string]string{"eval dir": evalDir, "unrelated": t.TempDir()} {
+	for name, tc := range map[string]struct {
+		cwd   string
+		paths []string
+		want  bool
+	}{
+		"eval dir":                           {cwd: evalDir, want: true},
+		"unrelated":                          {cwd: t.TempDir()},
+		"unrelated with skill_directories .": {cwd: t.TempDir(), paths: []string{"."}, want: true},
+	} {
 		t.Run(name, func(t *testing.T) {
-			t.Chdir(cwd)
+			spec := &models.EvalSpec{SkillName: "my-skill", Config: models.Config{EngineType: "mock", ModelID: "mock",
+				InjectSkillBody: &inject, TriggerSkillRouting: true, SkillPaths: tc.paths}}
+			runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(evalDir)), execution.NewMockEngine("mock"))
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+			t.Chdir(tc.cwd)
 			req, err := runner.buildExecutionRequest(&models.TestCase{})
 			require.NoError(t, err)
 			require.True(t, req.SuppressSkillBody)
-			require.True(t, req.TriggerSkillRouting)
+			require.Equal(t, tc.want, req.TriggerSkillRouting)
+			require.Equal(t, !tc.want, strings.Contains(logs.String(), "trigger_skill_routing requested"))
 		})
 	}
 }

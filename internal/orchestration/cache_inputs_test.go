@@ -139,22 +139,6 @@ func TestTaskCacheKey_FingerprintsSkillDiscoveredFromWorkingDirectory(t *testing
 	require.NotEqual(t, edited, key(), "an identical skill at a different injected directory must miss")
 }
 
-// #1674: the SDK lists other skills under the eval directory, so they key the cache.
-func TestTaskCacheKeyFingerprintsEvalDirSkills(t *testing.T) {
-	evalDir := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(evalDir, "other"), 0o755))
-	writeAgentFile(t, filepath.Join(evalDir, "other"), "SKILL.md", "---\nname: other\n---\nv1\n")
-	spec := &models.EvalSpec{SkillName: "demo", Config: models.Config{EngineType: "mock", ModelID: "mock", TimeoutSec: 30, TrialsPerTask: 1}}
-	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(evalDir)), execution.NewMockEngine("mock"))
-	tc := &models.TestCase{TestID: "task", Stimulus: models.TaskStimulus{Message: "go"}}
-	base, err := runner.taskCacheKey(spec, tc)
-	require.NoError(t, err)
-	writeAgentFile(t, filepath.Join(evalDir, "other"), "SKILL.md", "---\nname: other\n---\nv2\n")
-	edited, err := runner.taskCacheKey(spec, tc)
-	require.NoError(t, err)
-	require.NotEqual(t, base, edited)
-}
-
 func TestConsumedCacheInputsMarksCustomWorkspaceRootMode(t *testing.T) {
 	spec := &models.EvalSpec{Config: models.Config{EngineType: "mock", DisabledSkills: []string{"*"}}}
 	task := &models.TestCase{TestID: "task"}

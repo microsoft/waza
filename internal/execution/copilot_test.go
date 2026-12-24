@@ -1049,8 +1049,8 @@ func TestCopilotCreateSession_InjectsAgentFromEvalDir(t *testing.T) {
 			Model:         "gpt-4o-mini",
 			SystemMessage: &copilot.SystemMessageConfig{Mode: "append", Content: expectedSystemMsg},
 			Permissions:   copilot.SessionPermissionOptions{OnRequest: allowAllTools},
-			// The SDK gets the same roots as definition lookup and routing (#1674).
-			Skills: copilot.SessionSkillOptions{Directories: []string{sourceDir, evalDir}},
+			// The eval directory is a definition fallback, not an SDK skill directory.
+			Skills: copilot.SessionSkillOptions{Directories: []string{sourceDir}},
 		},
 	}
 

@@ -554,7 +554,7 @@ tasks:
   - "tasks/trigger/*.yaml"
 ```
 
-`trigger_skill_routing` is optional and scoped to trigger-precision runs. It helps distinguish skill routing from general model fluency by telling the agent to invoke the target skill when the task is in scope, while still withholding the skill body. It has no effect unless `inject_skill_body` is `false`. The target skill can sit in the working directory, a `skill_directories` entry, or beside `eval.yaml`; if Waza cannot find it, it logs a warning and omits the routing instruction.
+`trigger_skill_routing` is optional and scoped to trigger-precision runs. It helps distinguish skill routing from general model fluency by telling the agent to invoke the target skill when the task is in scope, while still withholding the skill body. It has no effect unless `inject_skill_body` is `false`. The target skill must be in a session skill directory: the working directory or a `skill_directories` entry (use `skill_directories: ["."]` for a skill beside `eval.yaml`). If Waza cannot find it there, it logs a warning and omits the routing instruction.
 
 With this setting, Waza still discovers skills and passes their directories to the Copilot SDK, but it does not add the full target `<skill_context>` body (normally prefixed with the skill's absolute base directory) or a synthetic `<available_skills>` summary. This lets `behavior` graders with `required_tools` or `forbidden_tools` and `skill_invocation` graders observe whether the `skill` tool was used. If you also set `disabled_skills: ["*"]`, all skill loading is disabled and this setting has no effect.
 
