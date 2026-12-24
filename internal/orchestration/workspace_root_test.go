@@ -193,6 +193,37 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T)
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks))
 }
 
+// A child of the eval directory that aliases the workspace root would let the
+// definition fallback read workspace-written SKILL.md or .agent.md files.
+func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalChildAlias(t *testing.T) {
+	t.Chdir(t.TempDir())
+	specDir := t.TempDir()
+	workspaceRoot := t.TempDir()
+	spec := &models.EvalSpec{SkillName: "echoer"}
+	tasks := []*models.TestCase{{TestID: "task"}}
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks))
+	if err := os.Symlink(workspaceRoot, filepath.Join(specDir, "linked")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	err := ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks)
+	require.ErrorContains(t, err, "immediate skill discovery alias")
+	require.ErrorContains(t, err, "linked")
+	require.NoError(t, os.Remove(filepath.Join(specDir, "linked")))
+
+	// Definition files read at either level must not resolve into the root.
+	target := filepath.Join(workspaceRoot, "echoer.agent.md")
+	require.NoError(t, os.WriteFile(target, []byte("---\nname: echoer\n---\n"), 0o600))
+	child := filepath.Join(specDir, "child")
+	require.NoError(t, os.Mkdir(child, 0o755))
+	for _, link := range []string{filepath.Join(specDir, "echoer.agent.md"), filepath.Join(child, "SKILL.md")} {
+		require.NoError(t, os.Symlink(target, link))
+		err = ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks)
+		require.ErrorContains(t, err, "skill definition symlink", link)
+		require.NoError(t, os.Remove(link))
+	}
+	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks))
+}
+
 func TestValidateWorkspaceRootDiscoveryOverlapAllowsWorkingDirectoryWhenSkillsDisabled(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
