@@ -18,6 +18,7 @@ internal/harbor/testdata/** text eol=lf
 .github/scripts/release_notes.sh text eol=lf
 .github/scripts/extension_prepare.sh text eol=lf
 .github/scripts/extension_tag.sh text eol=lf
+.github/scripts/extension_recovery_admission.sh text eol=lf
 # Squad commits hash these exact bytes; Windows checkout must retain LF.
 .squad/casting/registry.json text eol=lf
 .squad/casting/history.json text eol=lf

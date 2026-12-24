@@ -255,7 +255,7 @@ func buildFailureError(summary comparisonSummary, threshold float64) error {
 	if len(parts) == 0 {
 		msg = fmt.Sprintf("%d file(s) exceed token limits after changes", summary.ExceededCount)
 	}
-	return &clierrors.ExitCodeError{Code: 1, Err: errors.New(msg)}
+	return &clierrors.ExitCodeError{Code: 1, Err: errors.New(msg), Verdict: true}
 }
 
 // listRefFiles returns the set of markdown files present at a git ref.

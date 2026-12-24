@@ -102,8 +102,8 @@ func ValidateUsageErrorTelemetry14Event(body []byte) error {
 }
 
 // ValidateUsageErrorTelemetry15Event validates one exact schema-1.5 usage
-// event body (taxonomy 1.3 waza run coordinates) with the same pre-decoding
-// checks as schema 1.2.
+// event body (taxonomy 1.3 coordinates: waza run runtime errors, command-line
+// and pre-entry setup errors) with the same pre-decoding checks as schema 1.2.
 func ValidateUsageErrorTelemetry15Event(body []byte) error {
 	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry15Schema, "1.5")
 }

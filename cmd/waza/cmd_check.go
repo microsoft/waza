@@ -82,8 +82,9 @@ func strictSpecVerdict(reports []*readinessReport) error {
 		return nil
 	}
 	return &ExitCodeError{
-		Code: CheckExitSpecViolation,
-		Err:  fmt.Errorf("spec compliance failed for %d skill(s): %s", len(failed), strings.Join(failed, ", ")),
+		Code:    CheckExitSpecViolation,
+		Err:     fmt.Errorf("spec compliance failed for %d skill(s): %s", len(failed), strings.Join(failed, ", ")),
+		Verdict: true,
 	}
 }
 
