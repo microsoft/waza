@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/microsoft/waza/internal/generate"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -48,17 +49,17 @@ func scaffoldCleanupFailure(err error) error {
 	return withErrorCode(usagetelemetry.NoErrorCode, err)
 }
 
-// skillParseError separates a SKILL.md that disappeared after lookup from
-// invalid frontmatter; any other unreadable file stays unclassified.
+// skillParseError separates invalid frontmatter from a SKILL.md that
+// disappeared after lookup; any other read failure stays unclassified.
 func skillParseError(path string, err error) error {
 	wrapped := fmt.Errorf("parsing %s: %w", path, err)
-	if _, unreadable := errors.AsType[*fs.PathError](err); unreadable {
-		if errors.Is(err, fs.ErrNotExist) {
-			return &newEvalSkillLookupError{err: wrapped}
-		}
-		return wrapped
+	if errors.Is(err, generate.ErrInvalidFrontmatter) {
+		return withSentinel(errNewEvalSkillInvalid, wrapped)
 	}
-	return withSentinel(errNewEvalSkillInvalid, wrapped)
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok && errors.Is(pathErr, fs.ErrNotExist) {
+		return &newEvalSkillLookupError{err: wrapped}
+	}
+	return wrapped
 }
 
 func classifyNewEvalError(err error) usagetelemetry.ErrorCode {

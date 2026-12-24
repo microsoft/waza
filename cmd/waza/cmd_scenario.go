@@ -96,14 +96,14 @@ func preflightScaffoldFiles(base string, paths []string) error {
 	for _, path := range paths {
 		parent, parentErr := walkScenarioDirectory(directory, filepath.Dir(path), false)
 		if parentErr != nil {
-			return errors.Join(parentErr, directory.Close())
+			return errors.Join(parentErr, scaffoldCleanupFailure(directory.Close()))
 		}
 		if parent == nil {
 			continue
 		}
 		checkErr := checkScenarioOutput(parent, filepath.Base(path), filepath.Join(base, path))
-		if checkErr = errors.Join(checkErr, parent.Close()); checkErr != nil {
-			return errors.Join(checkErr, directory.Close())
+		if checkErr = errors.Join(checkErr, scaffoldCleanupFailure(parent.Close())); checkErr != nil {
+			return errors.Join(checkErr, scaffoldCleanupFailure(directory.Close()))
 		}
 	}
 	if err := directory.Close(); err != nil {
@@ -208,7 +208,7 @@ func writeScenarioFileAt(parent *os.Root, name, path, contents string) (*os.File
 	}
 	_, statErr := file.Stat()
 	if statErr != nil {
-		return nil, errors.Join(fmt.Errorf("inspecting new scaffold file %s; retained because ownership is unavailable: %w", path, statErr), file.Close())
+		return nil, errors.Join(fmt.Errorf("inspecting new scaffold file %s; retained because ownership is unavailable: %w", path, statErr), scaffoldCleanupFailure(file.Close()))
 	}
 	_, writeErr := file.WriteString(contents)
 	if writeErr != nil {

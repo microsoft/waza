@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/generate"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +37,8 @@ func TestClassifyNewEvalErrorAdmitsOutputFailuresOnlyAtTheScaffoldBoundary(t *te
 		"skill not found":        {&newEvalSkillLookupError{err: errors.New("SKILL.md not found")}, usagetelemetry.ErrorNewEvalSkillUnavailable},
 		"skill vanished":         {skillParseError("SKILL.md", missing), usagetelemetry.ErrorNewEvalSkillUnavailable},
 		"skill unreadable":       {skillParseError("SKILL.md", denied), usagetelemetry.NoErrorCode},
-		"skill frontmatter":      {skillParseError("SKILL.md", errors.New("yaml: bad")), usagetelemetry.ErrorNewEvalSkillInvalid},
+		"skill frontmatter":      {skillParseError("SKILL.md", fmt.Errorf("x: %w", generate.ErrInvalidFrontmatter)), usagetelemetry.ErrorNewEvalSkillInvalid},
+		"skill read error":       {skillParseError("SKILL.md", fmt.Errorf("reading skill file: %w", bufio.ErrTooLong)), usagetelemetry.NoErrorCode},
 		"other sentinel":         {withSentinel(errors.New("other"), errors.New("x")), usagetelemetry.NoErrorCode},
 		"distinct causes joined": {errors.Join(&scaffoldWriteError{err: exists}, withSentinel(errNewEvalInvalidOptions, errors.New("x"))), usagetelemetry.NoErrorCode},
 	} {
