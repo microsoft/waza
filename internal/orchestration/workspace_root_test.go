@@ -167,14 +167,17 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsConfiguredAgentDirectory(t 
 
 func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
-	specDir := t.TempDir()
+	repoRoot := t.TempDir()
+	specDir := filepath.Join(repoRoot, "evals", "demo")
+	require.NoError(t, os.MkdirAll(specDir, 0o755))
 	spec := &models.EvalSpec{SkillName: "echoer"}
 	tasks := []*models.TestCase{{TestID: "task"}}
 
 	err := ValidateWorkspaceRootDiscoveryOverlap(specDir, spec, specDir, tasks)
 	require.ErrorContains(t, err, "eval definition discovery directory")
 	child := filepath.Join(specDir, "workspaces")
-	for _, root := range []string{child, filepath.Join(specDir, "absent"), filepath.Join(specDir, ".workspaces"), filepath.Join(specDir, "node_modules")} {
+	// Roots containing the eval directory can write its definition files too.
+	for _, root := range []string{child, filepath.Join(specDir, "absent"), filepath.Join(specDir, ".workspaces"), filepath.Join(specDir, "node_modules"), repoRoot, filepath.Dir(specDir)} {
 		err = ValidateWorkspaceRootDiscoveryOverlap(root, spec, specDir, tasks)
 		require.ErrorContains(t, err, "eval definition discovery directory", root)
 	}
