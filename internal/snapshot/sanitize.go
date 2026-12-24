@@ -134,15 +134,42 @@ func (p *Policy) checkIdentity(value, field string) error {
 }
 
 // identityError names the rules that matched value, never value itself. A
-// counter-free probe keeps the failed check out of capture statistics.
+// counter-free probe keeps the failed check out of capture statistics. Custom
+// rule names are arbitrary text, so a name that overlaps any text matched
+// during ordered redaction is withheld, and a detail that still contains
+// matched text or matches a rule falls back to a count, then to no detail.
 func (p *Policy) identityError(value, field string) error {
-	probe := Policy{Rules: p.Rules, nonSecretLiterals: p.nonSecretLiterals}
+	probe := Policy{Rules: p.Rules, nonSecretLiterals: p.nonSecretLiterals, collectMatches: true}
 	probe.RedactString(value)
-	names := probe.MatchedRules()
-	for i, name := range names {
-		names[i] = strconv.Quote(name)
+	matched := probe.MatchedRules()
+	var names []string
+	for _, name := range matched {
+		if !containsMatchedText(name, probe.matchedText, true) {
+			names = append(names, strconv.Quote(name))
+		}
 	}
-	return fmt.Errorf("%s requires redaction (matched rules: %s); cannot preserve its identity safely", field, strings.Join(names, ", "))
+	withheld := fmt.Sprintf("%d withheld", len(matched))
+	if len(names) < len(matched) {
+		names = append(names, fmt.Sprintf("%d withheld", len(matched)-len(names)))
+	}
+	for _, detail := range []string{strings.Join(names, ", "), withheld} {
+		if !containsMatchedText(detail, probe.matchedText, false) && (&Policy{Rules: p.Rules}).RedactString(detail) == detail {
+			return fmt.Errorf("%s requires redaction (matched rules: %s); cannot preserve its identity safely", field, detail)
+		}
+	}
+	return fmt.Errorf("%s requires redaction; cannot preserve its identity safely", field)
+}
+
+// containsMatchedText reports whether text contains lowercase matched text or,
+// when inside is set, lies within it.
+func containsMatchedText(text string, matches []string, inside bool) bool {
+	text = strings.ToLower(text)
+	for _, match := range matches {
+		if strings.Contains(text, match) || inside && strings.Contains(match, text) {
+			return true
+		}
+	}
+	return false
 }
 
 func redactTypedWithChanges[T any](value T, policy *Policy) (T, bool, error) {

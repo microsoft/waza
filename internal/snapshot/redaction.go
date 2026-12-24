@@ -46,6 +46,10 @@ type Policy struct {
 	matchedRules      map[string]bool `yaml:"-" json:"-"`
 	nonSecretLiterals map[string]bool
 	preservedCount    int
+
+	// collectMatches records lowercase matched text for identity diagnostics.
+	collectMatches bool
+	matchedText    []string
 }
 
 // DefaultPolicyWithNonSecretLiterals is only for evaluator-controlled synthetic
@@ -251,6 +255,7 @@ func (p *Policy) RedactString(s string) string {
 		if len(matches) == 0 {
 			continue
 		}
+		p.recordMatchedText(s, matches)
 		if p.matchedRules == nil {
 			p.matchedRules = map[string]bool{}
 		}
@@ -259,6 +264,17 @@ func (p *Policy) RedactString(s string) string {
 		s = r.compiled.ReplaceAllString(s, RedactionPlaceholder)
 	}
 	return s
+}
+
+func (p *Policy) recordMatchedText(s string, matches [][]int) {
+	if !p.collectMatches {
+		return
+	}
+	for _, match := range matches {
+		if match[1] > match[0] {
+			p.matchedText = append(p.matchedText, strings.ToLower(s[match[0]:match[1]]))
+		}
+	}
 }
 
 func (p *Policy) redactFixtureString(s string) string {
@@ -275,6 +291,7 @@ func (p *Policy) redactFixtureString(s string) string {
 		if len(matches) == 0 {
 			continue
 		}
+		p.recordMatchedText(s, matches)
 		var out strings.Builder
 		nextOrigins := make([]int, 0, len(s))
 		cursor := 0
