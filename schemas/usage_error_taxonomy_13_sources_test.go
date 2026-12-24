@@ -49,6 +49,15 @@ var taxonomy13PendingSources = map[string]string{
 	"grade_results_invalid":               "#1635",
 	"grade_results_no_matching_runs":      "#1635",
 	"grade_evidence_invalid":              "#1635",
+	"quality_invalid_options":             "#1635",
+	"quality_skill_unavailable":           "#1635",
+	"quality_skill_invalid":               "#1635",
+	"quality_judge_response_invalid":      "#1635",
+	"adversarial_config_invalid":          "#1635",
+	"adversarial_spec_not_found":          "#1635",
+	"adversarial_spec_invalid":            "#1635",
+	"adversarial_skill_unavailable":       "#1635",
+	"adversarial_output_write_failed":     "#1635",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
