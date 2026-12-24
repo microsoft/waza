@@ -136,21 +136,28 @@ func trackLifecycle(ctx context.Context, recorder *lifecycleRecorder, interval t
 		}
 	})
 	requested := false
-	requestDone := make(chan struct{})
-	stopRequest := context.AfterFunc(ctx, func() {
-		defer close(requestDone)
+	request := func() {
 		reason := executionlifecycle.ReasonCaller
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			reason = executionlifecycle.ReasonDeadline
 		}
 		requested = true
 		recorder.record(executionlifecycle.Event{Event: executionlifecycle.CancelRequested, At: now(), Reason: reason})
+	}
+	requestDone := make(chan struct{})
+	stopRequest := context.AfterFunc(ctx, func() {
+		defer close(requestDone)
+		request()
 	})
 
 	report := run(ctx)
 
+	// stop also wins when ctx is done but the callback has not started, as
+	// when run returns on Done first; the stop was still requested.
 	if !stopRequest() {
 		<-requestDone
+	} else if ctx.Err() != nil {
+		request()
 	}
 	close(done)
 	heartbeats.Wait()

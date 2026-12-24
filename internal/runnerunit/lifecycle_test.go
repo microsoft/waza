@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,6 +380,76 @@ func TestLifecycleObserverSeesOnlyCommittedEvents(t *testing.T) {
 	recorder.append(executionlifecycle.Event{Event: executionlifecycle.Heartbeat, At: time.Now()})
 	if observed != 0 {
 		t.Fatalf("observer reported %d uncommitted events", observed)
+	}
+}
+
+// heldAfterFuncs closes Done on cancel but runs AfterFunc callbacks only on
+// release, like the budget attempt context, which runs them after unlocking.
+type heldAfterFuncs struct {
+	context.Context
+	mu   sync.Mutex
+	held []func()
+}
+
+func (c *heldAfterFuncs) AfterFunc(f func()) func() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held = append(c.held, f)
+	return func() bool { return false }
+}
+
+// Value hides the embedded cancel context, so stdlib AfterFunc uses the
+// AfterFunc method above rather than registering with it directly.
+func (c *heldAfterFuncs) Value(any) any { return nil }
+
+func (c *heldAfterFuncs) release() {
+	c.mu.Lock()
+	held := c.held
+	c.held = nil
+	c.mu.Unlock()
+	for _, f := range held {
+		f()
+	}
+}
+
+func TestLifecycleRecordsStopObservedBeforeItsCallback(t *testing.T) {
+	backend, err := artifactmanifest.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	execID, _ := executionattempt.NewExecutionID()
+	decisionID, _ := executionattempt.NewDecisionID()
+	scope, err := executionlifecycle.Scope(execID, artifactmanifest.Hash([]byte("reservation")), decisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := executionlifecycle.Open(backend, scope, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	ctx := &heldAfterFuncs{Context: parent}
+	var committed []string
+	recorder := newLifecycleRecorder(ctx, journal)
+	recorder.appended = func(event executionlifecycle.Event) {
+		committed = append(committed, string(event.Event)+":"+event.Reason)
+	}
+	trackLifecycle(ctx, recorder, time.Minute, func(context.Context) Report {
+		cancel()
+		return Report{Status: "completed"}
+	})
+	// Late callbacks must not record the request a second time.
+	ctx.release()
+	finishLifecycle(recorder, runnerterminal.Canceled)
+	recorder.close()
+	if err := journal.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"started:", "cancel_requested:caller", "cancel_acknowledged:", "finished:"}
+	if !slices.Equal(committed, want) {
+		t.Fatalf("journal committed %v, want %v", committed, want)
 	}
 }
 
