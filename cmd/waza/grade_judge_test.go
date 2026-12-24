@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -32,6 +33,7 @@ type gradeJudgeTestEngine struct {
 	initErr, shutdownErr error
 	inits, shutdowns     int
 	messages             []string
+	models               []string
 }
 
 func (e *gradeJudgeTestEngine) Initialize(context.Context) error {
@@ -41,6 +43,7 @@ func (e *gradeJudgeTestEngine) Initialize(context.Context) error {
 
 func (e *gradeJudgeTestEngine) Execute(_ context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 	e.messages = append(e.messages, req.Message)
+	e.models = append(e.models, req.ModelID)
 	for _, tool := range req.Tools {
 		if tool.Name == "set_waza_grade_pass" {
 			if _, err := tool.Handler(copilot.ToolInvocation{ToolName: tool.Name,
@@ -212,4 +215,63 @@ func TestWithdrawnVerdictsKeepsPriorDiagnostics(t *testing.T) {
 		require.Empty(t, run.Validations)
 	}
 	require.Contains(t, runs[1].Validations, "judge", "the caller's runs must not be mutated")
+}
+
+func TestGradeLegacyPromptGradersUseTheirOwnModel(t *testing.T) {
+	spec, results, workspace := setupLegacyJudgeGrade(t, `id: task-003
+name: Task Three
+inputs:
+  prompt: "Say hello"
+graders:
+  - name: pinned
+    type: prompt
+    config:
+      prompt: Check whether the answer says hello.
+      model: grader-model
+  - name: defaulted
+    type: prompt
+    config:
+      prompt: Check whether the answer says hello.
+`)
+	engine := &gradeJudgeTestEngine{}
+	injectGradeJudge(t, func(string) execution.AgentEngine { return engine })
+
+	require.NoError(t, runGrade(t.Context(), io.Discard, io.Discard, spec, "task-003", results, workspace, "judge-model", "", false))
+	slices.Sort(engine.models)
+	require.Equal(t, []string{"grader-model", "judge-model"}, engine.models,
+		"each request names its grader's model, which CopilotEngine uses for that session")
+	require.Equal(t, 1, engine.inits, "one lazy judge serves every legacy grader")
+}
+
+func TestGradeMixedEvidenceAndLegacyPromptGraders(t *testing.T) {
+	spec, results, original := savedEvidenceFixture(t)
+	source, err := os.ReadFile(spec)
+	require.NoError(t, err)
+	source = append(source, []byte(`  - name: legacy
+    type: prompt
+    config:
+      prompt: Check whether the answer says hello.
+`)...)
+	require.NoError(t, os.WriteFile(spec, source, 0600))
+	original.TestOutcomes[0].Runs[0].FinalOutput = "MIXED_SAVED_OUTPUT_CANARY"
+	data, err := json.Marshal(original)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(results, data, 0600))
+	legacy := &gradeJudgeTestEngine{}
+	injectGradeJudge(t, func(string) execution.AgentEngine { return legacy })
+	evidenceCalls := 0
+	output := filepath.Join(t.TempDir(), "graded.json")
+
+	err = runGradeWithJudge(t.Context(), io.Discard, io.Discard, spec, "task", results, filepath.Dir(spec), "", output, false, "",
+		successfulSavedEvidenceJudge(t, &evidenceCalls))
+	require.NoError(t, err)
+	require.Equal(t, 1, evidenceCalls)
+	require.Len(t, legacy.messages, 1)
+	require.Contains(t, legacy.messages[0], "MIXED_SAVED_OUTPUT_CANARY", "the legacy grader judges the saved output")
+	graded, err := models.LoadEvaluationOutcome(output)
+	require.NoError(t, err)
+	validations := graded.TestOutcomes[0].Runs[0].Validations
+	require.Contains(t, validations, "judge")
+	require.Contains(t, validations, "legacy")
+	require.True(t, validations["legacy"].Passed)
 }

@@ -159,13 +159,10 @@ func usesLegacyPromptJudge(configs []models.GraderConfig, task *models.TestCase)
 	return false
 }
 
-// legacyGradeExecutor returns the judge for prompt graders without
-// evidence_context; evidence regrades use their isolated executor instead.
-func legacyGradeExecutor(source evidenceGradeSource, usesEvidence bool) graders.Executor {
-	if usesEvidence {
-		return nil
-	}
-	return source.LegacyExecutor
+// savedOutputPresent reports whether a saved run's final output is a complete
+// candidate, which requires that it recorded no execution error.
+func savedOutputPresent(run *models.RunResult) bool {
+	return run.ErrorMsg == "" && run.Status != models.StatusError
 }
 
 // regradeUsageSnapshot omits regrade_usage when only legacy judging was

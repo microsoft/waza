@@ -2184,8 +2184,10 @@ the ended actor session and are rejected before grading; rerun them with `waza r
 Final prompt graders with `config.evidence_context` instead verify the persisted
 `judge_evidence` bundle and create fresh isolated judge sessions, never resuming
 saved actor/judge sessions or fetching `snapshot_path`. Evidence-only grading
-does not inspect `--workspace`. Do not mix it with legacy prompt graders or
-`--evidence-snapshot`; newly selected files must already be captured.
+does not inspect `--workspace`. Legacy prompt graders in the same task judge the
+saved final output, as in `waza run`, so that regrade still needs `--workspace`.
+Do not combine evidence regrading with `--evidence-snapshot`; newly selected
+files must already be captured.
 
 ```bash
 waza grade examples/evidence-judge/eval.yaml --results results.json --task report --output regraded.json

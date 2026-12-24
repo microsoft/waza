@@ -569,10 +569,13 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		Outcome:            make(map[string]any),
 		Metadata:           make(map[string]any),
 		JudgeModelFallback: spec.Config.ModelID,
-		// Error-status runs returned above, so a non-evidence run's saved
-		// output is the candidate for legacy prompt graders.
-		OutputPresent: !usesEvidence,
-		Executor:      legacyGradeExecutor(source, usesEvidence),
+		// Error-status non-evidence runs returned above. An evidence run's
+		// saved output is the legacy prompt graders' candidate only when it
+		// recorded no execution error, as in `waza run`.
+		OutputPresent: savedOutputPresent(run),
+		// Legacy prompt graders mixed with evidence_context graders use the
+		// lazy judge; evidence graders use EvidenceExecutor.
+		Executor: source.LegacyExecutor,
 	}
 	if usesEvidence {
 		origin, err := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: source.EvalID, Task: tc, Run: run})
@@ -606,7 +609,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 				continue
 			}
 			if parameters.EvidenceContext == nil {
-				return fail(errors.New("evidence regrading cannot be mixed with legacy prompt graders; opt every prompt grader into evidence_context"), true)
+				continue
 			}
 			if _, err := judgeevidence.Delivery(run.JudgeEvidence, origin, *parameters.EvidenceContext); err != nil {
 				return fail(err, true)
