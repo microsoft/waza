@@ -46,7 +46,8 @@ Prompt graders may contact the configured judge model.
 Final prompt graders with config.evidence_context use the persisted frozen
 judge_evidence bundle in a fresh isolated judge session, without resuming the
 actor or following snapshot_path. Evidence-only grading does not inspect
---workspace. Do not combine it with legacy prompt graders or --evidence-snapshot.
+--workspace. Legacy prompt graders in the same task judge the saved final
+output and need --workspace. Do not combine it with --evidence-snapshot.
 New judge usage is recorded separately as regrade_usage; original billing stays
 unchanged. Ordinary failed judgments retain exit 0; operational errors return
 nonzero and omit overall_score in the stdout summary.
