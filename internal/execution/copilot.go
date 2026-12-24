@@ -2296,31 +2296,22 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 }
 
 // TargetDefinitionDirs returns the roots searched for the target SKILL.md or
-// .agent.md: cwd, then skill paths, then the eval directory as a fallback so
-// discovery does not depend on the launch directory (#1466). Entries are
-// deduplicated by cleaned absolute path, keeping the first occurrence.
+// .agent.md: cwd, skill paths, then the eval directory (#1466), dropping blank
+// entries and later duplicates of the same absolute path.
 func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []string {
 	dirs := make([]string, 0, len(skillPaths)+2)
 	seen := make(map[string]bool, len(skillPaths)+2)
-	add := func(dir string) {
-		if strings.TrimSpace(dir) == "" {
-			return
+	for _, dir := range append(append([]string{cwd}, skillPaths...), evalDir) {
+		key, err := filepath.Abs(dir)
+		if err != nil {
+			key = filepath.Clean(dir)
 		}
-		key := filepath.Clean(dir)
-		if abs, err := filepath.Abs(key); err == nil {
-			key = abs
-		}
-		if seen[key] {
-			return
+		if strings.TrimSpace(dir) == "" || seen[key] {
+			continue
 		}
 		seen[key] = true
 		dirs = append(dirs, dir)
 	}
-	add(cwd)
-	for _, dir := range skillPaths {
-		add(dir)
-	}
-	add(evalDir)
 	return dirs
 }
 
@@ -2379,15 +2370,13 @@ func IsSkillAvailable(skillDirs []string, skillName string) bool {
 	return err == nil && sd != nil
 }
 
-// TriggerSkillRoutingAvailable reports whether a requested routing control can
-// apply to the SDK's skill roots, warning instead of silently dropping it when
-// the target is not among them (#1674).
+// TriggerSkillRoutingAvailable keeps a requested routing control only when the
+// target is in the SDK's skill roots, warning when it is dropped (#1674).
 func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
 	if !requested || IsSkillAvailable(skillDirs, skillName) {
 		return requested
 	}
-	slog.Warn("trigger_skill_routing requested but the target skill is not in the session's skill directories; routing instruction omitted",
-		"skill", skillName, "dirs", skillDirs)
+	slog.Warn("trigger_skill_routing requested but the target skill is not in the session's skill directories; routing instruction omitted", "skill", skillName, "dirs", skillDirs)
 	return false
 }
 func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition, error) {

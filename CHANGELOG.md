@@ -95,15 +95,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
-- A custom agent's `.agent.md` `tools:` policy, implicit `agent_tools_implicit`
-  grader and agent body now apply from any launch directory. The eval file's
-  directory is searched after the working directory and skill paths, so
-  `waza run examples/custom-agent/eval.yaml` from a repository root is no
-  longer unrestricted ([#1466](https://github.com/microsoft/waza/issues/1466)).
-- `trigger_skill_routing` now applies to a `SKILL.md` beside `eval.yaml` when
-  launched from the eval directory, and warns instead of silently dropping the
-  control when the target is not in the session's skill directories
-  ([#1674](https://github.com/microsoft/waza/issues/1674)).
+- A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
+  apply from any launch directory: the eval file's directory is searched after
+  the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- `trigger_skill_routing` checks the session's skill directories, including the
+  working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).

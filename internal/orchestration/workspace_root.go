@@ -356,10 +356,7 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 				return err
 			}
 		}
-		// The eval directory is the fallback root for the target definition.
-		// Only it and its immediate children are read, so a workspace root
-		// at either level, or an immediate child aliasing it, is rejected;
-		// deeper roots are never read.
+		// The eval directory and its immediate children are the definition fallback.
 		if specDir != "" {
 			if err := validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir); err != nil {
 				return err
@@ -388,34 +385,24 @@ func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolving %s %q: %w", description, specDir, err)
 	}
-	// Discovery reads the eval directory and its immediate children, so a
-	// workspace root at either level can supply the target definition.
-	for _, candidate := range []string{canonicalRoot, filepath.Dir(canonicalRoot)} {
-		if samePlacementDirectory(candidate, canonicalEval) {
-			return fmt.Errorf("workspace root %q cannot be or be directly inside the %s %q", workspaceRoot, description, specDir)
-		}
+	// Discovery reads the eval directory's immediate children.
+	parent := filepath.Dir(canonicalRoot)
+	parentInfo, parentErr := os.Stat(parent)
+	evalInfo, evalErr := os.Stat(canonicalEval)
+	if parent == canonicalEval || parentErr == nil && evalErr == nil && os.SameFile(parentInfo, evalInfo) {
+		return fmt.Errorf("workspace root %q cannot be directly inside the %s %q", workspaceRoot, description, specDir)
 	}
-	// A root containing the eval directory lets task writes replace its definitions.
-	rel, relErr := filepath.Rel(canonicalRoot, canonicalEval)
-	contains := relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	if !contains {
+	// A root that is or contains the eval directory lets task writes replace its definitions.
+	contains, relErr := pathIsWithinDirectory(canonicalRoot, canonicalEval)
+	if relErr != nil || !contains {
 		if contains, err = existingAncestorHasIdentity(canonicalEval, canonicalRoot); err != nil {
 			return fmt.Errorf("comparing %s %q with workspace root %q: %w", description, specDir, workspaceRoot, err)
 		}
 	}
 	if contains {
-		return fmt.Errorf("workspace root %q cannot contain the %s %q", workspaceRoot, description, specDir)
+		return fmt.Errorf("workspace root %q cannot be or contain the %s %q", workspaceRoot, description, specDir)
 	}
 	return validateImmediateDiscoveryAliases(workspaceRoot, canonicalEval, description)
-}
-
-func samePlacementDirectory(a, b string) bool {
-	if !pathsHaveDistinctVolumes(a, b) && a == b {
-		return true
-	}
-	aInfo, aErr := os.Stat(a)
-	bInfo, bErr := os.Stat(b)
-	return aErr == nil && bErr == nil && os.SameFile(aInfo, bInfo)
 }
 
 // validateSkillWorkingDirectoryOverlap matches the SDK's use of cwd as one
@@ -506,8 +493,7 @@ func validateImmediateDiscoveryAliases(workspaceRoot, dir, description string) e
 	return nil
 }
 
-// validateDefinitionFileAliases checks the SKILL.md and .agent.md symlinks that
-// definition discovery reads directly inside dir.
+// validateDefinitionFileAliases checks definition-file symlinks directly inside dir.
 func validateDefinitionFileAliases(workspaceRoot, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
@@ -528,9 +514,8 @@ func validateDefinitionFileAliases(workspaceRoot, dir string) error {
 	return nil
 }
 
-// validateDefinitionFileAlias rejects a definition-file symlink whose live or
-// future target lies in or over the workspace root. Names match
-// case-insensitively because Windows discovery opens SKILL.md that way.
+// validateDefinitionFileAlias rejects a definition symlink whose live or future target overlaps the
+// workspace root. Names match case-insensitively, as Windows discovery opens SKILL.md.
 func validateDefinitionFileAlias(workspaceRoot, path string) error {
 	name := strings.ToLower(filepath.Base(path))
 	if name != "skill.md" && !strings.HasSuffix(name, ".agent.md") {

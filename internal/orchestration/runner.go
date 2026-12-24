@@ -2603,9 +2603,8 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 	if err != nil {
 		return nil, err
 	}
-	// The eval directory is only consulted for target definitions, which are
-	// not loaded when skills are disabled.
-	evalDir := ""
+
+	evalDir := "" // definition fallback only; definitions are not loaded without skills
 	if !noSkills {
 		evalDir = r.cfg.SpecDir()
 	}

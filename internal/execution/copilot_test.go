@@ -1032,61 +1032,38 @@ func TestCopilotCreateSession_InjectsAgentFromEvalDir(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
 	sessionMock := newSessionMock(ctrl)
-
-	sourceDir := t.TempDir()
-	evalDir := t.TempDir()
+	sourceDir, evalDir := t.TempDir(), t.TempDir()
 	agent := "---\nname: echoer\ndescription: A test\ntools: [view]\n---\nEcho only."
 	require.NoError(t, os.WriteFile(filepath.Join(evalDir, "echoer.agent.md"), []byte(agent), 0644))
 	require.Empty(t, buildSkillSystemMessage([]string{sourceDir}, "echoer", true))
-
 	expectedSystemMsg := buildSkillSystemMessage([]string{evalDir}, "echoer", true)
 	require.Contains(t, expectedSystemMsg, "Echo only.")
-
-	expectedConfig := sessionConfigMatcher{
-		t:         t,
-		sourceDir: sourceDir,
-		expected: copilot.CreateSessionOptions{
-			Model:         "gpt-4o-mini",
-			SystemMessage: &copilot.SystemMessageConfig{Mode: "append", Content: expectedSystemMsg},
-			Permissions:   copilot.SessionPermissionOptions{OnRequest: allowAllTools},
-			// The eval directory is a definition fallback, not an SDK skill directory.
-			Skills: copilot.SessionSkillOptions{Directories: []string{sourceDir}},
-		},
-	}
-
-	clientMock.EXPECT().CreateSession(gomock.Any(), expectedConfig).Return(sessionMock, nil)
+	clientMock.EXPECT().CreateSession(gomock.Any(), sessionConfigMatcher{t: t, sourceDir: sourceDir, expected: copilot.CreateSessionOptions{
+		Model:         "gpt-4o-mini",
+		SystemMessage: &copilot.SystemMessageConfig{Mode: "append", Content: expectedSystemMsg},
+		Permissions:   copilot.SessionPermissionOptions{OnRequest: allowAllTools},
+		Skills:        copilot.SessionSkillOptions{Directories: []string{sourceDir}}, // eval dir is not an SDK root
+	}}).Return(sessionMock, nil)
 	sessionMock.EXPECT().Disconnect()
 	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
 	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 	sessionMock.EXPECT().SessionID().Return("session-1")
-
 	engine := NewCopilotEngineBuilder("gpt-4o-mini", &CopilotEngineBuilderOptions{
-		NewCopilotClient: func(clientOptions *copilot.ClientOptions) CopilotClient { return clientMock },
+		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return clientMock },
 	}).Build()
-	defer func() {
-		require.NoError(t, engine.Shutdown(context.Background()))
-	}()
+	defer func() { require.NoError(t, engine.Shutdown(context.Background())) }()
 	require.NoError(t, engine.Initialize(context.Background()))
-
-	resp, err := engine.Execute(context.Background(), &ExecutionRequest{
-		Message:   "hello",
-		SkillName: "echoer",
-		SourceDir: sourceDir,
-		EvalDir:   evalDir,
-	})
+	resp, err := engine.Execute(context.Background(), &ExecutionRequest{Message: "hello", SkillName: "echoer", SourceDir: sourceDir, EvalDir: evalDir})
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 }
 
 func TestTargetDefinitionDirs(t *testing.T) {
-	cwd := t.TempDir()
+	cwd, evalDir := t.TempDir(), t.TempDir()
 	skills := filepath.Join(cwd, "skills")
-	evalDir := t.TempDir()
-	require.Equal(t, []string{cwd, skills, evalDir},
-		TargetDefinitionDirs(cwd, []string{" ", skills, skills + string(filepath.Separator)}, evalDir))
+	require.Equal(t, []string{cwd, skills, evalDir}, TargetDefinitionDirs(cwd, []string{" ", skills, skills + string(filepath.Separator)}, evalDir))
 	require.Equal(t, []string{cwd}, TargetDefinitionDirs(cwd, nil, filepath.Join(cwd, ".")))
-	require.Equal(t, []string{cwd}, TargetDefinitionDirs(cwd, nil, ""))
 	require.Equal(t, []string{cwd + " "}, TargetDefinitionDirs(cwd+" ", nil, ""), "nonblank roots are kept verbatim")
 }
 

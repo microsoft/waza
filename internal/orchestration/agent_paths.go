@@ -19,16 +19,13 @@ func (r *EvalRunner) taskAgentPaths(tc *models.TestCase) ([]string, error) {
 	return resolved, nil
 }
 
-// targetDefinitionDirs lists the roots searched for the selected skill or
-// agent definition, ending with the eval directory (#1466).
+// targetDefinitionDirs lists the roots searched for the target definition (#1466).
 func (r *EvalRunner) targetDefinitionDirs(tc *models.TestCase, cwd string) []string {
 	return execution.TargetDefinitionDirs(cwd, r.taskSkillPaths(tc), r.cfg.SpecDir())
 }
 
-// triggerSkillRouting checks the roots the engine gives the SDK: the process
-// cwd (orchestration leaves SourceDir unset) and skill paths. The eval
-// directory is a definition fallback only, never an SDK skill root, so a
-// target found only there cannot be invoked and routing is omitted (#1674).
+// triggerSkillRouting checks the SDK skill roots: the process cwd and skill
+// paths, not the eval directory, which is a definition fallback only (#1674).
 func (r *EvalRunner) triggerSkillRouting(tc *models.TestCase, noSkills bool) (bool, error) {
 	spec := r.cfg.Spec()
 	if noSkills || !spec.Config.ShouldTriggerSkillRouting() {
