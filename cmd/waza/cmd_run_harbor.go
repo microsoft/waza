@@ -52,7 +52,7 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 	if engine != "harbor" {
 		for _, name := range harborOnlyFlags {
 			if cmd.Flags().Changed(name) {
-				return fmt.Errorf("--%s requires --engine harbor or config.executor: harbor", name)
+				return runOptionError(fmt.Errorf("--%s requires --engine harbor or config.executor: harbor", name))
 			}
 		}
 		return nil
@@ -60,7 +60,7 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 	if root, err := resolveWorkspaceRoot(cmd); err != nil {
 		return err
 	} else if root != "" {
-		return errors.New("--workspace-root and WAZA_WORKSPACE_ROOT are not supported by the Harbor engine")
+		return runOptionError(errors.New("--workspace-root and WAZA_WORKSPACE_ROOT are not supported by the Harbor engine"))
 	}
 	allowed := map[string]bool{
 		"engine": true, "model": true, "trials": true, "context-dir": true,
@@ -79,7 +79,10 @@ func validateHarborRunFlags(cmd *cobra.Command, engine string) error {
 			invalid = errors.Join(invalid, fmt.Errorf("--%s is not supported by the Harbor engine", f.Name))
 		}
 	})
-	return invalid
+	if invalid != nil {
+		return runOptionError(invalid)
+	}
+	return nil
 }
 
 // prepareHarborSkills applies workspace skill defaults with the same rule as
