@@ -425,7 +425,9 @@ func TestUsageTelemetry_CommandOutcome(t *testing.T) {
 	assert.Equal(t, usagetelemetry.CommandSuccess, commandOutcome(nil, ExitSuccess, true))
 	assert.Equal(t, usagetelemetry.CommandCancelled, commandOutcome(context.Canceled, ExitError, true))
 	assert.Equal(t, usagetelemetry.CommandSetupError, commandOutcome(assert.AnError, ExitError, false))
-	assert.Equal(t, usagetelemetry.CommandTestFailed, commandOutcome(assert.AnError, ExitTestFailed, true))
+	assert.Equal(t, usagetelemetry.CommandTestFailed, commandOutcome(&TestFailureError{Message: "1 failed"}, ExitTestFailed, true))
+	assert.Equal(t, usagetelemetry.CommandTestFailed, commandOutcome(&ExitCodeError{Code: 2, Err: assert.AnError, Verdict: true}, 2, true))
+	assert.Equal(t, usagetelemetry.CommandRuntimeError, commandOutcome(&ExitCodeError{Code: 1, Err: assert.AnError}, ExitTestFailed, true))
 	assert.Equal(t, usagetelemetry.CommandRuntimeError, commandOutcome(assert.AnError, ExitError, true))
 }
 

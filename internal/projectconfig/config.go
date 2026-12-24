@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	wazaconfig "github.com/microsoft/waza/internal/config"
@@ -227,7 +229,10 @@ func Load(startDir string) (*ProjectConfig, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, nil // no file found → return defaults
 		}
-		return nil, fmt.Errorf("loading .waza.yaml: %w", err)
+		if errors.Is(err, errNotRegularFile) {
+			return nil, &LoadError{detail: "must be a regular file", cause: err}
+		}
+		return nil, &LoadError{detail: "cannot read project configuration; check file access", cause: err}
 	}
 
 	cfg.Dir = filepath.Dir(configPath)
@@ -236,15 +241,31 @@ func Load(startDir string) (*ProjectConfig, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 
-	if err := decoder.Decode(&fileCfg); err != nil {
-		return nil, fmt.Errorf("parsing .waza.yaml: %w", err)
+	if err := decoder.Decode(&fileCfg); errors.Is(err, io.EOF) {
+		return nil, &LoadError{detail: "expected a YAML mapping"}
+	} else if err != nil {
+		return nil, parseLoadError(err)
 	}
-	fileCfg.Defaults.modelPresent = projectModelPresent(data)
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err == nil {
+		return nil, &LoadError{line: strconv.Itoa(extra.Line), detail: "expected a single YAML document"}
+	} else if !errors.Is(err, io.EOF) {
+		return nil, parseLoadError(err)
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, parseLoadError(err)
+	}
+	root := document.Content[0] // Successful Decode guarantees a document.
+	if root.Kind != yaml.MappingNode {
+		return nil, &LoadError{line: strconv.Itoa(root.Line), detail: "expected a YAML mapping"}
+	}
+	fileCfg.Defaults.modelPresent = projectModelPresent(&document)
 
 	// Merge file values onto defaults.
 	mergeConfig(cfg, &fileCfg)
 	if err := validateConfig(cfg); err != nil {
-		return nil, err
+		return nil, &LoadError{line: fieldLine(&document, err.key), detail: err.key + " " + err.reason}
 	}
 
 	return cfg, nil
@@ -263,9 +284,15 @@ func findConfigFile(dir string) (string, []byte, error) {
 
 	for i := 0; i < 10; i++ {
 		p := filepath.Join(dir, ".waza.yaml")
-		data, err := os.ReadFile(p)
+		data, err := readRegularFile(p)
 		if err == nil {
 			return p, data, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			// A dangling symlink is present but unreadable; don't skip it.
+			if _, lstatErr := os.Lstat(p); lstatErr == nil {
+				err = errNotRegularFile
+			}
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", nil, fmt.Errorf("reading %q: %w", p, err)
@@ -402,12 +429,8 @@ func (c *DefaultsConfig) ModelPresent() bool {
 	return c != nil && c.modelPresent
 }
 
-func projectModelPresent(data []byte) bool {
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil || len(document.Content) == 0 {
-		return false
-	}
-	defaults := yamlMappingValue(document.Content[0], "defaults", make(map[*yaml.Node]bool))
+func projectModelPresent(document *yaml.Node) bool {
+	defaults := yamlMappingValue(document, "defaults", make(map[*yaml.Node]bool))
 	return yamlMappingValue(defaults, "model", make(map[*yaml.Node]bool)) != nil
 }
 
@@ -463,12 +486,12 @@ func yamlMergedMappingValue(node *yaml.Node, key string, visited map[*yaml.Node]
 	return nil
 }
 
-func validateConfig(cfg *ProjectConfig) error {
+func validateConfig(cfg *ProjectConfig) *invalidField {
 	if err := validateFileName("files.evalFile", cfg.Files.EvalFile); err != nil {
 		return err
 	}
 	if strings.TrimSpace(cfg.Files.TaskGlob) == "" {
-		return errors.New("files.taskGlob must not be empty")
+		return &invalidField{"files.taskGlob", "must not be empty"}
 	}
 	if err := validateFileSuffix("files.taskFileSuffix", cfg.Files.TaskFileSuffix); err != nil {
 		return err
@@ -477,35 +500,35 @@ func validateConfig(cfg *ProjectConfig) error {
 	for i, registry := range cfg.Registries {
 		name := strings.TrimSpace(registry.Name)
 		if name == "" {
-			return fmt.Errorf("registries[%d].name must not be empty", i)
+			return &invalidField{fmt.Sprintf("registries[%d].name", i), "must not be empty"}
 		}
 		if strings.TrimSpace(registry.URL) == "" {
-			return fmt.Errorf("registries[%d].url must not be empty", i)
+			return &invalidField{fmt.Sprintf("registries[%d].url", i), "must not be empty"}
 		}
 		if previous, exists := registryNames[name]; exists {
-			return fmt.Errorf("registries[%d].name %q duplicates registries[%d].name", i, name, previous)
+			return &invalidField{fmt.Sprintf("registries[%d].name", i), fmt.Sprintf("duplicates registries[%d].name", previous)}
 		}
 		registryNames[name] = i
 	}
 	return nil
 }
 
-func validateFileName(field, value string) error {
+func validateFileName(field, value string) *invalidField {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s must not be empty", field)
+		return &invalidField{field, "must not be empty"}
 	}
 	if filepath.Base(value) != value || strings.ContainsAny(value, `/\`) || value == "." || value == ".." {
-		return fmt.Errorf("%s must be a filename, got %q", field, value)
+		return &invalidField{field, "must be a filename"}
 	}
 	return nil
 }
 
-func validateFileSuffix(field, value string) error {
+func validateFileSuffix(field, value string) *invalidField {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s must not be empty", field)
+		return &invalidField{field, "must not be empty"}
 	}
 	if strings.ContainsAny(value, `/\`) || strings.Contains(value, "..") {
-		return fmt.Errorf("%s must be a filename suffix, got %q", field, value)
+		return &invalidField{field, "must be a filename suffix"}
 	}
 	return nil
 }

@@ -2,8 +2,13 @@ package schemas_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -83,5 +88,28 @@ func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	}
 	for code := range published {
 		require.True(t, registered[code] || open[code], "published code %s is not registered", code)
+	}
+}
+
+// The troubleshooting page lists every published code with its fault and hint.
+func TestTroubleshootingPageListsEveryCode(t *testing.T) {
+	page, err := os.ReadFile(filepath.Join("..", "site", "src", "content", "docs", "reference", "errors.mdx"))
+	require.NoError(t, err)
+	lines := strings.Split(strings.ReplaceAll(string(page), "\r\n", "\n"), "\n")
+	codeRow := regexp.MustCompile("^\\| `[a-z0-9_]+` \\| (user|external|waza)( \\(.+\\))? \\| .+ \\|$")
+	rows := 0
+	for _, line := range lines {
+		if codeRow.MatchString(line) {
+			rows++
+		}
+	}
+	published := publishedFaults(t)
+	require.Equal(t, len(published), rows, "one table row per published code")
+	for _, f := range published {
+		fault := f.Fault
+		if f.Service != "" {
+			fault = fmt.Sprintf("%s (%s)", fault, f.Service)
+		}
+		require.Contains(t, lines, fmt.Sprintf("| `%s` | %s | %s |", f.ErrorCode, fault, f.Hint))
 	}
 }

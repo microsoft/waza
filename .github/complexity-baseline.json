@@ -554,12 +554,12 @@
     {
       "file": "cmd/waza/cmd_grade.go",
       "function": "gradeRunWithJudge",
-      "complexity": 38
+      "complexity": 36
     },
     {
       "file": "cmd/waza/cmd_grade.go",
       "function": "runGradeWithJudge",
-      "complexity": 84
+      "complexity": 83
     },
     {
       "file": "cmd/waza/cmd_grade_judge_test.go",
@@ -664,7 +664,7 @@
     {
       "file": "cmd/waza/cmd_results.go",
       "function": "newResultsListCommand",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -689,7 +689,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 76
+      "complexity": 73
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -913,13 +913,8 @@
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
-      "function": "TestRecoveryCommandMockOutput",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/recovery_output_unix_test.go",
       "function": "TestRecoveryCommandMockPassThroughOutput",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",

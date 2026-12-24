@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `waza`), the outside service of external faults, and a one-sentence fix hint
   for every error code. Telemetry events are unchanged; a failure with no code
   counts as `waza` (#1632).
+- After a failed command, waza prints one line saying whether the failure is
+  your setup (`user`), an outside service (`external`, naming it) or a likely
+  waza bug (`waza`), with the code's fix hint. Command-line mistakes are setup
+  problems; other unclassified errors count as possible waza bugs. Verdicts,
+  cancellations, deadlines and `waza runner` print no line. Non-verdict exit-1
+  failures record `runtime_error`, not `test_failed`; exit codes are unchanged.
+  [Troubleshooting errors](https://microsoft.github.io/waza/reference/errors/)
+  lists every code with its fault and hint (#1632).
+- `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
+  `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
+  `hint` and `exit_code` (#1632).
 
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume
@@ -65,6 +76,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cover and what an error event still reveals (#1256).
 - Linux CI rejects tracked fixtures without an explicit checkout-byte policy
   before starting Windows Go tests (#1541).
+- A `Release` workflow dispatch from `main` with `recover_extension_tag`
+  republishes the azd extension of an already published CLI release from the
+  tag's commit, without a new tag. Admission requires the published release
+  to be the newest stable CLI release, every CLI binary's source-sha asset to
+  match the tag's commit, and no `release.yml` push run for that commit to be
+  active
+  ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Changed
 
@@ -79,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
+- Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
+  error once instead of twice, and a hidden command-mock exit status no longer
+  adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
 - `waza tokens compare` exits 1, not 2, when a file exceeds `--threshold` or,
   with `--strict`, its absolute limit, matching `waza tokens check --strict`
   and the documented exit codes. CI steps that match exit code 2 exactly
@@ -96,6 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1645](https://github.com/microsoft/waza/issues/1645)).
 - `waza coverage --format` rejects an unsupported format before scanning
   ([#1647](https://github.com/microsoft/waza/issues/1647)).
+- `waza run`, `waza results list` and `waza results compare` now report an
+  invalid `.waza.yaml` with exit code 2 instead of silently falling back to
+  defaults. A missing file still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
