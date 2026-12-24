@@ -133,7 +133,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	case "table":
 		output = checkTable(results)
 	default:
-		err = errors.New("invalid format: " + format)
+		err = invalidOptions(errors.New("invalid format: " + format))
 	}
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 	if !quiet {
 		if _, err := fmt.Fprint(cmd.OutOrStdout(), output); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+			return outputFailed(fmt.Errorf("writing output: %w", err))
 		}
 	}
 
@@ -338,11 +338,11 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 		case "table":
 			if !quiet {
 				if _, wErr := fmt.Fprint(out, checkTable(results)); wErr != nil {
-					return fmt.Errorf("writing output: %w", wErr)
+					return outputFailed(fmt.Errorf("writing output: %w", wErr))
 				}
 			}
 		default:
-			return errors.New("invalid format: " + format)
+			return invalidOptions(errors.New("invalid format: " + format))
 		}
 	}
 
@@ -358,7 +358,7 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			return err
 		}
 		if _, err := fmt.Fprint(out, buf.String()); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+			return outputFailed(fmt.Errorf("writing output: %w", err))
 		}
 	}
 

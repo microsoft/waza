@@ -91,7 +91,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid format %q", format)
+		return invalidOptions(fmt.Errorf("invalid format %q", format))
 	}
 	minSavings, err := cmd.Flags().GetInt("min-savings")
 	if err != nil {
@@ -106,7 +106,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if !copilot && cmd.Flags().Changed("model") {
-		return errors.New("--model is valid only with --copilot")
+		return invalidOptions(errors.New("--model is valid only with --copilot"))
 	}
 
 	rootDir, err := os.Getwd()

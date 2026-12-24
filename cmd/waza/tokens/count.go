@@ -62,7 +62,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if format != "table" && format != "json" {
-		return fmt.Errorf("invalid format %q: expected table or json", format)
+		return invalidOptions(fmt.Errorf("invalid format %q: expected table or json", format))
 	}
 	sortBy, err := cmd.Flags().GetString("sort")
 	if err != nil {
@@ -81,14 +81,14 @@ func runCount(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err = tokens.ValidateTokenizer(tokenizer); err != nil {
-		return err
+		return invalidOptions(err)
 	}
 	if format == "json" {
 		if cmd.Flags().Changed("sort") {
-			return errors.New("--sort is only supported with table output")
+			return invalidOptions(errors.New("--sort is only supported with table output"))
 		}
 		if cmd.Flags().Changed("no-total") {
-			return errors.New("--no-total is only supported with table output")
+			return invalidOptions(errors.New("--no-total is only supported with table output"))
 		}
 	}
 
@@ -139,7 +139,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	if format == "json" {
-		return outputCountJSON(out, results)
+		return outputCountJSON(outputWriter{w: out}, results)
 	}
 	outputCountTable(out, results, !noTotal)
 	return nil

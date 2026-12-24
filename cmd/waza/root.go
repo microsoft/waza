@@ -205,6 +205,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorAggregateInvalidInput
 	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
 		return usagetelemetry.ErrorIsolationInvalidInput
+	case strings.HasPrefix(command, "tokens "):
+		return classifyTokensError(command, err)
 	}
 	if classify, ok := commandErrorClassifiers[command]; ok {
 		return classify(err)

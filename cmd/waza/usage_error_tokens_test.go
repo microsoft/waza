@@ -1,0 +1,148 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func requireTokensCode(t *testing.T, command string, err error, code usagetelemetry.ErrorCode, hint string) {
+	t.Helper()
+	require.Error(t, err)
+	require.Equal(t, code, commandErrorCode(command, err, true))
+	spec, ok := usagetelemetry.LookupError(code)
+	require.True(t, ok)
+	assert.Equal(t, usagetelemetry.FaultUser, spec.Fault)
+	assert.Equal(t, hint, spec.Hint)
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", err, true), "codes are per command")
+}
+
+func runTokensForTest(t *testing.T, out *bytes.Buffer, args ...string) error {
+	t.Helper()
+	root := newRootCommand()
+	if out == nil {
+		out = new(bytes.Buffer)
+	}
+	root.SetOut(out)
+	root.SetErr(new(bytes.Buffer))
+	root.SetArgs(append([]string{"tokens"}, args...))
+	return root.Execute()
+}
+
+// With taxonomy 1.3 on, a tokens option failure is sent as schema 1.5
+// without changing output or exit status; by default it stays 1.0.
+func TestUsageTelemetry_TokensOptionErrorsUseSchema15OnlyWhenEnabled(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for name, tc := range map[string][]string{
+		"count format":      {"count", "--format", "secret"},
+		"count tokenizer":   {"count", "--tokenizer", "secret"},
+		"count sort json":   {"count", "--format", "json", "--sort", "tokens"},
+		"check format":      {"check", "--format", "secret"},
+		"compare format":    {"compare", "--format", "secret"},
+		"compare threshold": {"compare", "--threshold", "-1"},
+		"profile format":    {"profile", "--format", "secret"},
+		"suggest format":    {"suggest", "--format", "secret"},
+		"suggest model":     {"suggest", "--model", "secret"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"--no-update-check", "tokens"}, tc...)
+			off := invokeCLI(t, args...)
+			restore := usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)
+			defer restore()
+
+			shipped := invokeCLI(t, args...)
+			assert.Equal(t, off, shipped)
+			command := commandCompletedEvent(t, collector.take())
+			assert.Equal(t, "1.0", command["schema_version"], "taxonomy 1.3 is inert by default")
+			assert.NotContains(t, command, "error_code")
+
+			defer usagetelemetry.OverrideErrorTaxonomy13ForTesting(true)()
+			on := invokeCLI(t, args...)
+			assert.Equal(t, off, on)
+			assert.Equal(t, ExitError, on.code)
+			command = commandCompletedEvent(t, collector.take())
+			assert.Equal(t, "1.5", command["schema_version"])
+			assert.Equal(t, "tokens "+tc[0], command["command"])
+			assert.Equal(t, "runtime_error", command["outcome"])
+			assert.Equal(t, "tokens_invalid_options", command["error_code"])
+			assert.Equal(t, "input", command["error_stage"])
+			body, err := json.Marshal(command)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), "secret")
+		})
+	}
+}
+
+func TestTokensErrorCodesCarryHints(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	err := runTokensForTest(t, nil, "count", "--format", "xml")
+	assert.EqualError(t, err, `invalid format "xml": expected table or json`)
+	requireTokensCode(t, "tokens count", err, usagetelemetry.ErrorTokensInvalidOptions,
+		"Run the tokens command with `--help` to see the accepted flag values.")
+
+	err = runTokensForTest(t, nil, "compare")
+	assert.EqualError(t, err, "not a git repository; compare command requires git")
+	requireTokensCode(t, "tokens compare", err, usagetelemetry.ErrorTokensCompareNotGit,
+		"Run inside a git repository, or use `waza tokens count` instead.")
+}
+
+func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
+	dir := t.TempDir()
+	writeCheckSkill(t, dir, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	t.Chdir(dir)
+	for _, args := range [][]string{
+		{"count", "--format", "json"},
+		{"check", "--format", "json"},
+		{"check", "--format", "table"},
+		{"profile", "--format", "json"},
+	} {
+		t.Run(args[0]+" "+args[2], func(t *testing.T) {
+			root := newRootCommand()
+			root.SetOut(failingWriter{})
+			root.SetErr(new(bytes.Buffer))
+			root.SetArgs(append([]string{"tokens"}, args...))
+			err := root.Execute()
+			assert.ErrorContains(t, err, "pipe closed")
+			requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
+				"Check that the output pipe or redirect target is still open and writable.")
+		})
+	}
+}
+
+func TestTokensCopilotFailuresAreCodedOnlyForSuggest(t *testing.T) {
+	for code, want := range tokensCopilotFailureCodes {
+		failure := fmt.Errorf("analyzing x: %w", &execution.CopilotFailure{Code: code, Err: errors.New("boom")})
+		require.Equal(t, want, commandErrorCode("tokens suggest", failure, true))
+		assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", failure, true))
+		spec, ok := usagetelemetry.LookupError(want)
+		require.True(t, ok)
+		assert.Equal(t, usagetelemetry.FaultUser == spec.Fault, code == execution.CodeProvider, "only provider settings are user-resolvable")
+	}
+	send := &execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("boom")}
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens suggest", send, true))
+}
+
+func TestTokensErrorCodesRejectMixedAndTextualCauses(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	err := runTokensForTest(t, nil, "count", "--format", "xml")
+	require.Error(t, err)
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", errors.Join(err, errors.New("other")), true))
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", errors.New(err.Error()), true), "text is never read")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", specInvalidOptionsError(errors.New("x")), true))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte("# a"), 0o644))
+	require.NoError(t, runTokensForTest(t, nil, "count", "a.md"))
+}

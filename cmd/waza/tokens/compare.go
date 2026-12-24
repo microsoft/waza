@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/tokens"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -101,7 +102,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if format != "table" && format != "json" {
-		return fmt.Errorf(`unsupported format %q; expected "table" or "json"`, format)
+		return invalidOptions(fmt.Errorf(`unsupported format %q; expected "table" or "json"`, format))
 	}
 	showUnchanged, err := cmd.Flags().GetBool("show-unchanged")
 	if err != nil {
@@ -120,7 +121,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if threshold < 0 {
-		return errors.New("threshold must be >= 0")
+		return invalidOptions(errors.New("threshold must be >= 0"))
 	}
 
 	rootDir, err := os.Getwd()
@@ -129,7 +130,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 	}
 
 	if !git.IsInRepo(rootDir) {
-		return fmt.Errorf("not a git repository; compare command requires git")
+		return &CodedError{Code: usagetelemetry.ErrorTokensCompareNotGit, Err: errors.New("not a git repository; compare command requires git")}
 	}
 
 	var baseRef, headRef string
@@ -211,11 +212,11 @@ func runCompare(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if _, err := fmt.Fprint(out, s); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+			return outputFailed(fmt.Errorf("writing output: %w", err))
 		}
 	} else {
 		if _, err := fmt.Fprint(out, compareTable(comparisons, summary, baseRef, headRef, threshold)); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+			return outputFailed(fmt.Errorf("writing output: %w", err))
 		}
 	}
 
