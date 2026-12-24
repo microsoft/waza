@@ -1,13 +1,13 @@
 package main
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/microsoft/waza/internal/randname"
 	"github.com/microsoft/waza/internal/scaffold"
 	"github.com/spf13/cobra"
 )
@@ -173,7 +173,7 @@ var afterScaffoldRollbackCapture = func(*os.Root, string) {}
 // the private quarantine entry between the identity check and removal is out
 // of scope: deletion is by path, and no portable handle-based unlink exists.
 func rollbackScaffoldFile(parent *os.Root, name, path string, original os.FileInfo) error {
-	quarantine := "." + name + ".waza-rollback-" + rand.Text()
+	quarantine := "." + name + ".waza-rollback-" + randname.Text()
 	if err := parent.Rename(name, quarantine); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
