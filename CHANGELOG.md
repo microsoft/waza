@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for every error code. Telemetry events are unchanged; a failure with no code
   counts as `waza` (#1632).
 
+- Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
+  codes, each with a fault class and a one-sentence hint: Copilot send, resume
+  and first-event failures, task timeouts, tool-policy denials, duplicate models,
+  invalid run options, empty discovery, no workspace eval, and result write
+  failures. The contract is published for the collector; no CLI sends these
+  codes yet (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -83,6 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza spec verify` finds `evals/<skill>/eval.yaml` and the `.waza.yaml`
   `paths.evals` layout when no eval path is given, from the workspace root or
   the skill directory ([#1644](https://github.com/microsoft/waza/issues/1644)).
+- `waza check <name>` reports `skill "<name>" not found` when the name matches
+  no workspace skill, instead of checking the current directory
+  ([#1645](https://github.com/microsoft/waza/issues/1645)).
+- `waza coverage --format` rejects an unsupported format before scanning
+  ([#1647](https://github.com/microsoft/waza/issues/1647)).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag

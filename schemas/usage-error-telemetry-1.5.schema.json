@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.5.schema.json",
+  "title": "Waza product usage telemetry event 1.5 (typed error classification, taxonomy 1.3)",
+  "description": "Closed CLI-only extension of the usage-telemetry 1.0 command_completed event for the taxonomy 1.3 waza run coordinates: Copilot send, resume and first-event failures, task timeouts, tool-policy denials, run option, model selection, discovery and workspace input errors, and result write failures. A 1.5 event is the same single usage event with the same event_id and installation_id rules, plus a required typed error classification. Taxonomy 1.0, 1.1 and 1.2 coordinates stay on schemas 1.2, 1.3 and 1.4. Events never carry raw errors, messages, paths, arguments, model names, tool names, URLs, hashes, IPs or arbitrary properties.",
+  "$comment": "The exact UTF-8 JSON body supplied to prequeue or the collector must not exceed 4096 bytes. Whitespace counts. JSON Schema cannot enforce this limit; contract validation checks it before lossy object decoding.",
+  "x-waza-contract": {
+    "body_encoding": "utf-8-json",
+    "max_body_bytes": 4096,
+    "canonical_schema_newlines": "lf",
+    "taxonomy_version": "1.3",
+    "extends": "usage-telemetry-1.0",
+    "ci_enabled": false,
+    "eligibility": "known_typed_or_sentinel_cause_only"
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "event",
+    "waza_version",
+    "os",
+    "arch",
+    "distribution",
+    "ci",
+    "installation_id",
+    "command",
+    "outcome",
+    "duration_bucket",
+    "taxonomy_version",
+    "error_code",
+    "error_stage"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.5"},
+    "event_id": {"$ref": "#/$defs/uuid_v4"},
+    "event": {"const": "command_completed"},
+    "waza_version": {"type": "string", "maxLength": 14, "pattern": "^(?:(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})\\.(?:0|[1-9][0-9]{0,3})|dev|other)$"},
+    "os": {"enum": ["windows", "linux", "darwin", "other"]},
+    "arch": {"enum": ["amd64", "arm64", "other"]},
+    "distribution": {"enum": ["standalone", "azd_extension", "dev"]},
+    "ci": {"const": false},
+    "installation_id": {"$ref": "#/$defs/uuid_v4"},
+    "command": {"const": "run"},
+    "outcome": {"const": "runtime_error"},
+    "duration_bucket": {"enum": ["lt_1s", "1s_10s", "10s_1m", "1m_10m", "10m_1h", "ge_1h"]},
+    "taxonomy_version": {"const": "1.3"},
+    "error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval", "run_output_write_failed"]},
+    "error_stage": {"enum": ["input", "execute"]}
+  },
+  "oneOf": [
+    {"properties": {"error_code": {"enum": ["run_duplicate_model", "run_invalid_options", "run_discovery_empty", "run_workspace_no_eval"]}, "error_stage": {"const": "input"}}},
+    {"properties": {"error_code": {"enum": ["run_copilot_send_failed", "run_copilot_resume_failed", "run_copilot_first_event_timeout", "run_task_timed_out", "run_tool_policy_denied", "run_output_write_failed"]}, "error_stage": {"const": "execute"}}}
+  ],
+  "$defs": {
+    "uuid_v4": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+  }
+}
