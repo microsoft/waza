@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/microsoft/waza/internal/models"
-	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/utils"
 )
 
@@ -518,14 +517,19 @@ func validateDefinitionFileAliases(workspaceRoot, dir string) error {
 	return nil
 }
 
-// validateDefinitionFileAlias rejects a live definition-file symlink whose
-// target lies in or over the workspace root.
+// validateDefinitionFileAlias rejects a definition-file symlink whose live or
+// future target lies in or over the workspace root. Names match
+// case-insensitively because Windows discovery opens SKILL.md that way.
 func validateDefinitionFileAlias(workspaceRoot, path string) error {
-	name := filepath.Base(path)
-	if name != "SKILL.md" && !skill.IsAgentFile(name) {
+	name := strings.ToLower(filepath.Base(path))
+	if name != "skill.md" && !strings.HasSuffix(name, ".agent.md") {
 		return nil
 	}
 	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		validator := discoverySymlinkValidator{workspaceRoot: workspaceRoot, description: "skill definition"}
+		return validator.validateDanglingSymlink(path)
+	}
 	if err != nil {
 		return fmt.Errorf("resolving skill definition symlink %q: %w", path, err)
 	}

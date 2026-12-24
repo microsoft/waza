@@ -215,13 +215,18 @@ func TestValidateWorkspaceRootDiscoveryOverlapRejectsEvalChildAlias(t *testing.T
 	require.NoError(t, os.WriteFile(target, []byte("---\nname: echoer\n---\n"), 0o600))
 	child := filepath.Join(specDir, "child")
 	require.NoError(t, os.Mkdir(child, 0o755))
-	for _, link := range []string{filepath.Join(specDir, "echoer.agent.md"), filepath.Join(child, "SKILL.md")} {
+	for _, link := range []string{filepath.Join(specDir, "echoer.agent.md"), filepath.Join(child, "skill.md")} {
 		require.NoError(t, os.Symlink(target, link))
 		err = ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks)
 		require.ErrorContains(t, err, "skill definition symlink", link)
 		require.NoError(t, os.Remove(link))
 	}
+	// A dangling definition alias is checked by its future target, not rejected outright.
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(child, "SKILL.md")))
 	require.NoError(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks))
+	require.NoError(t, os.Remove(filepath.Join(child, "SKILL.md")))
+	require.NoError(t, os.Symlink(filepath.Join(workspaceRoot, "later.md"), filepath.Join(child, "SKILL.md")))
+	require.Error(t, ValidateWorkspaceRootDiscoveryOverlap(workspaceRoot, spec, specDir, tasks))
 }
 
 func TestValidateWorkspaceRootDiscoveryOverlapAllowsWorkingDirectoryWhenSkillsDisabled(t *testing.T) {
