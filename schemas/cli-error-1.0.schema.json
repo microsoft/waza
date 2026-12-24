@@ -8,7 +8,7 @@
   "properties": {
     "schema_version": {"const": "1.0"},
     "message": {"type": "string"},
-    "error_code": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$", "description": "A code from schemas/usage-error-taxonomy-1.2.json faults, or null when unclassified or not a fault."},
+    "error_code": {"type": ["string", "null"], "pattern": "^[a-z][a-z0-9_]*$", "description": "A code from the faults of schemas/usage-error-taxonomy-1.2.json or schemas/usage-error-taxonomy-1.3.json, or null when unclassified or not a fault."},
     "fault": {"enum": ["user", "external", "waza", null], "description": "null only for a completed verdict, cancellation or deadline. Unclassified failures are waza."},
     "service": {"type": "string", "minLength": 1, "description": "The outside service of an external fault."},
     "hint": {"type": ["string", "null"], "minLength": 1},

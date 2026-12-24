@@ -46,7 +46,8 @@ already reported its own result and exits with only a status, such as
 The same codes classify usage telemetry. The fault and hint of every code are
 published in
 [`schemas/usage-error-taxonomy-1.2.json`](/waza/schemas/usage-error-taxonomy-1.2.json)
-and are never sent as telemetry fields.
+and, for taxonomy 1.3 codes, in `schemas/usage-error-taxonomy-1.3.json` in the
+repository, and are never sent as telemetry fields.
 
 | Code | Fault | Hint |
 |---|---|---|
@@ -67,7 +68,23 @@ and are never sent as telemetry fields.
 | `run_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
 | `run_no_tasks_selected` | user | Check the task files and any task or tag filters, because none were selected. |
 | `run_setup_hook_failed` | user | Fix the before_run hook in the eval spec; run its command by hand to see the error. |
+| `run_copilot_send_failed` | external (GitHub Copilot) | The Copilot service rejected or dropped the request; check its status and retry. |
+| `run_copilot_resume_failed` | external (GitHub Copilot) | Copilot could not resume the session; rerun the evaluation. |
+| `run_copilot_first_event_timeout` | external (GitHub Copilot) | Copilot did not start the turn in time; check its status, or raise the first-event timeout. |
+| `run_task_timed_out` | user | Raise `timeout_seconds` in the eval config, or shorten the task. |
+| `run_tool_policy_denied` | user | Add the tool to the agent's `tools:` allow-list, or change the task so it does not need it. |
+| `run_duplicate_model` | user | Pass each `--model` value only once. |
+| `run_invalid_options` | user | Fix the conflicting or invalid `waza run` options shown above. |
+| `run_discovery_empty` | user | Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`. |
+| `run_workspace_no_eval` | user | Run from a skill workspace, or pass the eval spec path. |
+| `run_output_write_failed` | user | Make the output directory writable and rerun. |
 
-The last six `run_*` codes classify `waza run` failures after the spec loads.
-The CLI prints their fault line and sends them as schema 1.4 telemetry.
-Taxonomy 1.3 codes are listed here once the CLI reports them.
+The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
+classify `waza run` failures after the spec loads. The CLI prints their fault
+line and sends them as schema 1.4 telemetry. The ten codes after them come
+from taxonomy 1.3. The CLI prints the fault line for `run_duplicate_model`,
+`run_invalid_options`, `run_discovery_empty`, `run_workspace_no_eval` and
+`run_output_write_failed` now; the first five follow when `waza run`
+classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
+telemetry once that collector is live. Other taxonomy 1.3 codes are listed
+here once the CLI reports them.
