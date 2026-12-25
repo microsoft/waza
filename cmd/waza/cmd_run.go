@@ -1710,7 +1710,7 @@ func printModelComparison(results []modelResult) {
 		totalTokens := ""
 		turns := ""
 		if mr.outcome != nil {
-			score = mr.outcome.Digest.AggregateScore
+			score = mr.outcome.Digest.EffectiveScore()
 			passRate = mr.outcome.Digest.SuccessRate * 100
 			durationMs = mr.outcome.Digest.DurationMs
 			if mr.outcome.Digest.Usage != nil && !mr.outcome.Digest.Usage.IsZero() {
@@ -2042,7 +2042,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 				to.DisplayName,
 				to.Stats.PassRate*100,
 				to.Stats.FlakinessPercent,
-				to.Stats.AvgScore,
+				to.Stats.EffectiveScore(),
 				to.Stats.StdDevScore,
 				to.Stats.CI95Lo,
 				to.Stats.CI95Hi,

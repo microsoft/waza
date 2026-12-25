@@ -145,9 +145,21 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 		Files: files,
 	}
 
+	allDigestWeighted := true
+	for _, o := range outcomes {
+		if !o.Digest.HasWeightedScore() {
+			allDigestWeighted = false
+			break
+		}
+	}
+
 	for _, o := range outcomes {
 		report.Models = append(report.Models, o.Setup.ModelID)
-		report.AggScores = append(report.AggScores, o.Digest.EffectiveScore())
+		aggScore := o.Digest.AggregateScore
+		if allDigestWeighted {
+			aggScore = o.Digest.EffectiveScore()
+		}
+		report.AggScores = append(report.AggScores, aggScore)
 		report.SuccessRates = append(report.SuccessRates, o.Digest.SuccessRate)
 		report.TotalTests = append(report.TotalTests, o.Digest.TotalTests)
 		report.DurationsMs = append(report.DurationsMs, o.Digest.DurationMs)
@@ -190,6 +202,17 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 			TaskID:      tk.id,
 			DisplayName: tk.name,
 		}
+		allTaskWeighted := true
+		for _, o := range outcomes {
+			for _, t := range o.TestOutcomes {
+				if t.TestID == tk.id {
+					if t.Stats != nil && !t.Stats.HasAvgWeightedScore() {
+						allTaskWeighted = false
+					}
+					break
+				}
+			}
+		}
 		for _, o := range outcomes {
 			var score, passRate *float64
 			status := models.StatusNA
@@ -199,7 +222,11 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 					status = t.Status
 					availability = availabilityStatsMissing
 					if t.Stats != nil {
-						avg, rate := t.Stats.EffectiveScore(), t.Stats.PassRate
+						avg := t.Stats.AvgScore
+						if allTaskWeighted {
+							avg = t.Stats.EffectiveScore()
+						}
+						rate := t.Stats.PassRate
 						score, passRate = &avg, &rate
 						availability = availabilityObserved
 					}
