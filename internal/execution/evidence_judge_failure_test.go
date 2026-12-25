@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/stretchr/testify/require"
@@ -70,4 +71,23 @@ func TestEvidenceJudgeFailureMarksAnInvalidProvider(t *testing.T) {
 	failure, marked := errors.AsType[*EvidenceJudgeFailure](err)
 	require.True(t, marked, "%v", err)
 	require.Equal(t, ExecutionDiagnostic{Stage: StageInitialize, Code: CodeProvider}, failure.Diagnostic)
+}
+
+// An operation error that returns after its own step deadline expired is
+// never marked, even while the overall judge context is still live.
+func TestEvidenceJudgeStepLeavesAnExpiredStepUnmarked(t *testing.T) {
+	private := errors.New("private failure text")
+	expired := func(stepCtx context.Context) error {
+		<-stepCtx.Done()
+		return private
+	}
+	for range 20 {
+		primary, err := evidenceJudgeStep(t.Context(), time.Nanosecond, func() {}, StageInitialize, CodeStart, expired)
+		require.ErrorIs(t, err, private)
+		require.Nil(t, primary, "expired step: %v", err)
+	}
+	primary, err := evidenceJudgeStep(t.Context(), time.Minute, func() {}, StageExecute, CodeCreate,
+		func(context.Context) error { return private })
+	require.ErrorIs(t, err, private)
+	require.Equal(t, &ExecutionDiagnostic{Stage: StageExecute, Code: CodeCreate}, primary)
 }

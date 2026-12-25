@@ -133,11 +133,10 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}()
 	ctx, cancel := context.WithTimeout(parent, evidenceJudgeExecutionTimeout)
 	defer cancel()
-	startCtx, cancelStart := context.WithTimeout(ctx, e.timeout)
-	err = evidenceJudgeBoundedContext(startCtx, client.ForceStop, func() error { return client.Start(startCtx) })
-	cancelStart()
+	var primary *ExecutionDiagnostic
+	primary, err = evidenceJudgeStep(ctx, e.timeout, client.ForceStop, StageInitialize, CodeStart, client.Start)
 	if err != nil {
-		failure.primary = primaryUnlessDone(ctx, StageInitialize, CodeStart)
+		failure.primary = primary
 		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageInitialize, CodeStart, err))
 	}
 	modelCtx, cancelModel := context.WithTimeout(ctx, e.timeout)
@@ -159,15 +158,13 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	config := evidenceJudgeSessionConfig(req, dirs, provider, state)
 	var session CopilotSession
-	createCtx, cancelCreate := context.WithTimeout(ctx, e.timeout)
-	err = evidenceJudgeBoundedContext(createCtx, client.ForceStop, func() error {
+	primary, err = evidenceJudgeStep(ctx, e.timeout, client.ForceStop, StageExecute, CodeCreate, func(createCtx context.Context) error {
 		var createErr error
 		session, createErr = client.CreateSession(createCtx, config)
 		return createErr
 	})
-	cancelCreate()
 	if err != nil || session == nil {
-		failure.primary = primaryUnlessDone(ctx, StageExecute, CodeCreate)
+		failure.primary = primary
 		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
 			StageExecute, CodeCreate, err, "", req.ModelID, config.Model, provider.enabled()))
 	}
@@ -292,6 +289,17 @@ func (f *evidenceJudgeFailureTracker) mark(err error) error {
 		return err
 	}
 	return &EvidenceJudgeFailure{Diagnostic: *f.primary, Err: err}
+}
+
+// evidenceJudgeStep runs one bounded lifecycle step. It reads the step's own
+// deadline before canceling it, so an operation error that wins the race
+// against an expired step is never blamed on the service.
+func evidenceJudgeStep(ctx context.Context, timeout time.Duration, forceStop func(), stage DiagnosticStage, code DiagnosticCode,
+	operation func(context.Context) error) (*ExecutionDiagnostic, error) {
+	stepCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := evidenceJudgeBoundedContext(stepCtx, forceStop, func() error { return operation(stepCtx) })
+	return primaryUnlessDone(stepCtx, stage, code), err
 }
 
 func primaryUnlessDone(ctx context.Context, stage DiagnosticStage, code DiagnosticCode) *ExecutionDiagnostic {
