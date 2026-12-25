@@ -32,6 +32,7 @@ on:
       - 'cmd/waza/scenario_directory*.go'
       - 'internal/fixtureliterals/**'
       - 'internal/pathadmission/**'
+      - 'internal/randname/**'
       - 'internal/snapshot/**'
 
 permissions:
