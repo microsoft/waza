@@ -200,7 +200,7 @@ release tracker, which is the single open `Release vX.Y.Z` issue labeled
 `release-readiness-<sha>-<run>-<attempt>` to the run. The receipt records the
 tracker's number, its `waza-release-scope` list, its `waza-release-verified`
 entries, whether it carries `release:ready`, and the ID of its newest
-`release:ready` labeled event:
+`release:ready` label event, or null when that event removed the label:
 
 ```json
 {"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza",
@@ -307,8 +307,8 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit first;
-[tag admission](#tag-admission) refuses a tag without one. Release
+successful candidate qualification and approved release tracker for the exact
+commit first; [tag admission](#tag-admission) refuses a tag without them. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
 repairs the tagged metadata. Create the tag on the qualified commit by its full
 SHA, not on local `HEAD`, which may be a newer `main` commit:
@@ -357,6 +357,33 @@ admission. The **Release tag protection** repository ruleset therefore lets
 only repository admins and maintainers create, update or delete `refs/tags/v*`
 ([#1704](https://github.com/microsoft/waza/issues/1704)). Tag only the
 qualified candidate.
+
+A stable tag also needs release readiness (lesson L56); a prerelease tag needs
+qualification only. Admission reads the release tracker again with
+`release_readiness.sh` and downloads that run's newest unexpired readiness
+receipt for the commit, up to the qualifying attempt; receipts last 90 days. It
+admits the tag only when the tracker carries `release:ready` and equals the
+receipt's tracker: the same number, scope, verified entries and approval event.
+Otherwise it refuses:
+
+- no single open `Release vX.Y.Z` tracker with scope and verification markers;
+- no `vX.Y.Z` milestone, or an open issue in it that the planner would scope
+  (not a pull request, `agent:tracking` or `type:roadmap`) is outside the
+  tracker's scope, such as one added after the last planner pass; run the
+  release planner, approve the tracker and qualify again;
+- the tracker is not approved with `release:ready`;
+- the run has no readiness receipt for the commit, or the receipt records
+  another repository, commit or version;
+- the tracker changed after the receipt recorded it.
+
+Expanding the scope after qualification is refused whether or not the tracker
+is re-approved: the planner removes `release:ready`, and re-approval records a
+scope, verified entries and approval event that differ from the receipt. To
+recover, approve the tracker, then dispatch a new candidate run or re-run the
+qualification run, whose newest attempt records a fresh receipt, and re-run the
+failed jobs of the **Release** run. A failed tracker, milestone, artifact or
+receipt lookup, or a receipt that is not one JSON object with a tracker, fails
+closed (exit 2).
 
 ## What the Workflow Does
 

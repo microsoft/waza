@@ -203,6 +203,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return classifyNewEvalError(err)
 	case command == "check":
 		return classifyCheckError(err)
+	case command == "spec verify":
+		return classifySpecError(err)
 	}
 	return usagetelemetry.NoErrorCode
 }
