@@ -29,8 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes, each with a fault class and a one-sentence hint: Copilot send, resume
   and first-event failures, task timeouts, tool-policy denials, duplicate models,
   invalid run options, empty discovery, no workspace eval, and result write
-  failures. The contract is published for the collector; no CLI sends these
-  codes yet (#1636).
+  failures. `waza run` classifies duplicate models, invalid options, empty
+  discovery, a workspace with no eval and denied or missing result locations
+  from typed errors, but emission stays off until the collector stores schema
+  1.5 (#1636).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
@@ -121,9 +123,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1645](https://github.com/microsoft/waza/issues/1645)).
 - `waza coverage --format` rejects an unsupported format before scanning
   ([#1647](https://github.com/microsoft/waza/issues/1647)).
-- `waza run`, `waza results list` and `waza results compare` now report an
-  invalid `.waza.yaml` with exit code 2 instead of silently falling back to
-  defaults. A missing file still uses defaults (#1666).
+- `waza run`, `waza results list`, `waza results compare`, `waza check`,
+  `waza init`, and `waza quality` without `--model` now report an invalid
+  `.waza.yaml` with exit code 2 instead of silently falling back to
+  defaults. `waza adversarial` without `--model` reports it with its
+  configuration exit code 3, because its exit 2 means an unsafe outcome.
+  `waza init` leaves the file and directory unchanged. `waza registry
+  search` already failed and now names the line and key. A missing file
+  still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag

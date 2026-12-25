@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/execution"
-	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/quality"
 	"github.com/spf13/cobra"
 )
@@ -38,9 +37,9 @@ Each dimension is scored 1-5 with specific feedback. Requires Copilot authentica
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("model") {
-				projectCfg, err := projectconfig.Load(".")
+				projectCfg, err := loadProjectConfig(".")
 				if err != nil {
-					projectCfg = projectconfig.New()
+					return err
 				}
 				flags.model = resolveDefaultActorModel(projectCfg)
 			}

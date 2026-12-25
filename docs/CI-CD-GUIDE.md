@@ -364,6 +364,21 @@ accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
 
+**Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
+A MEDIUM or HIGH finding from one model family blocks only after a second
+family confirms it. When the deciding reviewer returns findings, the first
+available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
+author's and the reviewer's families, receives the findings plus the same
+bound diff (which holds every cited file's changed functions) and answers
+`confirmed` or `refuted` for each one. Its runtime model must equal the
+requested model; unavailable and unconfirmed confirmers are recorded and the
+next is tried, and a malformed answer fails the job. verdict.json then keeps
+`findings`, each with a `disposition`, and a `confirmer` chain recording the
+second model. The verdict is `pass` only when every finding is `refuted`; the
+publisher reports those findings as advisory in the check output. Any
+`confirmed` finding, or no available confirmer (every finding `unverified`),
+keeps the verdict `findings`, so the gate never weakens silently.
+
 **Two commits, one required context.** Publish the PR result on its head SHA.
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
 accepted head checks; it also regenerated test merges with unchanged parents.

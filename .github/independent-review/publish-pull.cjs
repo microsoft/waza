@@ -18,7 +18,7 @@ async function livePull(get, { pr, head }) {
 async function planCheck(get, identity, readVerdict, reviewedText) {
   const { pr, head, sequence, run: { id, run_attempt } } = identity;
   const live = await livePull(get, identity);
-  let base = live.base.sha, conclusion = 'failure', summary = 'No eligible verdict for this review attempt.';
+  let base = live.base.sha, conclusion = 'failure', summary = 'No eligible verdict for this review attempt.', text;
   if (live.draft === false && identity.eligible && readVerdict) {
     try {
       const author = await authorProof({ pr, head }, get);
@@ -31,6 +31,11 @@ async function planCheck(get, identity, readVerdict, reviewedText) {
       base = reviewedBase;
       conclusion = 'success';
       summary = `PR #${pr} reviewed by ${verdict.attempts.at(-1).model} at ${head} on main at ${base}.`;
+      if (verdict.findings) {
+        summary += ` ${verdict.confirmer.at(-1).model} refuted ${verdict.findings.length} advisory finding(s).`;
+        text = verdict.findings.map(({ severity, path, line, message }) =>
+          `- Advisory (${severity}) \`${path}:${line}\`: ${message}`).join('\n');
+      }
     } catch (error) {
       console.error(`Independent review evidence rejected: ${JSON.stringify(error.message)}`);
       summary = 'The verdict or current author attestation was rejected. See publisher logs.';
@@ -40,7 +45,7 @@ async function planCheck(get, identity, readVerdict, reviewedText) {
     name: CHECK_NAME, head_sha: head, status: 'completed', conclusion,
     external_id: JSON.stringify({ v: 1, pr, ref: 'main', base, head, run: id, attempt: run_attempt, sequence }),
     details_url: `https://github.com/microsoft/waza/actions/runs/${id}/attempts/${run_attempt}`,
-    output: { title: `Independent review: ${conclusion}`, summary },
+    output: { title: `Independent review: ${conclusion}`, summary, ...text && { text } },
   };
 }
 async function publish(get, write, identity, check) {
