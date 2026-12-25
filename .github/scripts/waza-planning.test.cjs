@@ -613,9 +613,20 @@ test('focused planning drops release readiness when milestone scope changed exte
   const member = n => issue(n, [...readyTags, 'release:v0.42.7', 'agent:ready'], { milestone: structuredClone(milestone) });
   const tracker = issue(90, ['type:roadmap', 'agent:tracking', 'release:v0.42.7', 'release:ready'], { title: 'Release v0.42.7',
     milestone: structuredClone(milestone), body: 'Patch.\n\n### Implementation (1/1 ready)\n- #42\n\n<!-- waza-release-scope:42 -->' });
+  const focus = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const failed = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member(42), member(44), structuredClone(tracker)] });
+  const remove = failed.github.rest.issues.removeLabel;
+  failed.github.rest.issues.removeLabel = async data => {
+    if (data.issue_number === 90 && data.name === 'release:ready') throw new Error('Bad Gateway');
+    return remove(data);
+  };
+  await assert.rejects(planRelease(failed.github, focus, fullPlan([keep(42)]), true), /Bad Gateway/);
+  assert.equal(failed.issues[2].body, tracker.body, 'a failed revocation leaves the approved markers unchanged');
   const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member(42), member(44), tracker] });
-  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  await planRelease(f.github, focus, fullPlan([keep(42)]), true);
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
+  const order = f.writes.filter(([, data]) => data.issue_number === 90).map(([verb]) => verb);
+  assert(order.includes('remove') && order.indexOf('remove') < order.indexOf('update'), order.join());
 });
 
 test('planner rechecks linked decisions and decisions proposed in the same batch', async () => {
@@ -1108,6 +1119,14 @@ test('release readiness counts only currently verified closing PRs merged into t
       const focus = context('workflow_dispatch', { inputs: { issue_number: '43' } });
       await planRelease(f.github, focus, fullPlan([keep(43)]), true);
       assert(tracker.labels.some(l => l.name === 'release:ready'), 'carry unchanged verification');
+      // A refreshed verification keeps readiness, but under a new approval granted after the new markers.
+      const before = f.writes.length;
+      f.issues.find(item => item.number === 43).updated_at = '2026-12-10T12:00:00Z';
+      await planRelease(f.github, run, plan, true);
+      const rebound = f.writes.slice(before).filter(([, data]) => data.issue_number === tracker.number)
+        .map(([verb, data]) => verb === 'update' ? verb : `${verb}:${data.name ?? data.labels}`);
+      assert.deepEqual(rebound, ['remove:release:ready', 'update', 'add:release:ready'], name);
+      assert(tracker.body.includes('43@2026-12-10T12:00:00Z') && tracker.labels.some(l => l.name === 'release:ready'), name);
       landed.updated_at = '2026-12-10T01:00:00Z';
       await planRelease(f.github, focus, fullPlan([keep(43)]), true);
       assert(tracker.body.includes('Implementation (1/2 ready)'), 'do not carry stale verification');
