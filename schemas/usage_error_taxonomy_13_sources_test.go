@@ -29,10 +29,6 @@ var taxonomy13PendingSources = map[string]string{
 	"run_skill_not_found":                 "#1636",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
-	"new_eval_invalid_options":            "#1635",
-	"new_eval_skill_unavailable":          "#1635",
-	"new_eval_skill_invalid":              "#1635",
-	"new_eval_output_write_failed":        "#1635",
 	"grade_spec_not_found":                "#1635",
 	"grade_spec_invalid":                  "#1635",
 	"grade_task_unavailable":              "#1635",
@@ -42,13 +38,34 @@ var taxonomy13PendingSources = map[string]string{
 	"grade_results_invalid":               "#1635",
 	"grade_results_no_matching_runs":      "#1635",
 	"grade_evidence_invalid":              "#1635",
+	"quality_invalid_options":             "#1635",
+	"quality_skill_unavailable":           "#1635",
+	"quality_skill_invalid":               "#1635",
+	"quality_judge_response_invalid":      "#1635",
+	"adversarial_config_invalid":          "#1635",
+	"adversarial_spec_not_found":          "#1635",
+	"adversarial_spec_invalid":            "#1635",
+	"adversarial_skill_unavailable":       "#1635",
+	"adversarial_output_write_failed":     "#1635",
+	"run_cwd_unavailable":                 "#1636",
+	"check_invalid_options":               "#1634",
+	"check_cwd_unavailable":               "#1634",
+	"check_skill_not_found":               "#1634",
+	"check_skill_invalid":                 "#1634",
+	"check_output_write_failed":           "#1634",
+	"coverage_invalid_options":            "#1634",
+	"coverage_cwd_unavailable":            "#1634",
+	"coverage_root_invalid":               "#1634",
+	"coverage_no_skills":                  "#1634",
+	"coverage_output_write_failed":        "#1634",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
 // rather than naming a Go identifier, with the reason. Every other source must
 // name at least one identifier.
 var taxonomy13ProseSources = map[string]string{
-	"cli_unknown_command": "a dispatch condition across Cobra lookup paths, not one Go identifier",
+	"cli_unknown_command":     "a dispatch condition across Cobra lookup paths, not one Go identifier",
+	"coverage_config_invalid": "names the project-config load sentinel that #1687 adds",
 }
 
 // sourceExternalSymbols are the identifiers outside this module that a source
