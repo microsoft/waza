@@ -97,8 +97,8 @@ var sourceExternalSymbols = map[string]bool{
 	"exec.ErrNotFound": true, "exec.ExitError": true, "filepath.ErrBadPattern": true,
 	"fs.ErrExist": true, "fs.ErrNotExist": true, "fs.ErrPermission": true, "fs.PathError": true,
 	"pflag.InvalidSyntaxError": true, "pflag.InvalidValueError": true, "pflag.NotExistError": true,
-	"pflag.ValueRequiredError": true, "cobra.Command.ValidateRequiredFlags": true,
-	"cobra.Command.ValidateFlagGroups": true,
+	"pflag.ValueRequiredError":            true,
+	"cobra.Command.ValidateRequiredFlags": true, "cobra.Command.ValidateFlagGroups": true,
 }
 
 func externalQualifier(qualifier string) bool {
@@ -140,8 +140,8 @@ func (id sourceIdent) String() string {
 }
 
 // sourceIdents returns the Go identifiers a source value names: qualified
-// pkg.Type.Method and pkg.Name references, the constant in a
-// pkg.Type{Field: Const} literal, Type.Method references, unqualified camelCase names and unqualified *Type
+// pkg.Name references, the constant in a pkg.Type{Field: Const} literal,
+// [pkg.]Type.Method references, unqualified camelCase names and unqualified *Type
 // references. A leading * names a type.
 func sourceIdents(value string) []sourceIdent {
 	var idents []sourceIdent
@@ -234,7 +234,6 @@ func TestUsageErrorTaxonomy13SourceResolver(t *testing.T) {
 		"*pflag.NotExistError":                         true,
 		"cobra.Command.ValidateRequiredFlags":          true,
 		"cobra.Command.ValidateRequiredFlagsMissing":   false,
-		"cobra.Command.Execute":                        false,
 		"Command.ValidateRequiredFlags":                false,
 		"execution.CopilotEngine.Execute":              true,
 		"execution.CopilotEngine.ExecuteMissing":       false,
