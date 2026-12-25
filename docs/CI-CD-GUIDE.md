@@ -1000,9 +1000,10 @@ and must predate the run, and the stack-plan comment must still be the exact
 revision this pass wrote.
 The planner removes `release:ready` from a release tracker before it changes the
 tracker's scope or verified markers, and adds it back only after writing them,
-when the tracker is still ready. The approval event therefore always follows the
-markers it approves. A failed removal leaves the approved markers unchanged, and
-a later failure leaves the tracker unapproved.
+when the tracker is still ready. It also removes a `release:ready` that another
+actor re-added while the markers changed, so after a successful run the approval
+event follows the markers it approves. A failed removal leaves the approved
+markers unchanged, and a later failure leaves no planner approval.
 A member the planner left untouched must keep its `updated_at`. Any other change
 during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
 recorded verification, even when gating scheduling later marks the issue ready.

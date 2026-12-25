@@ -215,10 +215,11 @@ response, or a tracker number or approval event ID that is not a positive
 integer, fails the job and the candidate run. The receipt records the tracker
 as it stands when the job runs, so approve the release scope (`release:ready`)
 before dispatching qualification. The release planner removes `release:ready`
-before it changes a ready tracker's markers and adds it back only after them,
-so the approval event always follows the markers it approves. A failed removal
-leaves the approved markers unchanged; a later failure leaves the tracker
-unapproved.
+before it changes a ready tracker's markers and adds it back only after them.
+It also removes a `release:ready` that another actor re-added while the markers
+changed, so after a successful run the approval event follows the markers it
+approves. A failed removal leaves the approved markers unchanged; a later
+failure leaves no planner approval.
 
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
