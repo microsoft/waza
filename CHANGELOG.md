@@ -95,6 +95,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records, runs its release scripts from the workflow commit, and binds the
   registry-sync handoff to that source. A tag push behaves as before
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification also admits the release-metadata commit after `main`
+  moves on: a commit on `main`'s first-parent history that last changed
+  `version.txt`, while `main` keeps that version. It is dispatched from a
+  pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
+  races candidate qualification
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
