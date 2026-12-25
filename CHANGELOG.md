@@ -118,11 +118,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
 - A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
   apply from any launch directory: the eval file's directory is searched after
   the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
 - `trigger_skill_routing` checks the session's skill directories, including the
   working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
+- `trigger_skill_routing` no longer tells the model to invoke an agent-only target
+  through the skill tool; it requires a `SKILL.md` and invalidates cached results
+  for routing-enabled evals ([#1688](https://github.com/microsoft/waza/issues/1688)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).

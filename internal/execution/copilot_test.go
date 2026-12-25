@@ -1,9 +1,11 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -1067,6 +1069,27 @@ func TestTargetDefinitionDirs(t *testing.T) {
 	require.Equal(t, []string{cwd + " "}, TargetDefinitionDirs(cwd+" ", nil, ""), "nonblank roots are kept verbatim")
 }
 
+// #1688: the SDK skill tool can invoke only SKILL.md targets.
+func TestTriggerSkillRoutingAvailableRequiresSkillMD(t *testing.T) {
+	agentDir, skillDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: echoer\ndescription: test\n---\n"), 0o644))
+	for name, agent := range map[string]string{
+		"valid":     "---\nname: echoer\ndescription: test\ntools: [view]\n---\nEcho only.\n",
+		"malformed": "---\nname: [unterminated\n---\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(agentDir, "echoer.agent.md"), []byte(agent), 0o644), name)
+		require.True(t, TriggerSkillRoutingAvailable(true, []string{agentDir, skillDir}, "echoer"), name)
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "echoer.agent.md"), []byte("---\nname: echoer\ndescription: test\n---\n"), 0o644))
+	require.True(t, IsSkillAvailable([]string{agentDir}, "echoer"), "definition lookup keeps the agent fallback")
+	require.False(t, TriggerSkillRoutingAvailable(true, []string{agentDir}, "echoer"))
+	require.Contains(t, logs.String(), "no SKILL.md for the target skill")
+	require.False(t, TriggerSkillRoutingAvailable(false, []string{skillDir}, "echoer"))
+}
 func TestCopilotCreateSession_InjectsTriggerSkillRoutingSystemMessage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
