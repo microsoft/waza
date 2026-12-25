@@ -480,7 +480,8 @@ separate manual version to update. Dispatch for the exact current `main` SHA, or
 after `main` moves on, for the release-metadata commit from a pinned
 `release-candidate/vX.Y.Z` branch (see
 [candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)),
-and tag only that qualified commit. Evidence covers only that commit: changing the
+and tag only that qualified commit; `release.yml` tag admission refuses any other.
+Evidence covers only that commit: changing the
 candidate's source, or newer release metadata on `main`, requires a new candidate.
 Inspect each publisher and its artifacts independently: a failed overall
 workflow can follow successful external publication. For policy-denied

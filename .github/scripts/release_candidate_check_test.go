@@ -142,7 +142,7 @@ func TestReleaseQualificationAdmitsMovedMainCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := findStep(workflow.Jobs["source"].Steps, "Resolve candidate identity")
-	const guard = `rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" origin/main)"`
+	const guard = `rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" refs/remotes/origin/main)"`
 	if step == nil || strings.Count(step.Run, guard) != 1 {
 		t.Fatal("candidate identity must run the shared candidate rule exactly once")
 	}
@@ -158,7 +158,7 @@ func TestReleaseQualificationAdmitsMovedMainCandidate(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			metadata, log, recorded, runErr := runMovedMainCandidate(t, test.run, test.next)
 			if !test.admitted {
-				if runErr == nil || len(recorded) != 0 || !strings.Contains(string(log), "refused: its version.txt differs from origin/main's") {
+				if runErr == nil || len(recorded) != 0 || !strings.Contains(string(log), "refused: its version.txt differs from refs/remotes/origin/main's") {
 					t.Fatalf("stale candidate: %v, identity %q\n%s", runErr, recorded, log)
 				}
 				return
@@ -176,7 +176,7 @@ func TestReleaseQualificationAdmitsMovedMainCandidate(t *testing.T) {
 
 // runMovedMainCandidate runs the candidate step for a 0.43.0 metadata commit,
 // dispatched from release-candidate/v0.43.0 after an unrelated merge and, when
-// next is set, after newer release metadata.
+// next is set, after newer release metadata. A tag shadows origin/main.
 func runMovedMainCandidate(t *testing.T, run, next string) (metadata string, log, recorded []byte, runErr error) {
 	t.Helper()
 	repo := newCandidateRepo(t)
@@ -187,6 +187,7 @@ func runMovedMainCandidate(t *testing.T, run, next string) (metadata string, log
 	}
 	metadata = repo.commits["metadata"]
 	publicationGit(t, repo.dir, "remote", "add", "origin", repo.dir)
+	publicationGit(t, repo.dir, "tag", "origin/main", metadata)
 	publicationGit(t, repo.dir, "checkout", "-q", "--detach", metadata)
 	scripts := filepath.Join(repo.dir, ".github", "scripts")
 	if err := os.MkdirAll(scripts, 0o700); err != nil {
