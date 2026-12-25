@@ -8,11 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/microsoft/waza/internal/faultsequence"
 	"github.com/microsoft/waza/internal/jsonrpc"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -85,12 +86,13 @@ func TestMCPAdapterCancellationAndDeliveryFailureStayOperational(t *testing.T) {
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			reserved := false
+			var reserved atomic.Bool
+			var reservedStep atomic.Int64
 			callbackErr := errors.New("private observation failed")
 			observer := func(_, step int, transition Transition) error {
 				if transition == Reserved {
-					reserved = true
-					require.Equal(t, 0, step)
+					reservedStep.Store(int64(step))
+					reserved.Store(true)
 					switch mode {
 					case "after":
 						cancel()
@@ -103,21 +105,24 @@ func TestMCPAdapterCancellationAndDeliveryFailureStayOperational(t *testing.T) {
 			if mode == "before" {
 				cancel()
 			}
-			if mode == "deadline" {
-				var stop context.CancelFunc
-				ctx, stop = context.WithTimeout(context.Background(), 10*time.Millisecond)
-				defer stop()
-			}
 			if mode == "writer" {
 				// Use an immediate step so this exercises the actual delivery boundary.
 				adapter, err = NewMCPAdapter(mcpAdapterEnvelope(`{"sequence":[{"return":null},{"return":"second"}]}`), t.TempDir())
 				require.NoError(t, err)
 			}
 			deliveries := 0
-			err = adapter.Invoke(ctx, mcpAdapterRequest(`{}`), observer, func(*jsonrpc.Response) error {
+			deliver := func(*jsonrpc.Response) error {
 				deliveries++
 				return io.ErrClosedPipe
-			})
+			}
+			if mode == "deadline" {
+				// The adapter reports Reserved before it waits on the deadline.
+				testutil.DeadlineAfter(t, reserved.Load, func(ctx context.Context) {
+					err = adapter.Invoke(ctx, mcpAdapterRequest(`{}`), observer, deliver)
+				})
+			} else {
+				err = adapter.Invoke(ctx, mcpAdapterRequest(`{}`), observer, deliver)
+			}
 			switch mode {
 			case "before", "after":
 				require.ErrorIs(t, err, context.Canceled)
@@ -125,6 +130,7 @@ func TestMCPAdapterCancellationAndDeliveryFailureStayOperational(t *testing.T) {
 			case "deadline":
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				require.Zero(t, deliveries)
+				require.True(t, reserved.Load(), "the deadline must expire during the reserved step")
 			case "writer":
 				require.ErrorIs(t, err, io.ErrClosedPipe)
 				require.Equal(t, 1, deliveries)
@@ -133,9 +139,10 @@ func TestMCPAdapterCancellationAndDeliveryFailureStayOperational(t *testing.T) {
 				require.Zero(t, deliveries)
 			}
 			if mode == "before" {
-				require.False(t, reserved)
+				require.False(t, reserved.Load())
 			}
-			if reserved {
+			if reserved.Load() {
+				require.Zero(t, reservedStep.Load())
 				var text string
 				require.NoError(t, adapter.Invoke(context.Background(), mcpAdapterRequest(`{}`), nil, func(response *jsonrpc.Response) error {
 					text = mcpAdapterText(t, response)
