@@ -118,6 +118,25 @@ current="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_readiness.sh" tracker "$
 [ "$current" != null ] ||
   refuse "no single open Release v$version issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"
 number="$(jq .number <<<"$current")"
+# Every open issue the planner would scope (not a pull request, agent:tracking or
+# type:roadmap) in milestone v$version must be in the tracker's scope, so an issue
+# added to the milestone after the last planner pass cannot ship unapproved.
+milestones="$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=all&per_page=100")" || broken "cannot list milestones"
+milestone="$(jq -rs --arg title "v$version" '
+  if length > 0 and all(.[]; type == "array") then [.[][] | select(.title == $title)] else error("pages") end
+  | if length == 0 then empty elif length == 1 and (.[0].number | type == "number" and . > 0 and . == floor)
+    then .[0].number else error("milestone") end' <<<"$milestones")" || broken "cannot read milestones"
+[ -n "$milestone" ] || refuse "no v$version milestone holds the scope of release tracker #$number; see docs/RELEASE.md"
+issues="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?milestone=$milestone&state=open&per_page=100")" ||
+  broken "cannot list the open issues of milestone v$version"
+unscoped="$(jq -rs --argjson current "$current" '
+  if length > 0 and all(.[]; type == "array") then [.[][]] else error("pages") end
+  | map(select(.pull_request == null and ([.labels[].name] | any(. == "agent:tracking" or . == "type:roadmap") | not)) | .number)
+  | if all(.[]; type == "number" and . > 0 and . == floor) then . else error("issue number") end
+  | map(. as $n | select(any($current.scope[]; . == $n) | not) | "#\(.)") | join(", ")' <<<"$issues")" ||
+  broken "cannot read the open issues of milestone v$version"
+[ -z "$unscoped" ] || refuse "open issues $unscoped in milestone v$version are outside the scope of release \
+tracker #$number; run the release planner, then approve and qualify again; see docs/RELEASE.md"
 if [ "$(jq .ready_event_id <<<"$current")" = null ]; then
   reason="release tracker #$number is not approved with release:ready"
 elif receipt_matches; then

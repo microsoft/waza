@@ -247,9 +247,23 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	repo := tagAdmissionRepo(t, "")
 	sha, other := repo.commits["metadata"], strings.Repeat("b", 40)
 	const (
-		artifacts = "api --paginate repos/microsoft/waza/actions/runs/702/artifacts?per_page=100"
-		expanded  = `{"number":1500,"scope":[1447,1448,1449],"verified":["1447@2026-12-23T15:20:49Z","1448@2026-12-23T16:00:00Z","1449@2026-12-24T09:00:00Z"],"ready":true,"ready_event_id":12}`
+		artifacts     = "api --paginate repos/microsoft/waza/actions/runs/702/artifacts?per_page=100"
+		milestoneList = "api --paginate repos/microsoft/waza/milestones?state=all&per_page=100"
+		members       = "api --paginate repos/microsoft/waza/issues?milestone=5&state=open&per_page=100"
+		expanded      = `{"number":1500,"scope":[1447,1448,1449],"verified":["1447@2026-12-23T15:20:49Z","1448@2026-12-23T16:00:00Z","1449@2026-12-24T09:00:00Z"],"ready":true,"ready_event_id":12}`
 	)
+	// inMilestone lists the open issues of milestone 5 over two pages: numbers,
+	// plus the tracker, a roadmap issue and a pull request, which no scope holds.
+	inMilestone := func(numbers ...int) string {
+		pull := readinessIssue(1501, "Fix", "")
+		pull["pull_request"] = map[string]any{"url": "https://api.github.com/repos/microsoft/waza/pulls/1501"}
+		issues := []map[string]any{readinessIssue(1500, "Release v0.43.0", "", "agent:tracking"), readinessIssue(1502, "Roadmap", "", "type:roadmap"), pull}
+		for _, number := range numbers {
+			issues = append(issues, readinessIssue(number, "Work", ""))
+		}
+		return ghPages(t, issues[:2], issues[2:])
+	}
+	milestones := ghPages(t, []map[string]any{{"number": 4, "title": "v0.42.9"}}, []map[string]any{{"number": 5, "title": "v0.43.0"}})
 	receipt := func(attempt int) string { return fmt.Sprintf("release-readiness-%s-702-%d", sha, attempt) }
 	download := func(attempt int) string { return "run download 702 --repo microsoft/waza --name " + receipt(attempt) }
 	expandedMarkers := "<!-- waza-release-scope:1449,1447,1448 -->\n<!-- waza-release-verified:1447@2026-12-23T15:20:49Z,1448@2026-12-23T16:00:00Z,1449@2026-12-24T09:00:00Z -->"
@@ -258,12 +272,17 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	runs := runsJSON(t, qualificationRun(702, 7, 10, sha, "workflow_dispatch", "success", qualificationPath))
 	served := func(issue map[string]any, extra map[string]string) map[string]string {
 		fixtures := map[string]string{runsQuery(sha): runs, trackerList: ghPages(t, []map[string]any{issue}),
-			trackerEvents: ghPages(t, []map[string]any{labelEvent(9, "labeled", "release:ready")})}
+			trackerEvents: ghPages(t, []map[string]any{labelEvent(9, "labeled", "release:ready")}), milestoneList: milestones, members: inMilestone(1447, 1448)}
 		if issue["body"] == expandedMarkers {
 			fixtures[trackerEvents] = ghPages(t, []map[string]any{labelEvent(9, "labeled", "release:ready"),
 				labelEvent(10, "unlabeled", "release:ready"), labelEvent(12, "labeled", "release:ready")})
+			fixtures[members] = inMilestone(1447, 1448, 1449)
 		}
 		maps.Copy(fixtures, extra)
+		return fixtures
+	}
+	without := func(fixtures map[string]string, call string) map[string]string {
+		delete(fixtures, call)
 		return fixtures
 	}
 	// Attempt 10 qualified: 9 sorts after it as text, 13 is newer, 11 expired, 12 is another commit's.
@@ -272,7 +291,8 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	admitted := qualified + "Tag v0.43.0 admitted: release tracker #1500 is approved as Release Qualification run 702 recorded it\n"
 	refused, broken := "::error::Tag v0.43.0 refused: ", "::error::Cannot admit tag v0.43.0: "
 	base := []string{runsQuery(sha), trackerList}
-	read := append(base[:2:2], trackerEvents, artifacts)
+	read := []string{runsQuery(sha), trackerList, trackerEvents, milestoneList, members, artifacts}
+	listed := read[:5:5]
 	for _, test := range []struct {
 		name, stdout, stderr string
 		fixtures             map[string]string
@@ -281,7 +301,7 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	}{
 		{name: "approved as recorded", stdout: admitted, calls: append(read, download(10)),
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", trackerApproved)})},
-		{name: "scope expansion drops the approval", code: 1, stdout: qualified, calls: base,
+		{name: "scope expansion drops the approval", code: 1, stdout: qualified, calls: append(base[:2:2], milestoneList, members),
 			stderr:   refused + "release tracker #1500 is not approved with release:ready",
 			fixtures: served(readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking"), nil)},
 		{name: "scope expansion re-approved with a stale receipt", code: 1, stdout: qualified, calls: append(read, download(9)),
@@ -313,6 +333,16 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null")[:40]})},
 		{name: "receipt with two values", code: 2, stdout: qualified, calls: append(read, download(10)), stderr: broken + "cannot read " + receipt(10),
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null") + readinessReceipt(sha, "0.43.0", trackerApproved)})},
+		{name: "issue added to the milestone after planning", code: 1, stdout: qualified, calls: listed, fixtures: served(approved, map[string]string{members: inMilestone(1449, 1447, 1448)}),
+			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md"},
+		{name: "no milestone", code: 1, stdout: qualified, calls: listed[:4], fixtures: served(approved, map[string]string{milestoneList: ghPages(t, []map[string]any{{"number": 4, "title": "v0.42.9"}})}),
+			stderr: refused + "no v0.43.0 milestone holds the scope of release tracker #1500; see docs/RELEASE.md"},
+		{name: "milestone list error", code: 2, stdout: qualified, calls: listed[:4], fixtures: without(served(approved, nil), milestoneList), stderr: broken + "cannot list milestones"},
+		{name: "unreadable milestones", code: 2, stdout: qualified, calls: listed[:4], fixtures: served(approved, map[string]string{milestoneList: ""}), stderr: broken + "cannot read milestones"},
+		{name: "milestone issue list error", code: 2, stdout: qualified, calls: listed, fixtures: without(served(approved, nil), members),
+			stderr: broken + "cannot list the open issues of milestone v0.43.0"},
+		{name: "unreadable milestone issues", code: 2, stdout: qualified, calls: listed, fixtures: served(approved, map[string]string{members: `{"message":"Not Found"}`}),
+			stderr: broken + "cannot read the open issues of milestone v0.43.0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, test.fixtures)
@@ -321,7 +351,7 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			}
 			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" + "  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" +
 				sha + "\nIf main has moved on, dispatch from release-candidate/v0.43.0 instead; see docs/RELEASE.md.\n"
-			if test.code == 1 && test.name != "no tracker" && !strings.Contains(got.stderr, guidance) {
+			if test.code == 1 && !strings.HasSuffix(test.stderr, "see docs/RELEASE.md") && !strings.Contains(got.stderr, guidance) {
 				t.Fatalf("refusal must print how to re-approve and requalify:\n%s", got.stderr)
 			}
 		})

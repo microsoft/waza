@@ -367,6 +367,10 @@ receipt's tracker: the same number, scope, verified entries and approval event.
 Otherwise it refuses:
 
 - no single open `Release vX.Y.Z` tracker with scope and verification markers;
+- no `vX.Y.Z` milestone, or an open issue in it that the planner would scope
+  (not a pull request, `agent:tracking` or `type:roadmap`) is outside the
+  tracker's scope, such as one added after the last planner pass; run the
+  release planner, approve the tracker and qualify again;
 - the tracker is not approved with `release:ready`;
 - the run has no readiness receipt for the commit, or the receipt records
   another repository, commit or version;
@@ -377,8 +381,9 @@ is re-approved: the planner removes `release:ready`, and re-approval records a
 scope, verified entries and approval event that differ from the receipt. To
 recover, approve the tracker, then dispatch a new candidate run or re-run the
 qualification run, whose newest attempt records a fresh receipt, and re-run the
-failed jobs of the **Release** run. A failed tracker, artifact or receipt lookup,
-or a receipt that is not one JSON object with a tracker, fails closed (exit 2).
+failed jobs of the **Release** run. A failed tracker, milestone, artifact or
+receipt lookup, or a receipt that is not one JSON object with a tracker, fails
+closed (exit 2).
 
 ## What the Workflow Does
 
