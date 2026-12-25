@@ -794,11 +794,21 @@ func writeBool(w io.Writer, value bool) error {
 	return err
 }
 
+const skillRoutingAvailabilityVersion = "trigger_skill_routing_availability:skill_md_v1"
+
 // writeSkillRoutingFlags serializes execution policy flags as one cache-key
 // field without increasing the cache-key function's control-flow complexity.
 func writeSkillRoutingFlags(w io.Writer, triggerRouting, skillsDisabled bool) error {
 	if err := writeBool(w, triggerRouting); err != nil {
 		return err
+	}
+	// Routing availability now requires a SKILL.md in the session skill roots
+	// (#1688), so results cached under the old check are not reused. Written
+	// only when routing is configured so every other key stays unchanged.
+	if triggerRouting {
+		if err := writeString(w, skillRoutingAvailabilityVersion); err != nil {
+			return err
+		}
 	}
 	return writeBool(w, skillsDisabled)
 }
