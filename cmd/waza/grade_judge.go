@@ -190,7 +190,7 @@ func regradeUsageSnapshot(scope *execution.UsageScope, evidenceRequested bool) *
 // which ended with the original run.
 func rejectUnsupportedRegrade(configs []models.GraderConfig, task *models.TestCase) error {
 	if graders.HasPairwisePromptGraders(configs, task) {
-		return errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported")
+		return withSentinel(errGradeUnsupportedMode, errors.New("pairwise prompt graders require an in-process `waza run --baseline` comparison; saved-result regrading is unsupported"))
 	}
 	type named struct {
 		name       string
@@ -205,7 +205,7 @@ func rejectUnsupportedRegrade(configs []models.GraderConfig, task *models.TestCa
 	}
 	for _, grader := range all {
 		if prompt, ok := grader.parameters.(models.PromptGraderParameters); ok && prompt.ContinueSession {
-			return fmt.Errorf("prompt grader %q uses continue_session, which saved-result regrading cannot resume; rerun the eval with `waza run` instead", grader.name)
+			return withSentinel(errGradeUnsupportedMode, fmt.Errorf("prompt grader %q uses continue_session, which saved-result regrading cannot resume; rerun the eval with `waza run` instead", grader.name))
 		}
 	}
 	return nil
