@@ -141,4 +141,18 @@ test('check reads the live PR body when the payload body is stale and falls back
   const fallbackResult = await check({ github: fallbackGithub, context: fallbackContext, core: fallbackRun.core });
   assert.equal(fallbackResult.ok, true);
   assert.equal(fallbackRun.statuses[0][0], 'notice');
+
+  const clearedGithub = {
+    rest: {
+      pulls: {
+        get: async () => ({ data: { body: null, changed_files: 2 } }),
+        listFiles: 'listFiles',
+      },
+    },
+    paginate: async () => [file('a.go', 300), file('b.go', 200)],
+  };
+  const clearedRun = makeCore();
+  const clearedResult = await check({ github: clearedGithub, context: fallbackContext, core: clearedRun.core });
+  assert.equal(clearedResult.ok, false);
+  assert.equal(clearedRun.statuses[0][0], 'failed');
 });
