@@ -55,6 +55,15 @@ func TestInspectRequestedBoundaryAndDiscoveryPrecedence(t *testing.T) {
 	}
 }
 
+func TestInspectRequestedBoundaryFindsAgentBesideEvalFromUnrelatedCwd(t *testing.T) {
+	path, dir := writeSuite(t, validEval, validTask)
+	t.Chdir(t.TempDir())
+	agent := filepath.Join(dir, "example.agent.md")
+	require.NoError(t, os.WriteFile(agent, []byte("---\nname: example\ndescription: Local agent\ntools: [read]\n---\nBody\n"), 0600))
+	r := Inspect(path, Options{})
+	require.Contains(t, r.Dependencies, Dependency{Kind: "boundary", Name: agent, Mode: "requested-allowlist", State: Unresolved, TaskID: "task"})
+}
+
 func TestInspectPostRunBoundaryDoesNotPromisePrevention(t *testing.T) {
 	path, _ := writeSuite(t, validEval, strings.ReplaceAll(validTask, "category: outcome", "category: boundary"))
 	r := Inspect(path, Options{})

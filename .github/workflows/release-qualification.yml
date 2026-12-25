@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_sha:
-        description: Full commit SHA of the candidate at current main
+        description: Full commit SHA of main's head or of its newest version.txt change
         required: true
         type: string
   workflow_call:
@@ -76,10 +76,13 @@ jobs:
           checked_out="$(git rev-parse HEAD)"
           test "$checked_out" = "$EVENT_SHA"
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            test "$EVENT_REF" = "refs/heads/main"
+            # Dispatch from main, or from release-candidate/vX.Y.Z pinned at the
+            # release-metadata commit after main moved on. The candidate rule
+            # binds either ref's commit to main's first-parent history.
             test "$CANDIDATE_SHA" = "$EVENT_SHA"
             git fetch --no-tags origin refs/heads/main
-            test "$(git rev-parse origin/main)" = "$EVENT_SHA"
+            rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" origin/main)"
+            echo "Candidate $CANDIDATE_SHA admitted by $rule"
             stage=candidate
             version="$(git show "$EVENT_SHA:version.txt")"
           else

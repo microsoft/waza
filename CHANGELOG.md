@@ -110,8 +110,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records, runs its release scripts from the workflow commit, and binds the
   registry-sync handoff to that source. A tag push behaves as before
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification also admits the release-metadata commit after `main`
+  moves on: a commit on `main`'s first-parent history that last changed
+  `version.txt`, while `main` keeps that version. It is dispatched from a
+  pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
+  races candidate qualification
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
+  apply from any launch directory: the eval file's directory is searched after
+  the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- `trigger_skill_routing` checks the session's skill directories, including the
+  working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
