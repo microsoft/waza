@@ -27,8 +27,6 @@ var taxonomy13PendingSources = map[string]string{
 	"run_tool_policy_denied":              "#1636",
 	"run_discovery_incomplete":            "#1636",
 	"run_skill_not_found":                 "#1636",
-	"cli_missing_required_flag":           "#1633",
-	"cli_invalid_flag_combination":        "#1633",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
 	"new_eval_invalid_options":            "#1635",
@@ -68,7 +66,8 @@ var sourceExternalSymbols = map[string]bool{
 	"exec.ErrNotFound": true, "exec.ExitError": true, "filepath.ErrBadPattern": true,
 	"fs.ErrExist": true, "fs.ErrNotExist": true, "fs.ErrPermission": true, "fs.PathError": true,
 	"pflag.InvalidSyntaxError": true, "pflag.InvalidValueError": true, "pflag.NotExistError": true,
-	"pflag.ValueRequiredError": true,
+	"pflag.ValueRequiredError": true, "cobra.Command.ValidateRequiredFlags": true,
+	"cobra.Command.ValidateFlagGroups": true,
 }
 
 func externalQualifier(qualifier string) bool {
@@ -81,6 +80,7 @@ func externalQualifier(qualifier string) bool {
 }
 
 var (
+	qualifiedMethodIdent   = regexp.MustCompile(`\b([a-z]\w*)\.([A-Z]\w*)\.([A-Z]\w*)`)
 	qualifiedSourceIdent   = regexp.MustCompile(`(\*?)\b([a-z]\w*)\.([A-Z]\w*)`)
 	compositeFieldIdent    = regexp.MustCompile(`\b([a-z]\w*)\.[A-Z]\w*\{\w+:\s*([A-Z]\w*)\}`)
 	methodSourceIdent      = regexp.MustCompile(`(?:^|[^.\w*])([A-Z]\w*)\.([A-Z]\w*)`)
@@ -109,11 +109,15 @@ func (id sourceIdent) String() string {
 }
 
 // sourceIdents returns the Go identifiers a source value names: qualified
-// pkg.Name references, the constant in a pkg.Type{Field: Const} literal,
-// Type.Method references, unqualified camelCase names and unqualified *Type
+// pkg.Type.Method and pkg.Name references, the constant in a
+// pkg.Type{Field: Const} literal, Type.Method references, unqualified camelCase names and unqualified *Type
 // references. A leading * names a type.
 func sourceIdents(value string) []sourceIdent {
 	var idents []sourceIdent
+	for _, m := range qualifiedMethodIdent.FindAllStringSubmatch(value, -1) {
+		idents = append(idents, sourceIdent{qualifier: m[1], recv: m[2], name: m[3]})
+	}
+	value = qualifiedMethodIdent.ReplaceAllString(value, "")
 	for _, m := range compositeFieldIdent.FindAllStringSubmatch(value, -1) {
 		idents = append(idents, sourceIdent{qualifier: m[1], name: m[2]})
 	}
@@ -197,6 +201,12 @@ func TestUsageErrorTaxonomy13SourceResolver(t *testing.T) {
 		"fs.ErrPermission under the file read":         true,
 		"fs.ErrPermissionDenied":                       false,
 		"*pflag.NotExistError":                         true,
+		"cobra.Command.ValidateRequiredFlags":          true,
+		"cobra.Command.ValidateRequiredFlagsMissing":   false,
+		"cobra.Command.Execute":                        false,
+		"Command.ValidateRequiredFlags":                false,
+		"execution.CopilotEngine.Execute":              true,
+		"execution.CopilotEngine.ExecuteMissing":       false,
 	} {
 		idents := sourceIdents(value)
 		require.NotEmpty(t, idents, value)
@@ -211,7 +221,7 @@ func TestUsageErrorTaxonomy13SourceResolver(t *testing.T) {
 func sourceIdentDeclared(t *testing.T, packages map[string][]string, own string, id sourceIdent) bool {
 	t.Helper()
 	if externalQualifier(id.qualifier) {
-		return sourceExternalSymbols[id.qualifier+"."+id.name]
+		return sourceExternalSymbols[strings.TrimPrefix(id.String(), "*")]
 	}
 	dirs := []string{filepath.Join("..", filepath.FromSlash(own))}
 	if id.qualifier != "" {
