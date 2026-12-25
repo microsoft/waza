@@ -103,6 +103,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
