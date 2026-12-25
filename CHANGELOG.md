@@ -112,6 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   match the tag's commit, and no `release.yml` push run for that commit to be
   active
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Candidate Release Qualification uploads a readiness receipt that records the
+  `Release vX.Y.Z` tracker's scope, verified members, `release:ready` state and
+  approval event for the candidate commit. No unique tracker or marker is
+  recorded as `null`. An API error, or a tracker number or approval event ID
+  that is not a positive integer, fails the run
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Changed
 
