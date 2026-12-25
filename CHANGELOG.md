@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
   no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
   CLI sends these codes yet (#1633, #1636).
+- Taxonomy 1.3 adds 5 `new_eval_*` codes for failures after `waza new eval`
+  starts, with `outcome: runtime_error` (#1635), and `run_discovery_incomplete`
+  for a `waza run --discover --strict` run that rejects only some skills;
+  `run_discovery_empty` now covers discovery that finds no eval (#1636). No CLI
+  sends these codes yet. A test checks that every code source names declared
+  identifiers, allowlisted external symbols such as Cobra's flag validators, or
+  a code listed as pending (#1256).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -110,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
 - A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
   apply from any launch directory: the eval file's directory is searched after
   the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
