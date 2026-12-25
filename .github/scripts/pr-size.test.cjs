@@ -95,10 +95,26 @@ test('check pages every file and reports failure through the job status', async 
 });
 
 test('check reads the live PR body when the payload body is stale and falls back on read error', async () => {
-  const summary = { addHeading() { return this; }, addRaw() { return this; }, async write() {} };
   const makeCore = () => {
     const statuses = [];
-    return { statuses, core: { summary, notice: m => statuses.push(['notice', m]), setFailed: m => statuses.push(['failed', m]) } };
+    const warnings = [];
+    const rawSummaries = [];
+    const summary = {
+      addHeading() { return this; },
+      addRaw(text) { rawSummaries.push(text); return this; },
+      async write() {},
+    };
+    return {
+      statuses,
+      warnings,
+      rawSummaries,
+      core: {
+        summary,
+        notice: m => statuses.push(['notice', m]),
+        warning: m => warnings.push(m),
+        setFailed: m => statuses.push(['failed', m]),
+      },
+    };
   };
   const context = {
     repo: { owner: 'microsoft', repo: 'waza' },
@@ -123,6 +139,7 @@ test('check reads the live PR body when the payload body is stale and falls back
   assert.equal(liveResult.ok, true);
   assert.equal(liveResult.marker?.kind, 'size:large');
   assert.equal(liveRun.statuses[0][0], 'notice');
+  assert.deepEqual(liveRun.warnings, []);
 
   const fallbackGithub = {
     rest: {
@@ -141,6 +158,9 @@ test('check reads the live PR body when the payload body is stale and falls back
   const fallbackResult = await check({ github: fallbackGithub, context: fallbackContext, core: fallbackRun.core });
   assert.equal(fallbackResult.ok, true);
   assert.equal(fallbackRun.statuses[0][0], 'notice');
+  assert.equal(fallbackRun.warnings.length, 1);
+  assert.match(fallbackRun.warnings[0], /transient API failure/);
+  assert.match(fallbackRun.rawSummaries[0], /Warning: Failed to fetch live PR #1714 metadata/);
 
   const clearedGithub = {
     rest: {
@@ -155,4 +175,5 @@ test('check reads the live PR body when the payload body is stale and falls back
   const clearedResult = await check({ github: clearedGithub, context: fallbackContext, core: clearedRun.core });
   assert.equal(clearedResult.ok, false);
   assert.equal(clearedRun.statuses[0][0], 'failed');
+  assert.deepEqual(clearedRun.warnings, []);
 });
