@@ -458,8 +458,10 @@ The learning-material handoff is nonblocking and may be split into
 authorized linked PRs, but the handoff must record the exact generator merge
 SHA and state that a source-only PR did not regenerate the `.pptx`.
 
-Before qualification, settle the milestone and backlog, then make the dated
-release-metadata change the exact commit intended for the tag. Keep
+Before qualification, settle the milestone and backlog, approve the release
+tracker with `release:ready`, then make the dated release-metadata change the
+exact commit intended for the tag; tag admission requires the approval that the
+candidate run's readiness receipt recorded. Keep
 `version.txt`, `extension.yaml`, changelog, README, release pages, samples,
 documentation tests, and e2e expectations consistent. Use the same full
 40-character source frontier in the changelog and release article; preserve
