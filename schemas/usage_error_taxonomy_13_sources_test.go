@@ -33,6 +33,15 @@ var taxonomy13PendingSources = map[string]string{
 	"new_eval_skill_unavailable":          "#1635",
 	"new_eval_skill_invalid":              "#1635",
 	"new_eval_output_write_failed":        "#1635",
+	"grade_spec_not_found":                "#1635",
+	"grade_spec_invalid":                  "#1635",
+	"grade_task_unavailable":              "#1635",
+	"grade_unsupported_mode":              "#1635",
+	"grade_workspace_invalid":             "#1635",
+	"grade_results_unreadable":            "#1635",
+	"grade_results_invalid":               "#1635",
+	"grade_results_no_matching_runs":      "#1635",
+	"grade_evidence_invalid":              "#1635",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
