@@ -252,7 +252,7 @@ func TestWorkspaceCaptureJSONRejectsInvalidContentAndKeys(t *testing.T) {
 		{"malformed", `{"password":"short"`, "invalid JSON"},
 		{"empty", "", "invalid JSON"},
 		{"trailing document", `{} {"password":"short"}`, "invalid JSON"},
-		{"unsafe key", `{"nested":{"person@example.com":"short"}}`, "object key requires redaction"},
+		{"unsafe key", `{"nested":{"person@example.com":"short"}}`, `object key requires redaction (matched rules: "email")`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			workspaceTestWrite(t, root, "a.json", test.input)

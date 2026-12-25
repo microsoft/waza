@@ -82,7 +82,7 @@ Examples:
 			if !cmd.Flags().Changed("model") {
 				projectCfg, err := projectconfig.Load(".")
 				if err != nil {
-					projectCfg = projectconfig.New()
+					return &ExitCodeError{Code: AdversarialExitConfig, Err: err}
 				}
 				opts.model = resolveDefaultActorModel(projectCfg)
 			}
