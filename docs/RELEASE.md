@@ -217,10 +217,12 @@ as it stands when the job runs, so approve the release scope (`release:ready`)
 before dispatching qualification. [Tag admission](#tag-admission) compares it
 with the tracker when the tag is pushed. The release planner removes `release:ready`
 before it changes a ready tracker's markers and adds it back only after them.
-It also removes a `release:ready` that another actor re-added while the markers
-changed, so after a successful run the approval event follows the markers it
-approves. A failed removal leaves the approved markers unchanged; a later
-failure leaves no planner approval.
+After writing new markers it also removes a `release:ready` that another actor
+added while they changed, so when the run succeeds the approval event follows
+the new markers. A failed first removal leaves the approved markers unchanged.
+If a later step fails, the planner has not approved the new markers, but a grant
+another actor made during the run can remain; re-approve the tracker before
+qualifying.
 
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
