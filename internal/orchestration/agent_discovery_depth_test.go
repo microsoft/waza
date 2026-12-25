@@ -76,3 +76,18 @@ func TestTriggerSkillRoutingFollowsSDKSkillRoots(t *testing.T) {
 		})
 	}
 }
+
+// #1688: an agent-only target cannot be invoked through the skill tool.
+func TestTriggerSkillRoutingOmittedForAgentOnlyTarget(t *testing.T) {
+	evalDir := t.TempDir()
+	writeAgentFile(t, evalDir, "echoer.agent.md", "---\nname: echoer\ndescription: test\ntools: [view]\n---\nEcho only.\n")
+	inject := false
+	spec := &models.EvalSpec{SkillName: "echoer", Config: models.Config{EngineType: "mock", ModelID: "mock",
+		InjectSkillBody: &inject, TriggerSkillRouting: true}}
+	runner := NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(evalDir)), execution.NewMockEngine("mock"))
+	t.Chdir(evalDir)
+	req, err := runner.buildExecutionRequest(&models.TestCase{})
+	require.NoError(t, err)
+	require.False(t, req.TriggerSkillRouting)
+	require.Equal(t, execution.ToolPolicyAllowList, req.ToolPolicy.Mode, "the agent still supplies the tools policy")
+}
