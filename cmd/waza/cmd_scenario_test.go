@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/microsoft/waza/internal/validation"
 	"github.com/stretchr/testify/require"
 )
@@ -215,6 +216,7 @@ func TestScenarioScaffoldOutputParentIsFile(t *testing.T) {
 	root.SetArgs([]string{"new", "eval", "inventory", "--scenario", "--output", filepath.Join("blocked", "eval.yaml")})
 	err := root.Execute()
 	require.ErrorContains(t, err, "blocked")
+	require.Equal(t, usagetelemetry.ErrorNewEvalOutputWriteFailed, commandErrorCode("new eval", err, true))
 	after, err := os.ReadFile("blocked")
 	require.NoError(t, err)
 	require.Equal(t, "keep original bytes", string(after))
