@@ -133,13 +133,14 @@ func specErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 // specInputCode codes a specverify input failure by the typed cause its
 // boundary marked; any other cause stays unclassified.
 func specInputCode(err error) usagetelemetry.ErrorCode {
+	// A denied read is unreadable even when a loader also marks it invalid.
 	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return usagetelemetry.ErrorSpecInputUnreadable
 	case errors.Is(err, specverify.ErrNoTasks), errors.Is(err, filepath.ErrBadPattern):
 		return usagetelemetry.ErrorSpecTasksMissing
 	case errors.Is(err, specverify.ErrDatasetInvalid):
 		return usagetelemetry.ErrorSpecDatasetInvalid
-	case errors.Is(err, fs.ErrPermission):
-		return usagetelemetry.ErrorSpecInputUnreadable
 	case errors.Is(err, skill.ErrInvalidSkill):
 		return usagetelemetry.ErrorSpecSkillInvalid
 	case errors.Is(err, models.ErrInvalidEvalSpec):

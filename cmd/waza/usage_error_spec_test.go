@@ -15,6 +15,7 @@ import (
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/specverify"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
@@ -265,10 +266,31 @@ func TestSpecVerifyUnreadableTaskIsCoded(t *testing.T) {
 		"Check the read permissions of SKILL.md, eval.yaml and the task files.")
 }
 
+func TestSpecVerifyUnreadableDatasetIsCoded(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file mode 0 does not deny reads on Windows or for root; the cause mapping is covered by TestSpecInputCodeAdmitsOnlyMarkedCauses")
+	}
+	root := t.TempDir()
+	skillPath, evalPath := writeSpecVerifyFixture(t, root, true)
+	editSpecFixture(t, evalPath, "tasks:\n  - tasks/*.yaml", "tasks_from: rows.csv")
+	csvPath := filepath.Join(root, "rows.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte("id,prompt\nr1,hi\n"), 0))
+	t.Cleanup(func() { _ = os.Chmod(csvPath, 0o644) })
+	err := runSpecVerifyForTest(t, skillPath, evalPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "loading CSV dataset: ")
+	requireSpecCode(t, err, usagetelemetry.ErrorSpecInputUnreadable, usagetelemetry.FaultUser,
+		"Check the read permissions of SKILL.md, eval.yaml and the task files.")
+}
+
 func TestSpecInputCodeAdmitsOnlyMarkedCauses(t *testing.T) {
 	denied := fmt.Errorf("loading task x: %w", &fs.PathError{Op: "open", Path: "x", Err: fs.ErrPermission})
 	assert.Equal(t, usagetelemetry.ErrorSpecInputUnreadable, commandErrorCode("spec verify", &specverify.InputError{Err: denied}, true))
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("spec verify", denied, true), "only the specverify boundary is coded")
+	for _, marker := range []error{specverify.ErrDatasetInvalid, specverify.ErrNoTasks, skill.ErrInvalidSkill, models.ErrInvalidEvalSpec, models.ErrInvalidTestCase} {
+		marked := &specverify.InputError{Err: fmt.Errorf("%w: %w", denied, marker)}
+		assert.Equal(t, usagetelemetry.ErrorSpecInputUnreadable, commandErrorCode("spec verify", marked, true), "denied read marked %v", marker)
+	}
 	assert.Equal(t, usagetelemetry.NoErrorCode,
 		commandErrorCode("spec verify", &specverify.InputError{Err: errors.New("no task files matched")}, true), "text is never read")
 	assert.Equal(t, usagetelemetry.NoErrorCode,
