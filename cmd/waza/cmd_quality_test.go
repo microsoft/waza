@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/execution"
@@ -120,6 +121,29 @@ func TestQualityCommand_JSONOutput(t *testing.T) {
 	require.Contains(t, output, `"overall_score"`)
 	require.Contains(t, output, `"dimensions"`)
 	require.Contains(t, output, `"clarity"`)
+}
+
+// A rubric validation issue is a warning: the command prints the partial
+// report and succeeds, so taxonomy 1.3's quality_judge_response_invalid
+// boundary excludes it.
+func TestQualityCommand_RubricValidationIssueWarnsAndSucceeds(t *testing.T) {
+	skillDir := writeQualitySkill(t)
+
+	orig := newQualityEngine
+	newQualityEngine = func(string) execution.AgentEngine {
+		return &qualityTestEngine{output: strings.Replace(qualityValidJSON, `"overall_score": 3.8`, `"overall_score": 9`, 1)}
+	}
+	t.Cleanup(func() { newQualityEngine = orig })
+
+	cmd := newQualityCommand()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{skillDir})
+
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, errOut.String(), "Warning: judge response validation: overall_score must be between 1.0 and 5.0")
+	require.Contains(t, out.String(), "clarity")
 }
 
 func TestQualityCommand_InvalidFormat(t *testing.T) {
