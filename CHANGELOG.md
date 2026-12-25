@@ -97,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
 
 ### Fixed
+- `waza runner telemetry --otlp-header Host=...` sends that value as the HTTP
+  request host. A collector reached by IP or a load balancer no longer sees
+  the URL host instead.
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).

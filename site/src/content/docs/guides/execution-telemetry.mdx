@@ -89,7 +89,8 @@ waza runner telemetry --terminal terminal.json \
 ```
 
 The endpoint must be `http` or `https` without credentials, query, fragment
-or `@` in its path. Headers are never recorded. Redirects are not followed, and
+or `@` in its path. Headers are never recorded. A `Host` header is sent as
+the HTTP request host. Redirects are not followed, and
 a `2xx` acknowledgement must be empty or one JSON object of at most 64 KiB. Receiver response bodies are never echoed; export
 diagnostics record only the signal, destination, sanitized target, state, HTTP
 status and an error code (`output_exists`, `write_error`, `transport_error`,

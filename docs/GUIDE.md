@@ -635,6 +635,11 @@ submission.json`. They require a clean VCS-stamped owning CLI and preserve
 original terminal failures on finalized reuse. See the
 [checkpoint workflow, boundaries and troubleshooting](../site/src/content/docs/guides/immutable-artifacts.mdx#checkpoint-public-source-preview).
 
+`waza runner telemetry` (v0.42.0) derives traces, metrics and logs from those
+documents and exports OTLP/JSON files or OTLP/HTTP. A `--otlp-header Host`
+value is sent as the HTTP request host. See
+[execution telemetry](EXECUTION_TELEMETRY.md).
+
 ### `waza init [directory]`
 
 Initialize a waza project with directory structure.
