@@ -162,6 +162,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Qualification attempt, recorded it, so a scope change needs re-approval and
   requalification. Prerelease tags need qualification only; failed lookups
   fail closed ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- Stable tag admission also refuses while an open issue in the `vX.Y.Z`
+  milestone that the release planner would scope is missing from the tracker's
+  scope, so an issue added after the last planner pass cannot ship unapproved
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
 - The release planner removes `release:ready` from a release tracker before
