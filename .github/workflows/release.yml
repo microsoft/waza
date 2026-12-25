@@ -99,6 +99,7 @@ jobs:
       version: ${{ needs.setup-version.outputs.version }}
     permissions:
       contents: read
+      issues: read
       id-token: write
       attestations: write
 

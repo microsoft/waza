@@ -194,6 +194,28 @@ installs and checks the pinned Extensions Kit, and builds and packs the
 extension, so a notes, metadata or Kit failure fails before any tag exists.
 For a tag, the same job fails `release.yml` before the CLI release.
 
+A candidate run also records a readiness receipt. Its `readiness` job reads the
+release tracker, which is the single open `Release vX.Y.Z` issue labeled
+`agent:tracking`, using `.github/scripts/release_readiness.sh`, and uploads
+`release-readiness-<sha>-<run>-<attempt>` to the run. The receipt records the
+tracker's number, its `waza-release-scope` list, its `waza-release-verified`
+entries, whether it carries `release:ready`, and the ID of its newest
+`release:ready` labeled event:
+
+```json
+{"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza",
+ "source_sha":"<sha>","version":"X.Y.Z",
+ "tracker":{"number":1500,"scope":[1447,1448],"verified":["1447@2026-12-23T15:20:49Z"],
+            "ready":true,"ready_event_id":123456789}}
+```
+
+No tracker, more than one, or a missing or repeated marker is recorded as
+`"tracker": null`, never as readiness. An API error, an empty or non-array
+response, or a tracker number or approval event ID that is not a positive
+integer, fails the job and the candidate run. The receipt records the tracker
+as it stands when the job runs, so approve the release scope (`release:ready`)
+before dispatching qualification.
+
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
 profile is `major.minor.patch` (unsigned 64-bit components, no leading zeroes)
