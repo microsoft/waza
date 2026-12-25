@@ -2,8 +2,9 @@ package execution
 
 import (
 	"context"
-	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -45,6 +46,10 @@ func TestSessionEventsCollector_FirstEvent_ClosesOnFirstEvent(t *testing.T) {
 // hang. The first-event watchdog must abort it WELL before the (necessarily
 // large) overall turn deadline and surface a distinct, actionable error.
 func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
+	synctest.Test(t, testFirstEventTimeoutAbortsSessionStartHang)
+}
+
+func testFirstEventTimeoutAbortsSessionStartHang(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
 	sessionMock := newSessionMock(ctrl)
@@ -62,8 +67,7 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 	sessionMock.EXPECT().Disconnect().AnyTimes()
 	sessionMock.EXPECT().On(gomock.Any()).AnyTimes().Return(func() {})
 
-	// SendAndWait emits no event — it just blocks until its context is canceled
-	// (which the first-event watchdog must do) and returns that error.
+	// Startup and stale events do not disarm the first-turn watchdog.
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			option(copilot.SessionEvent{Data: &copilot.SessionResumeData{}})
@@ -110,6 +114,12 @@ func TestCopilotExecute_FirstEventTimeout_AbortsSessionStartHang(t *testing.T) {
 // governs the rest of the turn. This guards against false-aborting a slow-to-
 // start but live first turn.
 func TestCopilotExecute_FirstEventTimeout_DisarmsOnFirstEvent(t *testing.T) {
+	synctest.Test(t, testFirstEventTimeoutDisarmsOnFirstEvent)
+}
+
+func testFirstEventTimeoutDisarmsOnFirstEvent(t *testing.T) {
+	const firstEventTimeout = 50 * time.Millisecond
+
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
 	sessionMock := newSessionMock(ctrl)
@@ -127,15 +137,14 @@ func TestCopilotExecute_FirstEventTimeout_DisarmsOnFirstEvent(t *testing.T) {
 		return func() {}
 	})
 
-	// Emit a first event right away (disarms the watchdog), then complete
-	// successfully — NOT with a context error.
+	// Work continues past the watchdog budget once the first turn starts.
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
-			require.NotEmpty(t, handlers)
+		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
 			for _, h := range handlers {
 				h(copilot.SessionEvent{Data: &copilot.SkillInvokedData{Name: "s", Path: "p"}})
 			}
-			return &copilot.SessionEvent{}, nil
+			time.Sleep(2 * firstEventTimeout)
+			return &copilot.SessionEvent{}, ctx.Err()
 		},
 	)
 
@@ -151,16 +160,26 @@ func TestCopilotExecute_FirstEventTimeout_DisarmsOnFirstEvent(t *testing.T) {
 	resp, err := engine.Execute(ctx, &ExecutionRequest{
 		Message:           "hello?",
 		SourceDir:         sourceDir,
-		FirstEventTimeout: 10 * time.Second,
+		FirstEventTimeout: firstEventTimeout,
 	})
 
 	require.NoError(t, err)
-	require.True(t, resp.Success)
-	require.False(t, strings.Contains(resp.ErrorMsg, "session start timeout"),
-		"a run that produced a first event must not be reported as a session-start hang")
+	require.True(t, resp.Success, resp.ErrorMsg)
+	require.NotContains(t, resp.ErrorMsg, "session start timeout")
 }
 
 func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
+	t.Run("joined_disconnect", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { testFirstEventTimeoutBlockedCleanup(t, false) })
+	})
+	t.Run("abandoned_disconnect", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { testFirstEventTimeoutBlockedCleanup(t, true) })
+	})
+}
+
+func testFirstEventTimeoutBlockedCleanup(t *testing.T, abandon bool) {
+	const sessionID = "session-watchdog-cleanup"
+
 	oldGrace := sendCancellationGrace
 	sendCancellationGrace = 5 * time.Millisecond
 	t.Cleanup(func() { sendCancellationGrace = oldGrace })
@@ -169,7 +188,7 @@ func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
 	clientMock := newClientMock(ctrl)
 	sessionMock := NewMockCopilotSession(ctrl)
 	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).Return(sessionMock, nil)
-	sessionMock.EXPECT().SessionID().Return("session-watchdog-cleanup")
+	sessionMock.EXPECT().SessionID().Return(sessionID)
 	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(ctx context.Context, _ copilot.MessageOptions) (*copilot.SessionEvent, error) {
@@ -183,17 +202,29 @@ func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
 			return nil, ctx.Err()
 		},
 	)
-	sessionMock.EXPECT().ShutdownUsage(gomock.Any()).Return(nil, nil)
-	releaseDisconnect := make(chan struct{})
+	if !abandon {
+		sessionMock.EXPECT().ShutdownUsage(gomock.Any()).Return(nil, nil)
+	}
+	disconnectStarted := make(chan struct{})
+	disconnectRelease := make(chan struct{})
+	releaseDisconnect := sync.OnceFunc(func() { close(disconnectRelease) })
+	defer releaseDisconnect()
 	sessionMock.EXPECT().Disconnect().DoAndReturn(func() error {
-		<-releaseDisconnect
+		close(disconnectStarted)
+		<-disconnectRelease
 		return nil
 	})
+	forceStopped := make(chan struct{})
 	client := &forceStopTestClient{
 		MockCopilotClient: clientMock,
-		forceStop:         func() { close(releaseDisconnect) },
+		forceStop: func() {
+			close(forceStopped)
+			if !abandon {
+				releaseDisconnect()
+			}
+		},
 	}
-	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-watchdog-cleanup").Return(nil)
+	clientMock.EXPECT().DeleteSession(gomock.Any(), sessionID).Return(nil)
 
 	engine := NewCopilotEngineBuilder("test-model", &CopilotEngineBuilderOptions{
 		NewCopilotClient: func(_ *copilot.ClientOptions) CopilotClient { return client },
@@ -205,12 +236,31 @@ func TestCopilotExecute_FirstEventTimeoutBoundsBlockedCleanup(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	resp, err := engine.Execute(ctx, &ExecutionRequest{
-		Message:           "hello?",
-		FirstEventTimeout: 10 * time.Millisecond,
+		Message:              "hello?",
+		SourceDir:            t.TempDir(),
+		NoSkills:             true,
+		SkipWorkspaceCapture: true,
+		FirstEventTimeout:    10 * time.Millisecond,
 	})
 
 	require.NoError(t, err)
+	require.NotNil(t, resp)
 	require.False(t, resp.Success)
 	require.Contains(t, resp.ErrorMsg, "session start timeout")
+	require.Contains(t, resp.ErrorMsg, "session teardown failed: context canceled")
 	require.Less(t, time.Since(start), 250*time.Millisecond)
+	select {
+	case <-disconnectStarted:
+	default:
+		t.Fatal("disconnect was not attempted")
+	}
+	select {
+	case <-forceStopped:
+	default:
+		t.Fatal("blocked disconnect did not trigger force-stop")
+	}
+	require.Equal(t, abandon, engine.unfinishedDisconnects[sessionID] > 0)
+
+	// In the abandoned case, keep disconnect blocked until shutdown has finished.
+	require.NoError(t, engine.Shutdown(t.Context()))
 }

@@ -104,6 +104,10 @@ repository, and are never sent as telemetry fields.
 | `quality_judge_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
 | `quality_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
 | `quality_skill_unavailable` | user | Pass an existing SKILL.md, or a skill directory that contains one. |
+| `check_invalid_options` | user | Use `--format text` or `--format json`. |
+| `check_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
+| `check_input_unreadable` | user | Check the read permissions of SKILL.md and its eval files. |
+| `check_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault

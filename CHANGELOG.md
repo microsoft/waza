@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
   `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
   `tokens check`, `profile`, `suggest` and `compare`, not `tokens count`.
+- `waza check` classifies invalid options, an empty or malformed SKILL.md, a
+  denied SKILL.md read and a failed JSON report write as taxonomy 1.3 codes,
+  with schema 1.5 emission still off (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
