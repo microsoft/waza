@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
-	usageError13TaxonomySHA256 = "21c07cf391f0654d8bbf6bab0ad66203567602e3dc62df896be9e4e91ec4ab49"
-	usageError15ManifestSHA256 = "b42f157d4034cfe4243f8ad1133cd3b0faa062f78ac729601a082ee9fe1281a9"
+	usageError15SchemaSHA256   = "0e450f356d981cd388d2f4d7cccd0ed28ba1e5851d8455cbc9049e7fe64269d5"
+	usageError13TaxonomySHA256 = "b5c6afed354711f9a607e6f34d0ca2a1f2257adc08b6ba52f018cc31d9eea301"
+	usageError15ManifestSHA256 = "50c23b00f21e71db4faefd5ebb399264e5688a033528f958616435cb3abc46cf"
 )
 
 type taxonomy13 struct {
@@ -89,6 +89,7 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"run_duplicate_model":             {"user", "", "Pass each `--model` value only once."},
 		"run_invalid_options":             {"user", "", "Fix the conflicting or invalid `waza run` options shown above."},
 		"run_discovery_empty":             {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
+		"run_discovery_incomplete":        {"user", "", "Add an eval file for each skill that `--strict` listed as missing one, or run without `--strict` to skip those skills."},
 		"run_workspace_no_eval":           {"user", "", "Run from a skill workspace, or pass the eval spec path."},
 		"run_output_write_failed":         {"user", "", "Make the output directory writable and rerun."},
 		"run_skill_not_found":             {"user", "", "Check the skill name, or pass the path to its eval spec."},
@@ -102,6 +103,11 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
 		"compare_policy_with_result_files": {"user", "",
 			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
+		"new_eval_invalid_options":     {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
+		"new_eval_skill_unavailable":   {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
+		"new_eval_skill_invalid":       {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
+		"new_eval_output_exists":       {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
+		"new_eval_output_write_failed": {"user", "", "Check that the output directory exists and is writable."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
@@ -142,7 +148,9 @@ func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
 				require.NoError(t, clientErr)
 				require.Error(t, schemas.ValidateUsageErrorTelemetry14Event(data), "1.5 must not validate as 1.4")
 			case "invalid":
-				invalid[fixtureCode(t, data)]++
+				if strings.HasPrefix(fixture.Path, "invalid-mismatch-") {
+					invalid[fixtureCode(t, data)]++
+				}
 				require.Error(t, err15)
 				require.Error(t, clientErr)
 			case "invalid-1.4":
@@ -155,7 +163,7 @@ func TestUsageErrorTelemetry15ConformanceFixtures(t *testing.T) {
 	}
 	for _, code := range taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
 		require.Equal(t, 1, valid[code], "one valid fixture for %s", code)
-		require.NotZero(t, invalid[code], "a mismatch fixture for %s", code)
+		require.Equal(t, 1, invalid[code], "one mismatch fixture for %s", code)
 	}
 	require.Len(t, valid, len(taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON)))
 	entries, err := os.ReadDir(root)
