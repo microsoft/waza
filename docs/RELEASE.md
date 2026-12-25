@@ -210,11 +210,11 @@ entries, whether it carries `release:ready`, and the ID of its newest
 ```
 
 No tracker, more than one, or a missing or repeated marker is recorded as
-`"tracker": null`, never as readiness. An API error, or a tracker number or
-approval event ID that is not a positive integer, fails the job and the
-candidate run. The receipt records the tracker as it stands when the job runs,
-so approve the release scope (`release:ready`) before dispatching
-qualification.
+`"tracker": null`, never as readiness. An API error, an empty or non-array
+response, or a tracker number or approval event ID that is not a positive
+integer, fails the job and the candidate run. The receipt records the tracker
+as it stands when the job runs, so approve the release scope (`release:ready`)
+before dispatching qualification.
 
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported

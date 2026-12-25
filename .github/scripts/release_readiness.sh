@@ -14,6 +14,9 @@
 # error, or a tracker number or approval event ID that is not a positive integer.
 set -euo pipefail
 
+# gh api --paginate prints one array per page; an empty or other response is an API error.
+readonly JQ_DEFS='def id: type == "number" and . > 0 and . == floor; def pages: if length > 0 and all(.[]; type == "array") then [.[][]] else error("pages") end;'
+
 usage() {
   echo "Usage: release_readiness.sh tracker VERSION | receipt VERSION SOURCE_SHA FILE (with GITHUB_REPOSITORY set)" >&2
   exit 2
@@ -28,9 +31,8 @@ tracker() {
   local version="$1" issues found number events event state
   issues="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&labels=agent:tracking&per_page=100")" ||
     fail "cannot list agent:tracking issues"
-  found="$(jq -cs --arg title "Release v$version" '
-    def id: type == "number" and . > 0 and . == floor;
-    [.[][] | select(.title == $title and .pull_request == null)]
+  found="$(jq -cs --arg title "Release v$version" "$JQ_DEFS"'
+    pages | map(select(.title == $title and .pull_request == null))
     | if length != 1 then null elif (.[0].number | id | not) then error("tracker number") else .[0]
       | [(.body // "") | match("<!-- waza-release-scope:([0-9,]*) -->"; "g") | .captures[0].string] as $scope
       | [(.body // "") | match("<!-- waza-release-verified:(\\S*) -->"; "g") | .captures[0].string] as $verified
@@ -46,8 +48,8 @@ tracker() {
     events="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/events?per_page=100")" ||
       fail "cannot list events of #$number"
     # The approval is the newest release:ready label event; none leaves it unproven.
-    event="$(jq -s 'def id: type == "number" and . > 0 and . == floor;
-      [.[][] | select(.event == "labeled" and .label.name == "release:ready") | .id]
+    event="$(jq -s "$JQ_DEFS"'
+      pages | map(select(.event == "labeled" and .label.name == "release:ready") | .id)
       | if all(.[]; id) then max else error("event ID") end' <<<"$events")" ||
       fail "cannot read events of #$number"
     state="$(jq -c --argjson event "$event" '. + {ready_event_id: $event}' <<<"$found")"

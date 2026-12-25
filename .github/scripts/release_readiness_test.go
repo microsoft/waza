@@ -108,9 +108,15 @@ func TestReleaseReadinessTracker(t *testing.T) {
 		{name: "missing verified marker", fixtures: listing(unverified), calls: []string{trackerList}, stdout: "null"},
 		{name: "issue list error", code: 2, calls: []string{trackerList},
 			annotation: "::error::Cannot read release readiness: cannot list agent:tracking issues"},
+		{name: "empty issue list", code: 2, calls: []string{trackerList}, fixtures: map[string]string{trackerList: ""},
+			annotation: "::error::Cannot read release readiness: cannot read agent:tracking issues"},
+		{name: "issue list object page", code: 2, calls: []string{trackerList}, fixtures: map[string]string{trackerList: `{"1500":` + strings.Trim(ghPages(t, []map[string]any{approved}), "[]") + "}"}, annotation: "::error::Cannot read release readiness: cannot read agent:tracking issues"},
 		{name: "event list error", code: 2, calls: []string{trackerList, trackerEvents},
 			fixtures:   map[string]string{trackerList: ghPages(t, []map[string]any{approved})},
 			annotation: "::error::Cannot read release readiness: cannot list events of #1500"},
+		{name: "empty event list", code: 2, calls: []string{trackerList, trackerEvents},
+			fixtures:   map[string]string{trackerList: ghPages(t, []map[string]any{approved}), trackerEvents: ""},
+			annotation: "::error::Cannot read release readiness: cannot read events of #1500"},
 		{name: "tracker number not an integer", code: 2, calls: []string{trackerList}, fixtures: listing(unnumbered),
 			annotation: "::error::Cannot read release readiness: cannot read agent:tracking issues"},
 		{name: "string approval event ID", code: 2, calls: []string{trackerList, trackerEvents}, fixtures: events(spoofed),
@@ -128,6 +134,9 @@ func TestReleaseReadinessTracker(t *testing.T) {
 			}
 			if code != test.code || stdout != want || annotations(stderr) != test.annotation || !reflect.DeepEqual(calls, test.calls) {
 				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
+			}
+			if test.code != 0 {
+				receiptFailsClosed(t, test.fixtures, test.annotation)
 			}
 		})
 	}
@@ -174,6 +183,16 @@ func TestReleaseReadinessRejectsInput(t *testing.T) {
 			stderr != "Usage: release_readiness.sh tracker VERSION | receipt VERSION SOURCE_SHA FILE (with GITHUB_REPOSITORY set)\n" {
 			t.Fatalf("usage %q: exit %d, stdout %q, gh %q, stderr %q", args, code, stdout, calls, stderr)
 		}
+	}
+}
+
+// receiptFailsClosed checks that receipt mode fails the same read without writing a receipt.
+func receiptFailsClosed(t *testing.T, fixtures map[string]string, annotation string) {
+	t.Helper()
+	receipt := filepath.Join(t.TempDir(), "release-readiness.json")
+	code, stdout, stderr, _ := runReadiness(t, fixtures, "receipt", "0.43.0", strings.Repeat("a", 40), filepath.ToSlash(receipt))
+	if _, err := os.Stat(receipt); code != 2 || stdout != "" || !os.IsNotExist(err) || annotations(stderr) != annotation {
+		t.Fatalf("receipt: exit %d, stdout %q, receipt %v\nstderr: %s", code, stdout, err, stderr)
 	}
 }
 
