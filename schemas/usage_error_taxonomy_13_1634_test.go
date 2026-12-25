@@ -49,7 +49,7 @@ var issue1634Coordinates = map[string]string{
 	"tokens_cwd_unavailable":               "tokens count,tokens check,tokens compare,tokens profile,tokens suggest|input|workspace_input",
 	"tokens_path_not_found":                "tokens count,tokens check,tokens profile|input|skill_lookup",
 	"tokens_skill_not_found":               "tokens count,tokens check,tokens profile,tokens suggest|input|skill_lookup",
-	"tokens_config_invalid":                "tokens count,tokens check,tokens profile,tokens suggest|input|project_config",
+	"tokens_config_invalid":                "tokens check,tokens profile,tokens suggest,tokens compare|input|project_config",
 	"tokens_limits_config_invalid":         "tokens check|input|project_config",
 	"tokens_input_unreadable":              "tokens count,tokens check,tokens profile,tokens suggest|input|input_access",
 	"tokens_compare_not_git":               "tokens compare|input|git_input",

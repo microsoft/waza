@@ -57,9 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CLI sends these codes yet (#1634).
 - Taxonomy 1.3 adds 15 codes for failures after the `waza tokens` subcommands
   start; each code lists the subcommands that raise it. No CLI sends these
-  codes yet (#1634). Four are reserved until a CLI path raises them:
-  `tokens_config_invalid` (#1696), `tokens_git_unavailable` and
-  `tokens_git_ref_invalid` (#1469), and `tokens_copilot_session_create_failed`.
+  codes yet (#1634). Three are reserved until a CLI path raises them:
+  `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
+  `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
+  `tokens check`, `profile`, `suggest` and `compare`, not `tokens count`.
 - Taxonomy 1.3 adds `run_discovery_incomplete` for a `waza run --discover
   --strict` run that rejects some skills without an eval while others have one;
   `run_discovery_empty` now covers only discovery that finds no eval. No CLI

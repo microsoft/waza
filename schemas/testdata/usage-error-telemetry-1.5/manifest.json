@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "7af14bbe0e1ee7141a4d97cb6cbd2e751037d299f652103334ad6f069f63bf09"
+      "sha256": "ba6f77df1533bacdf310594aab8ae9d25d0e6559bf88324b6865338dea60f3dc"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "15a5ec914a473a35164bcc16fd10b59408fd8414cdc3388873ccf286aef6f137"
+      "sha256": "f27e6244eefc60501ccff0eb15807c42b272b646bfad986580a5c50f4399f3fd"
     }
   ],
   "fixtures": [
@@ -477,7 +477,7 @@
     {
       "path": "invalid-mismatch-tokens-config-invalid.json",
       "expected": "invalid",
-      "sha256": "02ed25f90c19fec111ce8074e4d821041f2149c1820bc08176fe6149fedfb8ef"
+      "sha256": "be6b512e2e4c41e7d30fd859857d89d6a221100f6195d2b5f28786cfb4572af9"
     },
     {
       "path": "invalid-mismatch-tokens-copilot-auth-failed.json",
@@ -1017,7 +1017,7 @@
     {
       "path": "valid-tokens-config-invalid.json",
       "expected": "valid",
-      "sha256": "99bd26469fc36ab85f561a5a652ebd8bc3297f9a1237013d93bb1c46be0dd12b"
+      "sha256": "653a6eb139c10ecb2d797250d37162db918fe171cb3883ae6f2d817f6422d698"
     },
     {
       "path": "valid-tokens-copilot-auth-failed.json",
