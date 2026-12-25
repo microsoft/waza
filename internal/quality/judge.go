@@ -82,12 +82,15 @@ func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillI
 	resp, err := engine.Execute(execCtx, &execution.ExecutionRequest{
 		Message: prompt,
 	})
+	// Read before cancel: a missing or unparseable answer after a timeout or
+	// cancellation is that interruption, not a bad judge response.
+	interrupted := execCtx.Err()
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("judge execution: %w", err)
 	}
 	if resp == nil {
-		return nil, &JudgeResponseError{Err: errors.New("empty engine response from judge")}
+		return nil, judgeResponseFailure(interrupted, errors.New("empty engine response from judge"))
 	}
 	if err := resp.Failure(); err != nil {
 		return nil, fmt.Errorf("judge execution: %w", err)
@@ -95,7 +98,7 @@ func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillI
 
 	judgeResp, err := ParseJudgeResponse(resp.FinalOutput)
 	if err != nil {
-		return nil, &JudgeResponseError{Err: fmt.Errorf("parsing judge response: %w", err)}
+		return nil, judgeResponseFailure(interrupted, fmt.Errorf("parsing judge response: %w", err))
 	}
 
 	issues := ValidateJudgeResponse(judgeResp, rubric)
@@ -104,6 +107,15 @@ func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillI
 	}
 
 	return judgeResp, nil
+}
+
+// judgeResponseFailure admits a bad answer only when the judge ran to
+// completion; otherwise the timeout or cancellation is the cause.
+func judgeResponseFailure(interrupted, err error) error {
+	if interrupted != nil {
+		return fmt.Errorf("judge execution: %w", errors.Join(interrupted, err))
+	}
+	return &JudgeResponseError{Err: err}
 }
 
 // BuildJudgePrompt constructs the system prompt for the LLM judge.
