@@ -56,6 +56,11 @@ function newestFirst(runs, headSha, currentRunId) {
     .map(({ run }) => run);
 }
 
+function settledCancelled(run, jobs) {
+  return run.status === 'completed' && run.conclusion === 'cancelled' && jobs.length > 0 &&
+    jobs.every((job) => job.status === 'completed' && (job.run_attempt === undefined || Number(job.run_attempt) <= Number(run.run_attempt)));
+}
+
 function editedSource(event) {
   requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit or a non-full-suite label may carry validation forward');
   const source = {
@@ -108,8 +113,9 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
     });
     // Opening a labeled PR starts two runs in the same second and concurrency
     // cancels one. A cancelled tied run has no result to carry, so it never
-    // makes the start time ambiguous.
-    const live = tied.length > 1 ? tied.filter((candidate) => !(candidate.status === 'completed' && candidate.conclusion === 'cancelled')) : tied;
+    // makes the start time ambiguous. Its latest jobs must agree with the run
+    // snapshot: a rerun started after listing leaves the tie ambiguous.
+    const live = tied.length > 1 ? tied.filter((candidate) => !settledCancelled(candidate, jobsByRun.get(String(candidate.id)))) : tied;
     if (live.length !== 1) {
       return result('failure', 'Latest validation start time is ambiguous; tied runs must not carry a possibly stale result');
     }

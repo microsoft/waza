@@ -124,6 +124,12 @@ test('a cancelled tied run is left out; any other tie stays ambiguous', () => {
   assert.equal(verdict([finished(1, 'failure'), cancelled(2)], { 1: validationJobs('failure'), 2: validationJobs() }).source_run_id, 1);
   // A tied run that is still running is not left out.
   assert.equal(verdict([cancelled(2), run(1, 1, 'in_progress')], { ...jobs, 1: validationJobs('success', 'in_progress') }).outcome, 'pending');
+  // A cancelled run rerun after listing shows newer jobs; the tie stays ambiguous.
+  for (const rerunJobs of [validationJobs('success', 'in_progress'), [], validationJobs('cancelled').map((job) => ({ ...job, run_attempt: 2 }))]) {
+    const rerun = verdict([finished(1, 'success'), cancelled(2)], { ...jobs, 2: rerunJobs });
+    assert.equal(rerun.outcome, 'failure');
+    assert.match(rerun.reason, /ambiguous/);
+  }
   for (const [first, second] of [['success', 'success'], ['success', 'failure']]) {
     const result = verdict([finished(1, first), finished(2, second)], { 1: validationJobs(first), 2: validationJobs(second) });
     assert.equal(result.outcome, 'failure', `${first} and ${second}`);
