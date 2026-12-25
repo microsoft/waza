@@ -109,21 +109,19 @@ func TestServerFaultSequenceCancellationConsumesOnlyTheStartedStep(t *testing.T)
 		}}}},
 	}}, nil)
 
+	req := toolCallRequest(t, "read", map[string]any{})
 	var resp *jsonrpc.Response
+	// The server reserves the delayed step before it waits on the deadline.
 	testutil.DeadlineAfter(t, func() bool {
 		server.mu.Lock()
 		defer server.mu.Unlock()
 		return len(server.steps) > 0
 	}, func(ctx context.Context) {
-		resp = server.HandleRequest(ctx, &jsonrpc.Request{
-			Method: "tools/call", Params: json.RawMessage(`{"name":"read","arguments":{}}`), ID: json.RawMessage(`1`),
-		})
+		resp = server.HandleRequest(ctx, req)
 	})
-	require.Nil(t, resp.Error)
-	data, err := json.Marshal(resp.Result)
-	require.NoError(t, err)
-	require.Contains(t, string(data), `"isError":true`)
-	require.Contains(t, string(data), "deadline exceeded")
+	result := decodeToolCall(t, resp)
+	require.True(t, result.IsError, "expected tool error")
+	require.Contains(t, result.Content[0].Text, "deadline exceeded")
 	requireToolJSON(t, server, "read", map[string]any{}, "recovered")
 }
 
@@ -308,16 +306,25 @@ type callResult struct {
 
 func toolCall(t *testing.T, srv *Server, name string, args map[string]any) callResult {
 	t.Helper()
+	return decodeToolCall(t, srv.HandleRequest(context.Background(), toolCallRequest(t, name, args)))
+}
+
+func toolCallRequest(t *testing.T, name string, args map[string]any) *jsonrpc.Request {
+	t.Helper()
 	argsJSON, err := json.Marshal(args)
 	require.NoError(t, err)
 	params, err := json.Marshal(map[string]any{"name": name, "arguments": json.RawMessage(argsJSON)})
 	require.NoError(t, err)
-	resp := srv.HandleRequest(context.Background(), &jsonrpc.Request{
+	return &jsonrpc.Request{
 		JSONRPC: "2.0",
 		Method:  "tools/call",
 		Params:  params,
 		ID:      json.RawMessage(`1`),
-	})
+	}
+}
+
+func decodeToolCall(t *testing.T, resp *jsonrpc.Response) callResult {
+	t.Helper()
 	require.Nil(t, resp.Error)
 	data, err := json.Marshal(resp.Result)
 	require.NoError(t, err)
