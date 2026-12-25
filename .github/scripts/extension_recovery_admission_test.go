@@ -228,11 +228,9 @@ func TestReleaseRecoveryDispatchRunsAdmission(t *testing.T) {
 	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	// Admission lists release.yml runs (actions: read), tag admission reads the
-	// release tracker (issues: read), and setup-version writes nothing.
-	want := map[string]string{"contents": "read", "actions": "read", "issues": "read"}
-	if setup := workflow.Jobs["setup-version"]; !reflect.DeepEqual(setup.Permissions, want) {
-		t.Fatalf("setup-version permissions = %v, want %v", setup.Permissions, want)
+	// Admission reads workflow runs (actions) and the release tracker (issues), and writes nothing.
+	if setup := workflow.Jobs["setup-version"]; !reflect.DeepEqual(setup.Permissions, map[string]string{"contents": "read", "actions": "read", "issues": "read"}) {
+		t.Fatalf("setup-version permissions = %v, want read-only contents, actions and issues", setup.Permissions)
 	}
 	run := releaseSteps(workflow.Jobs["setup-version"])["Determine Version"].Run
 	source := strings.Repeat("a", 40)

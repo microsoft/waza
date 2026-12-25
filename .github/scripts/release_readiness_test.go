@@ -16,8 +16,7 @@ import (
 
 // fakeGitHubAPI replaces gh. It serves the fixture named after the whole call
 // (see ghFixtureKey) and fails like an HTTP error when that fixture is absent.
-// A run download is keyed without its final --dir, into which it copies the
-// fixture as release-readiness.json.
+// A run download is keyed without its --dir, where it puts release-readiness.json.
 const fakeGitHubAPI = `
 gh() {
   local call="$*"
@@ -105,6 +104,8 @@ func TestReleaseReadinessTracker(t *testing.T) {
 		{name: "ready without a label event", calls: []string{trackerList, trackerEvents},
 			fixtures: map[string]string{trackerList: ghPages(t, []map[string]any{approved}), trackerEvents: "[]"},
 			stdout:   strings.Replace(trackerApproved, `"ready_event_id":9`, `"ready_event_id":null`, 1)},
+		{name: "approval removed after the listing", calls: []string{trackerList, trackerEvents}, fixtures: events(labelEvent(10, "unlabeled", "release:ready")),
+			stdout: strings.Replace(trackerApproved, `"ready_event_id":9`, `"ready_event_id":null`, 1)},
 		{name: "no tracker", fixtures: listing(other, pull), calls: []string{trackerList}, stdout: "null"},
 		{name: "two trackers", fixtures: listing(approved, unapproved), calls: []string{trackerList}, stdout: "null"},
 		{name: "duplicate scope marker", fixtures: listing(duplicate), calls: []string{trackerList}, stdout: "null"},
@@ -226,9 +227,8 @@ func ghPages(t *testing.T, pages ...[]map[string]any) string {
 	return out.String()
 }
 
-// serveGitHub writes fixtures for fakeGitHubAPI, keyed by the whole gh call,
-// under scratch. It returns the environment that installs the fake and a
-// reader of the logged gh calls.
+// serveGitHub serves fixtures to fakeGitHubAPI from scratch and returns the
+// environment that installs it and a reader of the logged gh calls.
 func serveGitHub(t *testing.T, scratch string, fixtures map[string]string) (env []string, calls func() []string) {
 	t.Helper()
 	served, bashEnv, log := filepath.Join(scratch, "fixtures"), filepath.Join(scratch, "bash-env"), filepath.Join(scratch, "gh.log")
@@ -252,8 +252,8 @@ func serveGitHub(t *testing.T, scratch string, fixtures map[string]string) (env 
 	}
 }
 
-// runReadiness runs release_readiness.sh with fakeGitHubAPI serving fixtures
-// and returns the exit code, output and gh calls.
+// runReadiness runs release_readiness.sh with fakeGitHubAPI serving fixtures,
+// keyed by the whole gh call, and returns the exit code, output and gh calls.
 func runReadiness(t *testing.T, fixtures map[string]string, args ...string) (code int, stdout, stderr string, calls []string) {
 	t.Helper()
 	scratch := t.TempDir()

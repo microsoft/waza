@@ -6,7 +6,7 @@
 # version.txt is the tag's version, and a workflow_dispatch run of
 # release-qualification.yml succeeded for exactly it.
 # A stable tag also needs its release tracker approved exactly as that run's
-# newest readiness receipt recorded it (lesson L56).
+# newest readiness receipt up to that attempt recorded it (lesson L56).
 #
 # Usage: release_tag_admission.sh vX.Y.Z SOURCE_SHA, with GITHUB_REPOSITORY set
 # and gh authenticated. Prints the admitting run and approval. Exit 1 refuses
@@ -80,21 +80,21 @@ unready() {
 Approve release tracker #$number with release:ready, qualify $sha again so its
 readiness receipt records the approval, then rerun this workflow run:
   gh workflow run release-qualification.yml --repo $GITHUB_REPOSITORY --ref main -f candidate_sha=$sha
-See docs/RELEASE.md.
+If main has moved on, dispatch from release-candidate/$tag instead; see docs/RELEASE.md.
 EOF
   exit 1
 }
 
 # receipt_matches fails, setting reason, unless the newest readiness receipt of
-# run $id for this commit records the tracker exactly as it is now.
+# run $id for this commit, up to the qualifying attempt, records the tracker as it is now.
 receipt_matches() {
   local listing name recorded
   listing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100")" ||
     broken "cannot list the artifacts of Release Qualification run $id"
-  name="$(jq -rs --arg prefix "release-readiness-$sha-$id-" '
+  name="$(jq -rs --arg prefix "release-readiness-$sha-$id-" --argjson attempt "$attempt" '
     if length == 0 or any(.[]; (.artifacts | type) != "array") then error("pages") else . end
     | [.[].artifacts[] | select(.expired == false and (.name | startswith($prefix))
-      and (.name | ltrimstr($prefix) | test("^[0-9]+$")))]
+      and (.name | ltrimstr($prefix) | test("^[0-9]+$") and tonumber <= $attempt))]
     | max_by(.name | ltrimstr($prefix) | tonumber) | .name // empty' <<<"$listing")" ||
     broken "cannot read the artifacts of Release Qualification run $id"
   reason="Release Qualification run $id has no readiness receipt for $sha"

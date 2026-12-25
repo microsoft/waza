@@ -200,7 +200,7 @@ release tracker, which is the single open `Release vX.Y.Z` issue labeled
 `release-readiness-<sha>-<run>-<attempt>` to the run. The receipt records the
 tracker's number, its `waza-release-scope` list, its `waza-release-verified`
 entries, whether it carries `release:ready`, and the ID of its newest
-`release:ready` labeled event:
+`release:ready` label event, or null when that event removed the label:
 
 ```json
 {"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza",
@@ -214,8 +214,7 @@ No tracker, more than one, or a missing or repeated marker is recorded as
 response, or a tracker number or approval event ID that is not a positive
 integer, fails the job and the candidate run. The receipt records the tracker
 as it stands when the job runs, so approve the release scope (`release:ready`)
-before dispatching qualification. [Tag admission](#tag-admission) compares it
-with the tracker when the tag is pushed. The release planner removes `release:ready`
+before dispatching qualification. The release planner removes `release:ready`
 before it changes a ready tracker's markers and adds it back only after them.
 After writing new markers it also removes a `release:ready` that another actor
 added while they changed, so when the run succeeds the approval event follows
@@ -308,9 +307,8 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit, and the
-approved release tracker it recorded, first; [tag admission](#tag-admission)
-refuses a tag without them. Release
+successful candidate qualification and approved release tracker for the exact
+commit first; [tag admission](#tag-admission) refuses a tag without them. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
 repairs the tagged metadata. Create the tag on the qualified commit by its full
 SHA, not on local `HEAD`, which may be a newer `main` commit:
@@ -363,7 +361,7 @@ qualified candidate.
 A stable tag also needs release readiness (lesson L56); a prerelease tag needs
 qualification only. Admission reads the release tracker again with
 `release_readiness.sh` and downloads that run's newest unexpired readiness
-receipt for the commit, by attempt number; receipts are kept for 90 days. It
+receipt for the commit, up to the qualifying attempt; receipts last 90 days. It
 admits the tag only when the tracker carries `release:ready` and equals the
 receipt's tracker: the same number, scope, verified entries and approval event.
 Otherwise it refuses:

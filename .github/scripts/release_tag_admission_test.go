@@ -239,7 +239,7 @@ func artifactsPage(t *testing.T, live []string, expired ...string) string {
 
 // TestReleaseTagAdmissionReadiness pins lesson L56 on a qualified stable tag:
 // the tracker must be approved exactly as the newest readiness receipt of the
-// admitted run recorded it.
+// admitted run, up to the admitted attempt, recorded it.
 func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	run := tagAdmissionStep(t)
 	// An unrelated merge is main's head, so admission takes the metadata-commit
@@ -266,8 +266,8 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 		maps.Copy(fixtures, extra)
 		return fixtures
 	}
-	// Attempt 10 is newest: 9 sorts after it as text, 11 expired, 12 is another commit's.
-	listing := artifactsPage(t, []string{receipt(9)}) + artifactsPage(t, []string{receipt(10), "release-readiness-" + other + "-702-12"}, receipt(11))
+	// Attempt 10 qualified: 9 sorts after it as text, 13 is newer, 11 expired, 12 is another commit's.
+	listing := artifactsPage(t, []string{receipt(9), receipt(13)}) + artifactsPage(t, []string{receipt(10), "release-readiness-" + other + "-702-12"}, receipt(11))
 	qualified := "Tag v0.43.0 qualified by Release Qualification run 702 attempt 10: https://github.com/microsoft/waza/actions/runs/702\n"
 	admitted := qualified + "Tag v0.43.0 admitted: release tracker #1500 is approved as Release Qualification run 702 recorded it\n"
 	refused, broken := "::error::Tag v0.43.0 refused: ", "::error::Cannot admit tag v0.43.0: "
@@ -319,8 +319,8 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			if got.code != test.code || got.stdout != test.stdout || annotations(got.stderr) != test.stderr || !reflect.DeepEqual(got.calls, test.calls) {
 				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
 			}
-			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" +
-				"  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" + sha + "\n"
+			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" + "  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" +
+				sha + "\nIf main has moved on, dispatch from release-candidate/v0.43.0 instead; see docs/RELEASE.md.\n"
 			if test.code == 1 && test.name != "no tracker" && !strings.Contains(got.stderr, guidance) {
 				t.Fatalf("refusal must print how to re-approve and requalify:\n%s", got.stderr)
 			}

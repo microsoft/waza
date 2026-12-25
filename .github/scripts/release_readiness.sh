@@ -47,10 +47,10 @@ tracker() {
     number="$(jq .number <<<"$found")"
     events="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/events?per_page=100")" ||
       fail "cannot list events of #$number"
-    # The approval is the newest release:ready label event; none leaves it unproven.
+    # The approval is the newest release:ready label change if it added the label; otherwise it is unproven.
     event="$(jq -s "$JQ_DEFS"'
-      pages | map(select(.event == "labeled" and .label.name == "release:ready") | .id)
-      | if all(.[]; id) then max else error("event ID") end' <<<"$events")" ||
+      pages | map(select((.event == "labeled" or .event == "unlabeled") and .label.name == "release:ready"))
+      | if all(.[]; .id | id) then max_by(.id) | if .event == "labeled" then .id else null end else error("event ID") end' <<<"$events")" ||
       fail "cannot read events of #$number"
     state="$(jq -c --argjson event "$event" '. + {ready_event_id: $event}' <<<"$found")"
   fi
