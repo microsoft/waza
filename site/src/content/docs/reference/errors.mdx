@@ -78,6 +78,11 @@ repository, and are never sent as telemetry fields.
 | `run_discovery_empty` | user | Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`. |
 | `run_workspace_no_eval` | user | Run from a skill workspace, or pass the eval spec path. |
 | `run_output_write_failed` | user | Make the output directory writable and rerun. |
+| `new_eval_invalid_options` | user | Choose a valid eval name and template; `--template` needs `--scenario`. |
+| `new_eval_output_exists` | user | Pick an unused eval name, or move the existing eval directory first. |
+| `new_eval_output_write_failed` | user | Check that the output directory exists and is writable. |
+| `new_eval_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
+| `new_eval_skill_unavailable` | user | Run from the skill's workspace, or create its SKILL.md first. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
@@ -86,5 +91,8 @@ from taxonomy 1.3. The CLI prints the fault line for `run_duplicate_model`,
 `run_invalid_options`, `run_discovery_empty`, `run_workspace_no_eval` and
 `run_output_write_failed` now; the first five follow when `waza run`
 classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
-telemetry once that collector is live. Other taxonomy 1.3 codes are listed
-here once the CLI reports them.
+telemetry once that collector is live. The five `new_eval_*` codes classify
+`waza new eval` failures: an invalid name or template, a missing skill or
+invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that
+cannot be written. Other taxonomy 1.3 codes are listed here once the CLI
+reports them.
