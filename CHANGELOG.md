@@ -42,7 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza grade` input failures print a setup-problem line with a fix hint
   instead of calling them possible waza bugs: a missing or invalid spec, an unknown or disabled task, an unsupported
   regrade mode, an invalid `--workspace`, an unreadable, invalid or unmatched
-  results file, and saved evidence that does not match (#1635).
+  results file, and saved evidence that does not match. Evidence-judge
+  failures print a fix hint too: a custom provider setting is a setup problem,
+  and a judge start, session-create or send failure is reported as a GitHub
+  Copilot failure. A judge failure joined with cleanup, policy, cancellation or
+  deadline errors stays unclassified (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches

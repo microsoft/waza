@@ -3,15 +3,19 @@ package usagetelemetry
 // Taxonomy 1.3 waza grade codes, emitted on schema 1.5
 // (schemas/usage-error-taxonomy-1.3.json).
 const (
-	ErrorGradeSpecNotFound          ErrorCode = "grade_spec_not_found"
-	ErrorGradeSpecInvalid           ErrorCode = "grade_spec_invalid"
-	ErrorGradeTaskUnavailable       ErrorCode = "grade_task_unavailable"
-	ErrorGradeUnsupportedMode       ErrorCode = "grade_unsupported_mode"
-	ErrorGradeWorkspaceInvalid      ErrorCode = "grade_workspace_invalid"
-	ErrorGradeResultsUnreadable     ErrorCode = "grade_results_unreadable"
-	ErrorGradeResultsInvalid        ErrorCode = "grade_results_invalid"
-	ErrorGradeResultsNoMatchingRuns ErrorCode = "grade_results_no_matching_runs"
-	ErrorGradeEvidenceInvalid       ErrorCode = "grade_evidence_invalid"
+	ErrorGradeSpecNotFound             ErrorCode = "grade_spec_not_found"
+	ErrorGradeSpecInvalid              ErrorCode = "grade_spec_invalid"
+	ErrorGradeTaskUnavailable          ErrorCode = "grade_task_unavailable"
+	ErrorGradeUnsupportedMode          ErrorCode = "grade_unsupported_mode"
+	ErrorGradeWorkspaceInvalid         ErrorCode = "grade_workspace_invalid"
+	ErrorGradeResultsUnreadable        ErrorCode = "grade_results_unreadable"
+	ErrorGradeResultsInvalid           ErrorCode = "grade_results_invalid"
+	ErrorGradeResultsNoMatchingRuns    ErrorCode = "grade_results_no_matching_runs"
+	ErrorGradeEvidenceInvalid          ErrorCode = "grade_evidence_invalid"
+	ErrorGradeJudgeProviderFailed      ErrorCode = "grade_judge_provider_failed"
+	ErrorGradeJudgeStartFailed         ErrorCode = "grade_judge_start_failed"
+	ErrorGradeJudgeSessionCreateFailed ErrorCode = "grade_judge_session_create_failed"
+	ErrorGradeJudgeSessionSendFailed   ErrorCode = "grade_judge_session_send_failed"
 )
 
 var _ = registerErrors(
@@ -24,4 +28,8 @@ var _ = registerErrors(
 	runSpec13(ErrorGradeResultsInvalid, "input", FaultUser, "Use an unmodified results file written by `waza run --output` for this eval."),
 	runSpec13(ErrorGradeResultsNoMatchingRuns, "input", FaultUser, "Use results from the same eval that include a recorded run for each selected task."),
 	runSpec13(ErrorGradeEvidenceInvalid, "input", FaultUser, "Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`."),
+	runSpec13(ErrorGradeJudgeProviderFailed, "initialize", FaultUser, hintCopilotProvider),
+	runSpec13(ErrorGradeJudgeStartFailed, "initialize", FaultExternal, hintCopilotStart),
+	runSpec13(ErrorGradeJudgeSessionCreateFailed, "execute", FaultExternal, hintCopilotService),
+	runSpec13(ErrorGradeJudgeSessionSendFailed, "execute", FaultExternal, hintCopilotService),
 )

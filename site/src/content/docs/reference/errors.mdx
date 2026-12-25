@@ -84,6 +84,10 @@ repository, and are never sent as telemetry fields.
 | `new_eval_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
 | `new_eval_skill_unavailable` | user | Run from the skill's workspace, or create its SKILL.md first. |
 | `grade_evidence_invalid` | user | Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`. |
+| `grade_judge_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `grade_judge_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `grade_judge_session_send_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `grade_judge_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
 | `grade_results_invalid` | user | Use an unmodified results file written by `waza run --output` for this eval. |
 | `grade_results_no_matching_runs` | user | Use results from the same eval that include a recorded run for each selected task. |
 | `grade_results_unreadable` | user | Pass a readable results file written by `waza run --output`. |
@@ -107,7 +111,9 @@ classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
 telemetry once that collector is live. The five `new_eval_*` codes classify
 `waza new eval` failures: an invalid name or template, a missing skill or
 invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that
-cannot be written. The nine `grade_*` codes classify `waza grade` input
-failures: the spec, task, mode, `--workspace`, results file and saved
-evidence. Other taxonomy 1.3 codes are listed here once the
+cannot be written. The thirteen `grade_*` codes classify `waza grade` input
+failures (the spec, task, mode, `--workspace`, results file and saved
+evidence) and failures of the evidence judge's own Copilot session. A judge
+failure that also involves cleanup, a policy denial, cancellation or a
+deadline stays unclassified. Other taxonomy 1.3 codes are listed here once the
 CLI reports them.

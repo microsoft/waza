@@ -54,7 +54,9 @@ func NewEvidenceJudgeExecutor() *EvidenceJudgeExecutor {
 func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRequest) (resp *ExecutionResponse, resultErr error) {
 	start := time.Now()
 	resp = &ExecutionResponse{ToolPolicyMode: string(ToolPolicyAllowList)}
+	var failure evidenceJudgeFailureTracker
 	defer func() {
+		resultErr = failure.mark(resultErr)
 		resp.DurationMs = time.Since(start).Milliseconds()
 		resp.Success = resultErr == nil
 		if resultErr != nil {
@@ -70,6 +72,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	provider := providerFromEnv()
 	if provider.err != nil {
+		failure.primary = &ExecutionDiagnostic{Stage: StageInitialize, Code: CodeProvider}
 		return resp, evidenceJudgeDiagnostic(StageInitialize, CodeProvider, provider.err)
 	}
 	// An empty runtime must not fall back to actor-owned OAuth/config files or
@@ -85,7 +88,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	if err != nil {
 		return resp, fmt.Errorf("creating isolated evidence judge directories: %w", err)
 	}
-	defer func() { resultErr = errors.Join(resultErr, dirs.close()) }()
+	defer func() { resultErr = failure.join(resultErr, dirs.close()) }()
 	cliCtx, cancelCLI := context.WithTimeout(parent, e.timeout)
 	cli, err := e.resolveCLI(cliCtx, dirs)
 	cancelCLI()
@@ -104,7 +107,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	var state *evidenceJudgeState
 	defer func() {
 		if err := evidenceJudgeBounded(e.timeout, client.ForceStop, client.Stop); err != nil {
-			resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageClientStop, CodeCleanup, err))
+			resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageClientStop, CodeCleanup, err))
 		}
 		if state != nil {
 			resp.Usage = state.usage.UsageStats()
@@ -118,7 +121,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 			resp.FinalOutput = joinStrings(state.events.OutputParts())
 			resp.ToolPolicyDenials = append([]ToolPolicyDenial(nil), state.denials...)
 			if len(state.denials) != 0 {
-				resultErr = errors.Join(resultErr, errors.New("evidence judge capability policy violated"))
+				resultErr = failure.join(resultErr, errors.New("evidence judge capability policy violated"))
 			}
 			if state.submissions != 1 || state.submissionFailed {
 				resultErr = errors.Join(resultErr, errors.New("evidence judge requires exactly one successful grade callback"))
@@ -130,10 +133,10 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}()
 	ctx, cancel := context.WithTimeout(parent, evidenceJudgeExecutionTimeout)
 	defer cancel()
-	startCtx, cancelStart := context.WithTimeout(ctx, e.timeout)
-	err = evidenceJudgeBoundedContext(startCtx, client.ForceStop, func() error { return client.Start(startCtx) })
-	cancelStart()
+	var primary *ExecutionDiagnostic
+	primary, err = evidenceJudgeStep(ctx, e.timeout, client.ForceStop, StageInitialize, CodeStart, client.Start)
 	if err != nil {
+		failure.primary = primary
 		return resp, errors.Join(ctx.Err(), evidenceJudgeDiagnostic(StageInitialize, CodeStart, err))
 	}
 	modelCtx, cancelModel := context.WithTimeout(ctx, e.timeout)
@@ -155,14 +158,13 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	config := evidenceJudgeSessionConfig(req, dirs, provider, state)
 	var session CopilotSession
-	createCtx, cancelCreate := context.WithTimeout(ctx, e.timeout)
-	err = evidenceJudgeBoundedContext(createCtx, client.ForceStop, func() error {
+	primary, err = evidenceJudgeStep(ctx, e.timeout, client.ForceStop, StageExecute, CodeCreate, func(createCtx context.Context) error {
 		var createErr error
 		session, createErr = client.CreateSession(createCtx, config)
 		return createErr
 	})
-	cancelCreate()
 	if err != nil || session == nil {
+		failure.primary = primary
 		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
 			StageExecute, CodeCreate, err, "", req.ModelID, config.Model, provider.enabled()))
 	}
@@ -182,7 +184,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 			usage.On(copilot.SessionEvent{Data: shutdown})
 		}
 		if shutdownErr != nil || shutdown == nil {
-			resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageShutdownUsage, CodeShutdownRPC, shutdownErr))
+			resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageShutdownUsage, CodeShutdownRPC, shutdownErr))
 		}
 		// Live SDK event delivery is asynchronous. Inspect the persisted final
 		// history too, so a queued post-grade violation cannot escape review.
@@ -193,7 +195,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 			history, historyErr := source.EvidenceHistory(historyCtx)
 			cancelHistory()
 			if historyErr != nil {
-				resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageShutdownUsage, CodeHistory, historyErr))
+				resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageShutdownUsage, CodeHistory, historyErr))
 			} else {
 				state.mu.Lock()
 				for _, event := range history {
@@ -221,16 +223,16 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 		// A shutdown snapshot is a valid fallback if the metrics RPC is not
 		// available. Neither source being available is not a successful run.
 		if metricsErr != nil && shutdown == nil {
-			resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageUsageMetrics, CodeUsageMissingOrPartial, metricsErr))
+			resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageUsageMetrics, CodeUsageMissingOrPartial, metricsErr))
 		}
 		if err := evidenceJudgeBounded(e.timeout, client.ForceStop, session.Disconnect); err != nil {
-			resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageDisconnect, CodeCleanup, err))
+			resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageDisconnect, CodeCleanup, err))
 		} else {
 			// DeleteSession auto-starts a disconnected SDK client. Never
 			// restart a force-stopped runtime just to delete its private state.
 			deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(parent), e.timeout)
 			if err := client.DeleteSession(deleteCtx, resp.SessionID); err != nil {
-				resultErr = errors.Join(resultErr, evidenceJudgeDiagnostic(StageEphemeralDelete, CodeCleanup, err))
+				resultErr = failure.join(resultErr, evidenceJudgeDiagnostic(StageEphemeralDelete, CodeCleanup, err))
 			}
 			cancelDelete()
 		}
@@ -243,6 +245,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 		state.mu.Lock()
 		eventMessage := state.events.ErrorMessage()
 		state.mu.Unlock()
+		failure.primary = primaryUnlessDone(ctx, StageExecute, CodeSend)
 		return resp, errors.Join(ctx.Err(), evidenceJudgeModelDiagnostic(
 			StageExecute, CodeSend, err, eventMessage, req.ModelID, config.Model, provider.enabled()))
 	}
@@ -250,6 +253,60 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 		return resp, err
 	}
 	return resp, nil
+}
+
+// EvidenceJudgeFailure marks an evidence judge execution whose failure is
+// explained by one provider, start, session create or send diagnostic. It is
+// absent when cleanup, policy or cancellation also failed. It never changes
+// the error text.
+type EvidenceJudgeFailure struct {
+	Diagnostic ExecutionDiagnostic
+	Err        error
+}
+
+func (e *EvidenceJudgeFailure) Error() string { return e.Err.Error() }
+func (e *EvidenceJudgeFailure) Unwrap() error { return e.Err }
+
+// evidenceJudgeFailureTracker records the runtime failure that an execution's
+// other joined errors only follow from, and whether any independent failure,
+// such as cleanup or policy, joined it. A cancellation or deadline anywhere in
+// the error, including a lifecycle step's own timeout, is never marked.
+type evidenceJudgeFailureTracker struct {
+	primary     *ExecutionDiagnostic
+	independent bool
+}
+
+func (f *evidenceJudgeFailureTracker) join(result, err error) error {
+	if err != nil {
+		f.independent = true
+	}
+	return errors.Join(result, err)
+}
+
+func (f *evidenceJudgeFailureTracker) mark(err error) error {
+	if err == nil || f.primary == nil || f.independent ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &EvidenceJudgeFailure{Diagnostic: *f.primary, Err: err}
+}
+
+// evidenceJudgeStep runs one bounded lifecycle step. It reads the step's own
+// deadline before canceling it, so an operation error that wins the race
+// against an expired step is never blamed on the service.
+func evidenceJudgeStep(ctx context.Context, timeout time.Duration, forceStop func(), stage DiagnosticStage, code DiagnosticCode,
+	operation func(context.Context) error) (*ExecutionDiagnostic, error) {
+	stepCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := evidenceJudgeBoundedContext(stepCtx, forceStop, func() error { return operation(stepCtx) })
+	return primaryUnlessDone(stepCtx, stage, code), err
+}
+
+func primaryUnlessDone(ctx context.Context, stage DiagnosticStage, code DiagnosticCode) *ExecutionDiagnostic {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return &ExecutionDiagnostic{Stage: stage, Code: code}
 }
 
 // SDK causes can contain rendered evidence, credentials, or provider-supplied
