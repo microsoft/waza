@@ -80,10 +80,10 @@ fill deterministic coverage gaps with the configured judge model.`,
 
 func runSpecVerifyCommand(cmd *cobra.Command, args []string, flags *specVerifyFlags) error {
 	if flags.format != "human" && flags.format != "json" && flags.format != "github-actions" {
-		return fmt.Errorf("invalid format %q: expected human, json, or github-actions", flags.format)
+		return specInvalidOptionsError(fmt.Errorf("invalid format %q: expected human, json, or github-actions", flags.format))
 	}
 	if flags.failThreshold < 1 {
-		return fmt.Errorf("--threshold must be at least 1")
+		return specInvalidOptionsError(errors.New("--threshold must be at least 1"))
 	}
 	if flags.fail {
 		flags.warn = false
@@ -150,7 +150,7 @@ func runSpecVerifyCommand(cmd *cobra.Command, args []string, flags *specVerifyFl
 	case "human":
 		renderSpecVerifyHuman(cmd.OutOrStdout(), report)
 	case "json":
-		if err := renderSpecVerifyJSON(cmd.OutOrStdout(), report); err != nil {
+		if err := renderSpecVerifyJSON(specOutputWriter{w: cmd.OutOrStdout()}, report); err != nil {
 			return err
 		}
 	case "github-actions":
@@ -173,7 +173,7 @@ func resolveSpecSkillPath(input string) (string, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("invalid skill path %q: %w", input, err)
+		return "", specSkillStatError(err, fmt.Errorf("invalid skill path %q: %w", input, err))
 	}
 	if info.IsDir() {
 		candidate := filepath.Join(path, "SKILL.md")
@@ -183,7 +183,7 @@ func resolveSpecSkillPath(input string) (string, error) {
 		return resolveSingleDiscoveredSkill(path)
 	}
 	if filepath.Base(path) != "SKILL.md" {
-		return "", fmt.Errorf("expected SKILL.md or skill directory, got %s", input)
+		return "", specSkillNotFoundError(fmt.Errorf("expected SKILL.md or skill directory, got %s", input))
 	}
 	return path, nil
 }
@@ -210,10 +210,10 @@ func resolveSingleDiscoveredSkill(root string) (string, error) {
 		return "", fmt.Errorf("searching for SKILL.md under %s: %w", root, err)
 	}
 	if len(found) == 0 {
-		return "", fmt.Errorf("no SKILL.md found under %s", root)
+		return "", specSkillNotFoundError(fmt.Errorf("no SKILL.md found under %s", root))
 	}
 	if len(found) > 1 {
-		return "", fmt.Errorf("multiple SKILL.md files found under %s; pass --skill or run from a skill directory", root)
+		return "", specSkillAmbiguousError(fmt.Errorf("multiple SKILL.md files found under %s; pass --skill or run from a skill directory", root))
 	}
 	return found[0], nil
 }
@@ -225,7 +225,7 @@ func resolveSpecEvalPath(input, skillPath string) (string, error) {
 			return "", fmt.Errorf("resolving eval path: %w", err)
 		}
 		if _, err := os.Stat(path); err != nil {
-			return "", fmt.Errorf("invalid eval path %q: %w", input, err)
+			return "", specEvalPathError(err, fmt.Errorf("invalid eval path %q: %w", input, err))
 		}
 		return path, nil
 	}
@@ -257,7 +257,7 @@ func resolveSpecEvalPath(input, skillPath string) (string, error) {
 	if path != "" {
 		return path, nil
 	}
-	return "", fmt.Errorf("no eval.yaml found for %s; pass --eval or provide eval.yaml as the second argument", skillPath)
+	return "", specEvalNotFoundError(fmt.Errorf("no eval.yaml found for %s; pass --eval or provide eval.yaml as the second argument", skillPath))
 }
 
 func resolveSpecJudgeModel(evalPath, override string) (string, error) {
@@ -274,7 +274,7 @@ func resolveSpecJudgeModel(evalPath, override string) (string, error) {
 	if spec.ModelID != "" {
 		return spec.ModelID, nil
 	}
-	return "", errors.New("--semantic requires --judge-model or config.judge_model/config.model in eval.yaml")
+	return "", errSpecJudgeModelMissing
 }
 
 type specVerifyEvalConfig struct {

@@ -78,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza check` classifies invalid options, an empty or malformed SKILL.md, a
   denied SKILL.md read and a failed JSON report write as taxonomy 1.3 codes,
   with schema 1.5 emission still off (#1634).
+- `waza spec verify` classifies invalid options, a missing judge model, a
+  missing or ambiguous SKILL.md, a missing eval.yaml, typed Copilot judge
+  failures and a failed JSON report write as taxonomy 1.3 codes (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
