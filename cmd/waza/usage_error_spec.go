@@ -70,6 +70,13 @@ func specEvalPathError(cause, err error) error {
 	return err
 }
 
+// specEvalDecodeError marks the --semantic judge-model read of an eval.yaml
+// that is not valid YAML as models.ErrInvalidEvalSpec, without changing text.
+type specEvalDecodeError struct{ err error }
+
+func (e *specEvalDecodeError) Error() string   { return e.err.Error() }
+func (e *specEvalDecodeError) Unwrap() []error { return []error{e.err, models.ErrInvalidEvalSpec} }
+
 // specOutputError marks a failed or short write of the rendered report.
 type specOutputError struct{ err error }
 

@@ -225,6 +225,29 @@ func TestSpecVerifyInputCodes(t *testing.T) {
 	}
 }
 
+// --semantic reads eval.yaml for the judge model before Verify loads it.
+func TestSpecVerifySemanticEvalReadIsCoded(t *testing.T) {
+	root := t.TempDir()
+	skillPath, evalPath := writeSpecVerifyFixture(t, root, true)
+	editSpecFixture(t, evalPath, "name: pr-summarizer-eval", "name: [pr-summarizer-eval")
+	err := runSpecVerifyForTest(t, skillPath, evalPath, "--semantic")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "parsing eval.yaml: ")
+	requireSpecCode(t, err, usagetelemetry.ErrorSpecEvalInvalid, usagetelemetry.FaultUser,
+		"Fix the eval.yaml errors shown above, and run `waza check` to list schema errors.")
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return // file mode 0 does not deny reads on Windows or for root
+	}
+	editSpecFixture(t, evalPath, "name: [pr-summarizer-eval", "name: pr-summarizer-eval")
+	require.NoError(t, os.Chmod(evalPath, 0))
+	t.Cleanup(func() { _ = os.Chmod(evalPath, 0o644) })
+	err = runSpecVerifyForTest(t, skillPath, evalPath, "--semantic")
+	assert.Contains(t, err.Error(), "reading eval.yaml: ")
+	requireSpecCode(t, err, usagetelemetry.ErrorSpecInputUnreadable, usagetelemetry.FaultUser,
+		"Check the read permissions of SKILL.md, eval.yaml and the task files.")
+}
+
 func TestSpecVerifyUnreadableTaskIsCoded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file mode 0 does not deny reads on Windows; the cause mapping is covered by TestSpecInputCodeAdmitsOnlyMarkedCauses")
