@@ -145,13 +145,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 		Files: files,
 	}
 
-	allDigestWeighted := true
-	for _, o := range outcomes {
-		if !o.Digest.HasWeightedScore() {
-			allDigestWeighted = false
-			break
-		}
-	}
+	allDigestWeighted := allOutcomesHaveWeightedDigest(outcomes)
 
 	for _, o := range outcomes {
 		report.Models = append(report.Models, o.Setup.ModelID)
@@ -202,17 +196,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 			TaskID:      tk.id,
 			DisplayName: tk.name,
 		}
-		allTaskWeighted := true
-		for _, o := range outcomes {
-			for _, t := range o.TestOutcomes {
-				if t.TestID == tk.id {
-					if t.Stats != nil && !t.Stats.HasAvgWeightedScore() {
-						allTaskWeighted = false
-					}
-					break
-				}
-			}
-		}
+		allTaskWeighted := allOutcomesHaveWeightedTask(outcomes, tk.id)
 		for _, o := range outcomes {
 			var score, passRate *float64
 			status := models.StatusNA
@@ -222,10 +206,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 					status = t.Status
 					availability = availabilityStatsMissing
 					if t.Stats != nil {
-						avg := t.Stats.AvgScore
-						if allTaskWeighted {
-							avg = t.Stats.EffectiveScore()
-						}
+						avg := taskComparisonScore(t.Stats, allTaskWeighted)
 						rate := t.Stats.PassRate
 						score, passRate = &avg, &rate
 						availability = availabilityObserved
@@ -247,6 +228,36 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 	}
 
 	return report
+}
+
+func allOutcomesHaveWeightedDigest(outcomes []*models.EvaluationOutcome) bool {
+	for _, o := range outcomes {
+		if !o.Digest.HasWeightedScore() {
+			return false
+		}
+	}
+	return true
+}
+
+func allOutcomesHaveWeightedTask(outcomes []*models.EvaluationOutcome, taskID string) bool {
+	for _, o := range outcomes {
+		for _, t := range o.TestOutcomes {
+			if t.TestID == taskID {
+				if t.Stats != nil && !t.Stats.HasAvgWeightedScore() {
+					return false
+				}
+				break
+			}
+		}
+	}
+	return true
+}
+
+func taskComparisonScore(stats *models.TestStats, useWeighted bool) float64 {
+	if useWeighted {
+		return stats.EffectiveScore()
+	}
+	return stats.AvgScore
 }
 
 // optionalDelta returns to-from, or nil when either operand is unavailable.
