@@ -68,7 +68,7 @@ func TestUsageTelemetry_SeededSecretsStayLocal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.PromptGraderParameters{Prompt: privacyseed.Values[8]}, decoded.Graders[0].Parameters)
 	_, err = models.ParseEvalSpec([]byte(valid), invalid)
-	require.ErrorContains(t, err, "trials_per_task must be at least 1")
+	require.ErrorContains(t, err, "config.trials_per_task is required")
 	require.NoError(t, os.WriteFile(invalid, []byte(valid), 0o600))
 
 	for name, tc := range map[string]struct {

@@ -751,14 +751,24 @@ func (s *EvalSpec) Validate() error {
 			return err
 		}
 	}
-	if s.Config.TrialsPerTask < 1 {
-		return fmt.Errorf("trials_per_task must be at least 1, got %d", s.Config.TrialsPerTask)
+	if err := validateRequiredPositiveConfig("trials_per_task", s.Config.TrialsPerTask); err != nil {
+		return err
 	}
-	if s.Config.TimeoutSec < 1 {
-		return fmt.Errorf("timeout_seconds must be at least 1, got %d", s.Config.TimeoutSec)
+	if err := validateRequiredPositiveConfig("timeout_seconds", s.Config.TimeoutSec); err != nil {
+		return err
 	}
 	if s.Config.FirstEventTimeoutSec < 0 {
 		return fmt.Errorf("first_event_timeout_seconds must not be negative, got %d", s.Config.FirstEventTimeoutSec)
+	}
+	return nil
+}
+
+func validateRequiredPositiveConfig(field string, value int) error {
+	if value == 0 {
+		return fmt.Errorf("config.%s is required and must be at least 1", field)
+	}
+	if value < 0 {
+		return fmt.Errorf("%s must be at least 1, got %d", field, value)
 	}
 	return nil
 }

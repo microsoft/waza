@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier attempt created at the same commit while no extension release
   exists, instead of failing on the existing tag
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- An eval that omits `config.trials_per_task` or `config.timeout_seconds` now
+  fails with an error saying the field is required, and the eval YAML guide and
+  schema reference no longer list defaults for them (#1471).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write
