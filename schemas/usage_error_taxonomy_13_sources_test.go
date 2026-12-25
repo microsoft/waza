@@ -58,6 +58,17 @@ var taxonomy13PendingSources = map[string]string{
 	"coverage_root_invalid":               "#1634",
 	"coverage_no_skills":                  "#1634",
 	"coverage_output_write_failed":        "#1634",
+	"spec_invalid_options":                "#1634",
+	"spec_judge_model_missing":            "#1634",
+	"spec_cwd_unavailable":                "#1634",
+	"spec_skill_not_found":                "#1634",
+	"spec_skill_ambiguous":                "#1634",
+	"spec_skill_invalid":                  "#1634",
+	"spec_eval_not_found":                 "#1634",
+	"spec_tasks_missing":                  "#1634",
+	"spec_task_invalid":                   "#1634",
+	"spec_dataset_invalid":                "#1634",
+	"spec_output_write_failed":            "#1634",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
