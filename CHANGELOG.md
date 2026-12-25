@@ -158,6 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza run --output` and `--reporter junit:<path>` now create missing parent
   directories, so a finished benchmark is no longer lost when the results
   folder does not exist yet (#1496).
+- `waza assure --output` now creates missing parent directories before writing
+  the assurance report (#1602).
 - `code` and `program` graders now receive each tool call's recorded arguments,
   including MCP tool keys, in `tool_calls[].arguments` instead of five built-in
   fields that were empty strings when unset. The program grading context version
