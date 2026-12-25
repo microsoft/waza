@@ -385,6 +385,26 @@ failed jobs of the **Release** run. A failed tracker, milestone, artifact or
 receipt lookup, or a receipt that is not one JSON object with a tracker, fails
 closed (exit 2).
 
+Instead of requalifying, an admin or maintainer can admit the commit with an
+override comment on the tracker. The marker, for the tag commit and the
+tracker's current scope in sorted order, goes on a line of its own, and the
+reason goes on another line:
+
+```html
+<!-- waza-release-override:v1 sha=<40-hex commit> scope=1447,1448 -->
+```
+
+Only a comment by an owner, member or collaborator whose repository role is
+`admin` or `maintain` counts. The newest such comment admits the tag, and the
+`setup-version` job summary records its author, link and reason. A marker for
+another commit or scope, without a reason, inside fenced code or a `>` quote,
+or sharing a line with other text is ignored, so a later scope change needs a
+new override. Minimizing the comment withdraws it. A failed comment, minimized
+state or role lookup fails closed, as does an override comment record without a
+positive integer ID or with whitespace in its node ID, login or link. With no
+tracker there is nothing to override, and an override does not bypass the
+milestone check.
+
 ## What the Workflow Does
 
 1. **qualification** — Calls the reusable release qualification workflow for the tag's
