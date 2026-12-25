@@ -100,6 +100,16 @@ repository, and are never sent as telemetry fields.
 | `check_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
 | `check_input_unreadable` | user | Check the read permissions of SKILL.md and its eval files. |
 | `check_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `spec_invalid_options` | user | Use `--format human`, `json` or `github-actions`, and a `--threshold` of at least 1. |
+| `spec_judge_model_missing` | user | Pass `--judge-model`, or set `config.judge_model` or `config.model` in eval.yaml. |
+| `spec_skill_not_found` | user | Pass a SKILL.md file or a skill directory, or run from a skill directory. |
+| `spec_skill_ambiguous` | user | Pass `--skill` with one skill directory, or run from inside a skill directory. |
+| `spec_eval_not_found` | user | Pass `--eval` with the eval.yaml path, or add eval.yaml beside SKILL.md or under `evals/<skill>/`. |
+| `spec_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `spec_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `spec_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `spec_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `spec_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
