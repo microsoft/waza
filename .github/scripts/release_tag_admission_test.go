@@ -312,7 +312,8 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 		trackerComment(304, "maint", "MEMBER", "  "+marker+"\n"), trackerComment(305, "drive-by", "CONTRIBUTOR", marker+"\nShip it."),
 		trackerComment(306, "maint", "MEMBER", "> "+marker+"\n> Ship it.\nNot yet."), trackerComment(307, "maint", "MEMBER", "```\n"+marker+"\n```\nUse this marker."),
 		trackerComment(308, "maint", "MEMBER", "Ship it "+marker), trackerComment(309, "maint", "MEMBER", marker+"\n> Ship it."),
-		trackerComment(310, "maint", "MEMBER", marker+"\nShip it.")}
+		trackerComment(310, "maint", "MEMBER", marker+"\nShip it."), trackerComment(313, "maint", "MEMBER", "````\n```\n"+marker+"\nShip it.\n````"),
+		trackerComment(314, "maint", "MEMBER", "~~~\n~~~ not a close\n"+marker+"\nShip it.\n~~~")}
 	withdrawn := map[string]string{minimized(310): "true\n", minimized(302): "false\n", role("writer"): "write\n"}
 	servedOverrides := func(extra map[string]string) map[string]string {
 		for call, body := range withdrawn {
@@ -404,6 +405,9 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			stderr:   broken + "cannot read the comments of release tracker #1500"},
 		{name: "role lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301), role("maint")),
 			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), minimized(301): "false\n"}),
+			stderr:   broken + "cannot read the repository role of maint"},
+		{name: "role without a name", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301), role("maint")),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), minimized(301): "false\n", role("maint"): "\n"}),
 			stderr:   broken + "cannot read the repository role of maint"},
 		{name: "issue added to the milestone after planning", code: 1, stdout: qualified, calls: listed, fixtures: served(approved, map[string]string{members: inMilestone(1449, 1447, 1448)}),
 			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md"},

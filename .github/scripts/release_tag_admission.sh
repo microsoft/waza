@@ -122,9 +122,12 @@ receipt_matches() {
 override_candidates='
 def visible:
   reduce ((.body // "") | split("\n")[] | rtrimstr("\r")) as $l ({fence: null, lines: []};
-    ([$l | capture("^ {0,3}(?<f>```|~~~)")] | .[0].f) as $f
-    | if .fence != null then (if $f == .fence then .fence = null else . end)
-      elif $f != null then .fence = $f
+    ([$l | capture("^ {0,3}(?<f>`{3,}|~{3,})(?<rest>.*)$")] | .[0]) as $m | .fence as $open
+    | if $open != null then
+        # Only the same character, at least as long and followed by nothing but spaces, closes a fence.
+        (if $m != null and $m.f[0:1] == $open[0:1] and ($m.f | length) >= ($open | length) and ($m.rest | test("^\\s*$"))
+         then .fence = null else . end)
+      elif $m != null then .fence = $m.f
       elif ($l | test("^ {0,3}>")) then .
       else .lines += [$l | sub("\\s+$"; "")] end)
   | .lines;
@@ -159,6 +162,9 @@ override() {
     esac
     role="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .role_name)" ||
       broken "cannot read the repository role of $login"
+    # gh prints nothing for a missing role_name; any other role, custom ones included, is not admin or maintain.
+    role="${role//$'\r'/}"
+    [ -n "$role" ] || broken "cannot read the repository role of $login"
     if [ "$role" = admin ] || [ "$role" = maintain ]; then
       note="$(jq -rs --arg marker "$marker" --argjson id "$cid" "$override_candidates"' | .[] | select(.id == $id) | .note' <<<"$comments")" ||
         broken "cannot read the comments of release tracker #$number"

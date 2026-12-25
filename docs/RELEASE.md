@@ -400,7 +400,8 @@ Only a comment by an owner, member or collaborator whose repository role is
 another commit or scope, without a reason, inside fenced code or a `>` quote,
 or sharing a line with other text is ignored, so a later scope change needs a
 new override. Minimizing the comment withdraws it. A failed comment, minimized
-state or role lookup fails closed, as does an override comment record without a
+state or role lookup, or a role response without a role name, fails closed, as
+does an override comment record without a
 positive integer ID or with whitespace in its node ID, login or link. With no
 tracker there is nothing to override, and an override does not bypass the
 milestone check.
