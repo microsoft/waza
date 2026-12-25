@@ -188,14 +188,50 @@ func TestCaptureConcurrentPolicyAccounting(t *testing.T) {
 }
 
 func TestCaptureRejectsUnsafeFixturePath(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "sensitive@example.com"), []byte("fixture"), 0o600))
-	snap, err := Capture(CaptureInput{
-		Task: &models.TestCase{TestID: "task"}, Run: &models.RunResult{}, FixturesRoot: root,
-	})
-	require.ErrorContains(t, err, "fixture path requires redaction")
-	require.NotContains(t, err.Error(), "sensitive@example.com")
-	require.Nil(t, snap)
+	for _, test := range []struct{ name, rule string }{
+		{"sensitive@example.com", "email"},
+		// The uppercase MCP attempt name from #1609 matched the case-sensitive AWS rule.
+		{"waza-mcp-attempt-RHYYAKIAV6EN4ELQPQL7A5FDCN", "aws_access_key"},
+	} {
+		t.Run(test.rule, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, test.name), []byte("fixture"), 0o600))
+			snap, err := Capture(CaptureInput{
+				Task: &models.TestCase{TestID: "task"}, Run: &models.RunResult{}, FixturesRoot: root,
+			})
+			require.EqualError(t, err, `snapshot: fixture path requires redaction (matched rules: "`+test.rule+
+				`"); cannot preserve its identity safely`)
+			require.Nil(t, snap)
+		})
+	}
+}
+
+func TestCaptureWithholdsRuleNamesThatRevealMatchedText(t *testing.T) {
+	digits := RedactionRule{Name: "digits", Pattern: `[0-9]{3}`}
+	for _, test := range []struct {
+		name, path, detail string
+		rules              []RedactionRule
+	}{
+		{"name contains match", "s3cr3tABC123", " (matched rules: 1 withheld)",
+			[]RedactionRule{{Name: "env_s3cr3tABC123", Pattern: `^s3cr3t[A-Z0-9]{6}$`}}},
+		{"partial", "qq123", ` (matched rules: "digits", 1 withheld)`, []RedactionRule{digits, {Name: "env_qq", Pattern: `^qq`}}},
+		{"quoted list matches", "qq123", " (matched rules: 2 withheld)", []RedactionRule{digits, {Name: "z", Pattern: `qq|"z"`}}},
+		{"match after earlier redaction", "TOKEN-ABC123", ` (matched rules: "first", 1 withheld)`,
+			[]RedactionRule{{Name: "first", Pattern: "TOKEN"}, {Name: "ABC123", Pattern: `\[REDACTED\]-ABC123`}}},
+		{"count reproduces match", "withheld", "", []RedactionRule{{Name: "env_withheld", Pattern: "^withheld$"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, test.path), []byte("fixture"), 0o600))
+			snap, err := Capture(CaptureInput{
+				Task: &models.TestCase{TestID: "task"}, Run: &models.RunResult{}, FixturesRoot: root,
+				Policy: &Policy{Rules: test.rules},
+			})
+			require.EqualError(t, err, "snapshot: fixture path requires redaction"+test.detail+
+				"; cannot preserve its identity safely")
+			require.Nil(t, snap)
+		})
+	}
 }
 
 func TestCaptureSanitizesFixtureDiagnostics(t *testing.T) {
