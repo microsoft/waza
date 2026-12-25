@@ -105,10 +105,23 @@ function evaluate({ files, body, expectedFiles }) {
 async function check({ github, context, core }) {
   const pr = context.payload.pull_request;
   if (!pr) throw new Error('PR size check requires a pull_request event.');
+  let live = pr;
+  if (typeof github?.rest?.pulls?.get === 'function') {
+    try {
+      const response = await github.rest.pulls.get({
+        owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number,
+      });
+      if (response?.data) live = response.data;
+    } catch {
+      // Fall back to the event payload when the live PR fetch fails.
+    }
+  }
   const files = await github.paginate(github.rest.pulls.listFiles, {
     owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100,
   });
-  const result = evaluate({ files, body: pr.body, expectedFiles: pr.changed_files });
+  const body = live.body ?? pr.body;
+  const expectedFiles = live.changed_files ?? pr.changed_files;
+  const result = evaluate({ files, body, expectedFiles });
   await core.summary.addHeading('PR size', 2).addRaw(result.message, true).write();
   if (result.ok) core.notice(result.message);
   else core.setFailed(result.message);
