@@ -37,7 +37,7 @@ jobs:
     name: Setup Version
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Version and recovery admission only read releases, refs and workflow runs.
+    # Version, recovery and tag admission only read releases, refs, history and workflow runs.
     permissions:
       contents: read
       actions: read
@@ -50,7 +50,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require candidate qualification
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/release_tag_admission.sh "$GITHUB_REF_NAME" "$GITHUB_SHA"
       - name: Determine Version
         id: version
         shell: bash
