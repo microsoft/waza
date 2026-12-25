@@ -110,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
 - A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
   apply from any launch directory: the eval file's directory is searched after
   the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
