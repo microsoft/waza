@@ -83,6 +83,15 @@ repository, and are never sent as telemetry fields.
 | `new_eval_output_write_failed` | user | Check that the output directory exists and is writable. |
 | `new_eval_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
 | `new_eval_skill_unavailable` | user | Run from the skill's workspace, or create its SKILL.md first. |
+| `grade_evidence_invalid` | user | Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`. |
+| `grade_results_invalid` | user | Use an unmodified results file written by `waza run --output` for this eval. |
+| `grade_results_no_matching_runs` | user | Use results from the same eval that include a recorded run for each selected task. |
+| `grade_results_unreadable` | user | Pass a readable results file written by `waza run --output`. |
+| `grade_spec_invalid` | user | Fix the eval spec, and run `waza check` on it to see the problem. |
+| `grade_spec_not_found` | user | Check the eval spec path passed to `waza grade`. |
+| `grade_task_unavailable` | user | Select an enabled task ID from the eval, or add an enabled task. |
+| `grade_unsupported_mode` | user | Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`. |
+| `grade_workspace_invalid` | user | Point `--workspace` at the preserved workspace directory from the original run. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
@@ -94,5 +103,7 @@ classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
 telemetry once that collector is live. The five `new_eval_*` codes classify
 `waza new eval` failures: an invalid name or template, a missing skill or
 invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that
-cannot be written. Other taxonomy 1.3 codes are listed here once the CLI
-reports them.
+cannot be written. The nine `grade_*` codes classify `waza grade` input
+failures: the spec, task, mode, `--workspace`, results file and saved
+evidence. Other taxonomy 1.3 codes are listed here once the
+CLI reports them.

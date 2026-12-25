@@ -29,15 +29,6 @@ var taxonomy13PendingSources = map[string]string{
 	"run_skill_not_found":                 "#1636",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
-	"grade_spec_not_found":                "#1635",
-	"grade_spec_invalid":                  "#1635",
-	"grade_task_unavailable":              "#1635",
-	"grade_unsupported_mode":              "#1635",
-	"grade_workspace_invalid":             "#1635",
-	"grade_results_unreadable":            "#1635",
-	"grade_results_invalid":               "#1635",
-	"grade_results_no_matching_runs":      "#1635",
-	"grade_evidence_invalid":              "#1635",
 	"quality_invalid_options":             "#1635",
 	"quality_skill_unavailable":           "#1635",
 	"quality_skill_invalid":               "#1635",
@@ -69,6 +60,13 @@ var taxonomy13PendingSources = map[string]string{
 	"spec_task_invalid":                   "#1634",
 	"spec_dataset_invalid":                "#1634",
 	"spec_output_write_failed":            "#1634",
+	"tokens_invalid_options":              "#1634",
+	"tokens_cwd_unavailable":              "#1634",
+	"tokens_path_not_found":               "#1634",
+	"tokens_skill_not_found":              "#1634",
+	"tokens_limits_config_invalid":        "#1634",
+	"tokens_compare_not_git":              "#1634",
+	"tokens_output_write_failed":          "#1634",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
@@ -77,6 +75,7 @@ var taxonomy13PendingSources = map[string]string{
 var taxonomy13ProseSources = map[string]string{
 	"cli_unknown_command":     "a dispatch condition across Cobra lookup paths, not one Go identifier",
 	"coverage_config_invalid": "names the project-config load sentinel that #1687 adds",
+	"tokens_config_invalid":   "names the project-config load sentinel that #1687 adds",
 }
 
 // sourceExternalSymbols are the identifiers outside this module that a source

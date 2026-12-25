@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frontmatter, an existing eval file, and a scaffold file that cannot be
   written. A failed close or rollback stays unclassified. Error text and exit
   codes are unchanged (#1635).
+- `waza grade` input failures print a setup-problem line with a fix hint
+  instead of calling them possible waza bugs: a missing or invalid spec, an unknown or disabled task, an unsupported
+  regrade mode, an invalid `--workspace`, an unreadable, invalid or unmatched
+  results file, and saved evidence that does not match (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
@@ -61,6 +65,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes yet (#1634).
 - Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
   CLI sends these codes yet (#1634).
+- Taxonomy 1.3 adds 15 codes for failures after the `waza tokens` subcommands
+  start; each code lists the subcommands that raise it. No CLI sends these
+  codes yet (#1634). Three are reserved until a CLI path raises them:
+  `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
+  `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
+  `tokens check`, `profile`, `suggest` and `compare`, not `tokens count`.
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
