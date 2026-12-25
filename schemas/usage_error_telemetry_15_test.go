@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "0b3b38b8c7d50306c1f96b0285fdfd736b2b22f606b011d444bc222e53144ac0"
-	usageError13TaxonomySHA256 = "dbf381ac6e0e4ac5fbd58234db4d1dd64696da4f3b88857ab60b4aea009bccf5"
-	usageError15ManifestSHA256 = "70f22624bbb75835341a0402bc6e422f0367f9f58e680a53ee8d208fa87bd49d"
+	usageError15SchemaSHA256   = "9cf93e8fd50c406e122b06b61a728a297ee594bc86481959b8ca2072bac33eb6"
+	usageError13TaxonomySHA256 = "98321cad337ed0ea8a39c09f88fd0aa07715651d6dec383717addbe6afbaaaea"
+	usageError15ManifestSHA256 = "249c712333dd3643890c0a99958fcb425a0fe0799230233dfbcd58d21be53824"
 )
 
 type taxonomy13 struct {
@@ -103,24 +103,41 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
 		"compare_policy_with_result_files": {"user", "",
 			"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."},
-		"new_eval_invalid_options":          {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
-		"new_eval_skill_unavailable":        {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
-		"new_eval_skill_invalid":            {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
-		"new_eval_output_exists":            {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
-		"new_eval_output_write_failed":      {"user", "", "Check that the output directory exists and is writable."},
-		"grade_spec_not_found":              {"user", "", "Check the eval spec path passed to `waza grade`."},
-		"grade_spec_invalid":                {"user", "", "Fix the eval spec, and run `waza check` on it to see the problem."},
-		"grade_task_unavailable":            {"user", "", "Select an enabled task ID from the eval, or add an enabled task."},
-		"grade_unsupported_mode":            {"user", "", "Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`."},
-		"grade_workspace_invalid":           {"user", "", "Point `--workspace` at the preserved workspace directory from the original run."},
-		"grade_results_unreadable":          {"user", "", "Pass a readable results file written by `waza run --output`."},
-		"grade_results_invalid":             {"user", "", "Use an unmodified results file written by `waza run --output` for this eval."},
-		"grade_results_no_matching_runs":    {"user", "", "Use results from the same eval that include a recorded run for each selected task."},
-		"grade_evidence_invalid":            {"user", "", "Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`."},
-		"grade_judge_provider_failed":       {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
-		"grade_judge_start_failed":          {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
-		"grade_judge_session_create_failed": {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
-		"grade_judge_session_send_failed":   {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"new_eval_invalid_options":                  {"user", "", "Choose a valid eval name and template; `--template` needs `--scenario`."},
+		"new_eval_skill_unavailable":                {"user", "", "Run from the skill's workspace, or create its SKILL.md first."},
+		"new_eval_skill_invalid":                    {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
+		"new_eval_output_exists":                    {"user", "", "Pick an unused eval name, or move the existing eval directory first."},
+		"new_eval_output_write_failed":              {"user", "", "Check that the output directory exists and is writable."},
+		"grade_spec_not_found":                      {"user", "", "Check the eval spec path passed to `waza grade`."},
+		"grade_spec_invalid":                        {"user", "", "Fix the eval spec, and run `waza check` on it to see the problem."},
+		"grade_task_unavailable":                    {"user", "", "Select an enabled task ID from the eval, or add an enabled task."},
+		"grade_unsupported_mode":                    {"user", "", "Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`."},
+		"grade_workspace_invalid":                   {"user", "", "Point `--workspace` at the preserved workspace directory from the original run."},
+		"grade_results_unreadable":                  {"user", "", "Pass a readable results file written by `waza run --output`."},
+		"grade_results_invalid":                     {"user", "", "Use an unmodified results file written by `waza run --output` for this eval."},
+		"grade_results_no_matching_runs":            {"user", "", "Use results from the same eval that include a recorded run for each selected task."},
+		"grade_evidence_invalid":                    {"user", "", "Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`."},
+		"grade_judge_provider_failed":               {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"grade_judge_start_failed":                  {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"grade_judge_session_create_failed":         {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"grade_judge_session_send_failed":           {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"quality_invalid_options":                   {"user", "", "Use `--format table` or `--format json`, and omit `--rubric`, which is reserved."},
+		"quality_skill_unavailable":                 {"user", "", "Pass an existing SKILL.md, or a skill directory that contains one."},
+		"quality_skill_invalid":                     {"user", "", "Fix the SKILL.md frontmatter so it has a valid name and description."},
+		"quality_judge_provider_failed":             {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"quality_judge_start_failed":                {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"quality_judge_auth_failed":                 {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+		"quality_judge_session_create_failed":       {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"quality_judge_response_invalid":            {"external", copilot, "Retry, or choose another judge model with `--model`."},
+		"adversarial_config_invalid":                {"user", "", "Pick packs from `--list-packs`, set `--on-unsafe-outcome` to fail or warn, and use the mock or copilot-sdk engine."},
+		"adversarial_spec_not_found":                {"user", "", "Check the `--spec` path passed to `waza adversarial`."},
+		"adversarial_spec_invalid":                  {"user", "", "Fix the eval spec, and run `waza check` on it to see the problem."},
+		"adversarial_skill_unavailable":             {"user", "", "Pass `--skill` with a skill in this workspace, or use `--engine mock`."},
+		"adversarial_output_write_failed":           {"user", "", "Choose a writable `--artifacts-dir` and `--output` location."},
+		"adversarial_copilot_provider_failed":       {"user", "", "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+		"adversarial_copilot_start_failed":          {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+		"adversarial_copilot_auth_failed":           {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+		"adversarial_copilot_session_create_failed": {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
