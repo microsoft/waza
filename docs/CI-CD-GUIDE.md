@@ -998,6 +998,14 @@ run, was unchanged when the run began, and afterwards holds exactly the planner'
 own label, milestone and stack-plan writes. Every other comment must be unchanged
 and must predate the run, and the stack-plan comment must still be the exact
 revision this pass wrote.
+The planner removes `release:ready` from a release tracker before it changes the
+tracker's scope or verified markers, and adds it back only after writing them,
+when the tracker is still ready. After writing new markers it also removes a
+`release:ready` that another actor added while they changed, so when the run
+succeeds the approval event follows the new markers. A failed first removal
+leaves the approved markers unchanged. If a later step fails, the planner has
+not approved the new markers, but a grant another actor made during the run can
+remain until the tracker is re-approved.
 A member the planner left untouched must keep its `updated_at`. Any other change
 during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
 recorded verification, even when gating scheduling later marks the issue ready.
