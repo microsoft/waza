@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,7 +204,7 @@ func checkFlags(cmd *cobra.Command) (string, bool, error) {
 		return "", false, err
 	}
 	if format != "text" && format != "json" {
-		return "", false, fmt.Errorf("invalid format %q: expected text or json", format)
+		return "", false, checkInvalidOptionsError(fmt.Errorf("invalid format %q: expected text or json", format))
 	}
 	strict, err := cmd.Flags().GetBool("strict")
 	if err != nil {
@@ -440,7 +441,7 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading SKILL.md: %w", err)
+		return nil, checkInputError(fmt.Errorf("reading SKILL.md: %w", err))
 	}
 	var sk skill.Skill
 	if err := sk.UnmarshalText(data); err != nil {
@@ -606,8 +607,14 @@ func outputCheckJSON(cmd *cobra.Command, reports []*readinessReport) error {
 	if err := enc.Encode(jsonReport); err != nil {
 		return fmt.Errorf("encoding JSON: %w", err)
 	}
-	_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-	return err
+	n, err := cmd.OutOrStdout().Write(buf.Bytes())
+	if err == nil && n < buf.Len() {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return &checkOutputError{err: err}
+	}
+	return nil
 }
 
 // buildSkillJSON converts a readinessReport to its JSON representation.
