@@ -29,16 +29,16 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 		}
 	})
 	if len(unsupported) != 0 {
-		return fmt.Errorf("runner compatibility cannot preserve %s; remove --runner-compat to retain the original local workflow", strings.Join(unsupported, ", "))
+		return runOptionError(fmt.Errorf("runner compatibility cannot preserve %s; remove --runner-compat to retain the original local workflow", strings.Join(unsupported, ", ")))
 	}
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		return fmt.Errorf("--runner-compat requires one exact eval filename; remove the flag to use workspace discovery")
+		return runOptionError(fmt.Errorf("--runner-compat requires one exact eval filename; remove the flag to use workspace discovery"))
 	}
 	if !workspace.LooksLikePath(args[0]) {
-		return fmt.Errorf("--runner-compat requires an explicit eval path, not skill name %q; use ./%s for a local file or remove --runner-compat for skill lookup", args[0], args[0])
+		return runOptionError(fmt.Errorf("--runner-compat requires an explicit eval path, not skill name %q; use ./%s for a local file or remove --runner-compat for skill lookup", args[0], args[0]))
 	}
 	if _, err := projectconfig.FindPath("."); err == nil {
-		return fmt.Errorf("runner compatibility cannot preserve ambient .waza.yaml defaults, discovery or storage; run from an unconfigured directory or remove --runner-compat")
+		return runOptionError(fmt.Errorf("runner compatibility cannot preserve ambient .waza.yaml defaults, discovery or storage; run from an unconfigured directory or remove --runner-compat"))
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("checking local project configuration: %w; retain waza run without --runner-compat", err)
 	}
@@ -58,10 +58,10 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 			err: fmt.Errorf("captured local eval: %w; remove --runner-compat for historical local loading", err)}
 	}
 	if len(spec.Tasks) != 1 || strings.TrimSpace(spec.Tasks[0]) == "" || strings.ContainsAny(spec.Tasks[0], "*?[") {
-		return fmt.Errorf("--runner-compat requires one literal eval.tasks filename; remove the flag for batch/glob/discovery workflows")
+		return runOptionError(fmt.Errorf("--runner-compat requires one literal eval.tasks filename; remove the flag for batch/glob/discovery workflows"))
 	}
 	if filepath.IsAbs(spec.Tasks[0]) {
-		return fmt.Errorf("--runner-compat requires an eval-relative task filename; remove --runner-compat for absolute task entries")
+		return runOptionError(fmt.Errorf("--runner-compat requires an eval-relative task filename; remove --runner-compat for absolute task entries"))
 	}
 	taskPath := filepath.Join(filepath.Dir(evalPath), spec.Tasks[0])
 	if err := runnercompat.ValidateLiteralTaskPath(taskPath); err != nil {
@@ -81,7 +81,7 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 		return err
 	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(evalPath), "trigger_tests.yaml")); err == nil {
-		return fmt.Errorf("runner compatibility cannot preserve adjacent trigger tests; remove --runner-compat to run the original suite")
+		return runOptionError(fmt.Errorf("runner compatibility cannot preserve adjacent trigger tests; remove --runner-compat to run the original suite"))
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("checking local trigger tests: %w", err)
 	}
@@ -121,7 +121,7 @@ func runLocalCompatibility(cmd *cobra.Command, args []string, service *runneruni
 	}
 	if path != "" {
 		if err := saveRunOutcome(outcome, path); err != nil {
-			return fmt.Errorf("saving local runner output: %w", err)
+			return resultWriteError(fmt.Errorf("saving local runner output: %w", err))
 		}
 		if _, err := strings.NewReader(fmt.Sprintf("\nResults saved to: %s\n", path)).WriteTo(cmd.OutOrStdout()); err != nil {
 			return fmt.Errorf("reporting saved local runner output: %w", err)

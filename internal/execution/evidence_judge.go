@@ -2,7 +2,6 @@ package execution
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 	"github.com/microsoft/waza/internal/copilotevents"
+	"github.com/microsoft/waza/internal/randname"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -149,7 +149,7 @@ func (e *EvidenceJudgeExecutor) Execute(parent context.Context, req *ExecutionRe
 	}
 	usage := NewSessionUsageCollector()
 	state = &evidenceJudgeState{
-		id: "waza-evidence-" + rand.Text(), ctx: ctx,
+		id: "waza-evidence-" + randname.Text(), ctx: ctx,
 		events: NewSessionEventsCollector(), usage: usage,
 		approved: make(map[string]string),
 	}

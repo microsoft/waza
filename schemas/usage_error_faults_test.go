@@ -38,34 +38,41 @@ func taxonomyCodes(t *testing.T, raw string) []string {
 	return codes
 }
 
+// publishedFaults merges the faults lists of taxonomy 1.2 (codes 1.0 through
+// 1.2) and taxonomy 1.3 (its own codes).
 func publishedFaults(t *testing.T) map[string]faultEntry {
 	t.Helper()
-	var doc struct {
-		FaultClasses map[string]string `json:"fault_classes"`
-		Faults       []faultEntry      `json:"faults"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(schemas.UsageErrorTelemetryTaxonomy12JSON), &doc))
-	for _, class := range []string{"user", "external", "waza"} {
-		require.Contains(t, doc.FaultClasses, class)
-	}
 	published := map[string]faultEntry{}
-	for _, f := range doc.Faults {
-		require.NotContains(t, published, f.ErrorCode, "one faults item per code")
-		published[f.ErrorCode] = f
+	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomy12JSON, schemas.UsageErrorTelemetryTaxonomy13JSON} {
+		var doc struct {
+			FaultClasses map[string]string `json:"fault_classes"`
+			Faults       []faultEntry      `json:"faults"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &doc))
+		for _, class := range []string{"user", "external", "waza"} {
+			require.Contains(t, doc.FaultClasses, class)
+		}
+		for _, f := range doc.Faults {
+			require.NotContains(t, published, f.ErrorCode, "one faults item per code")
+			published[f.ErrorCode] = f
+		}
 	}
 	return published
 }
 
-// Every code in taxonomies 1.0 through 1.2 has exactly one faults item, and
-// every published code is registered with the same fault, service and hint.
+// Every code in taxonomies 1.0 through 1.3 has exactly one faults item, and
+// every registered code is published with the same fault, service and hint.
+// Taxonomy 1.3 stays open until the v0.43.0 cut, so its contract can publish
+// a code before the CLI layer that registers it; earlier codes must all be
+// registered.
 func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 	published := publishedFaults(t)
 	var taxonomy []string
-	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON} {
+	for _, raw := range []string{schemas.UsageErrorTelemetryTaxonomyJSON, schemas.UsageErrorTelemetryTaxonomy11JSON,
+		schemas.UsageErrorTelemetryTaxonomy12JSON, schemas.UsageErrorTelemetryTaxonomy13JSON} {
 		taxonomy = append(taxonomy, taxonomyCodes(t, raw)...)
 	}
-	taxonomy12 := taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy12JSON)
-	require.ElementsMatch(t, append(slices.Clone(taxonomy), taxonomy12...), slices.Collect(maps.Keys(published)),
+	require.ElementsMatch(t, taxonomy, slices.Collect(maps.Keys(published)),
 		"every taxonomy code has a fault, and no fault names an unknown code")
 
 	registered := map[string]bool{}
@@ -75,12 +82,17 @@ func TestUsageErrorFaultsMatchRegistry(t *testing.T) {
 		require.True(t, ok, "registered code %s is not published", spec.Code)
 		require.Equal(t, faultEntry{string(spec.Code), string(spec.Fault), spec.Service, spec.Hint}, f)
 	}
+	open := map[string]bool{}
+	for _, code := range taxonomyCodes(t, schemas.UsageErrorTelemetryTaxonomy13JSON) {
+		open[code] = true
+	}
 	for code := range published {
-		require.True(t, registered[code], "published code %s is not registered", code)
+		require.True(t, registered[code] || open[code], "published code %s is not registered", code)
 	}
 }
 
-// The troubleshooting page lists every published code with its fault and hint.
+// The troubleshooting page lists every code the CLI reports, which is every
+// registered code, with its published fault and hint.
 func TestTroubleshootingPageListsEveryCode(t *testing.T) {
 	page, err := os.ReadFile(filepath.Join("..", "site", "src", "content", "docs", "reference", "errors.mdx"))
 	require.NoError(t, err)
@@ -93,8 +105,11 @@ func TestTroubleshootingPageListsEveryCode(t *testing.T) {
 		}
 	}
 	published := publishedFaults(t)
-	require.Equal(t, len(published), rows, "one table row per published code")
-	for _, f := range published {
+	registered := usagetelemetry.RegisteredErrors()
+	require.Equal(t, len(registered), rows, "one table row per registered code")
+	for _, spec := range registered {
+		f, ok := published[string(spec.Code)]
+		require.True(t, ok, "registered code %s is published", spec.Code)
 		fault := f.Fault
 		if f.Service != "" {
 			fault = fmt.Sprintf("%s (%s)", fault, f.Service)
