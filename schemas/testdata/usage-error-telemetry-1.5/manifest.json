@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "fe881e4b20f2911c655bda343924387c378a824c5715890d476a47dc9398dca5"
+      "sha256": "0e450f356d981cd388d2f4d7cccd0ed28ba1e5851d8455cbc9049e7fe64269d5"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "21c07cf391f0654d8bbf6bab0ad66203567602e3dc62df896be9e4e91ec4ab49"
+      "sha256": "b5c6afed354711f9a607e6f34d0ca2a1f2257adc08b6ba52f018cc31d9eea301"
     }
   ],
   "fixtures": [
@@ -80,6 +80,31 @@
       "sha256": "54b0d3fb2c6d1fd2483ca77823519602c31e171a18aff2846be9edf6bff5e45b"
     },
     {
+      "path": "invalid-mismatch-new-eval-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "3bcc38fca3dc0c6c8b8032a34870c996e5d7dbb25e359140c85d8c84d2656e1e"
+    },
+    {
+      "path": "invalid-mismatch-new-eval-output-exists.json",
+      "expected": "invalid",
+      "sha256": "8577497f6dc15e818e72256d615ae746dff14e80f17ecd42d43ceee416668d7e"
+    },
+    {
+      "path": "invalid-mismatch-new-eval-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "8fd11120b6c4d8282cda7af260557be81bc32d1ce7078dcdc22413e4a4045777"
+    },
+    {
+      "path": "invalid-mismatch-new-eval-skill-invalid.json",
+      "expected": "invalid",
+      "sha256": "71680897feeb384f07522dbaaf93991cbf2075f5d7b48e666c26010ee8adeda4"
+    },
+    {
+      "path": "invalid-mismatch-new-eval-skill-unavailable.json",
+      "expected": "invalid",
+      "sha256": "fbe84dfa89b94b05881bc1dfaca9cd29594400d3c13ec14e5ffef633d1f32f7f"
+    },
+    {
       "path": "invalid-mismatch-run-copilot-first-event-timeout.json",
       "expected": "invalid",
       "sha256": "90c888c2dafd13c1e236218eaf22d54a9aa5af95bde0b3aeb1e414636591b856"
@@ -98,6 +123,11 @@
       "path": "invalid-mismatch-run-discovery-empty.json",
       "expected": "invalid",
       "sha256": "f8152b6c90d65f46221bc89af20d51abb9cd5aebcec40385208255e5d4e69c56"
+    },
+    {
+      "path": "invalid-mismatch-run-discovery-incomplete.json",
+      "expected": "invalid",
+      "sha256": "e8bc1d73a7b2c938207b36b55a27e4dbd070258a4bf9091310fe817f5baef425"
     },
     {
       "path": "invalid-mismatch-run-duplicate-model.json",
@@ -210,6 +240,31 @@
       "sha256": "619e943b7e1ff3f6c8715439bed46b8b19d0178505ea7c505e9e868dbe578b06"
     },
     {
+      "path": "valid-new-eval-invalid-options.json",
+      "expected": "valid",
+      "sha256": "0de30ac16ec3c875b3264e5df570686362d4c3e62f0a1b332a6a4177dc52669c"
+    },
+    {
+      "path": "valid-new-eval-output-exists.json",
+      "expected": "valid",
+      "sha256": "e24fb2cf68b9dfd6c4864f814ee3b0466ffb8610f3f268283e475baec4cf7f7c"
+    },
+    {
+      "path": "valid-new-eval-output-write-failed.json",
+      "expected": "valid",
+      "sha256": "5c2a62f31aabdce899877c91806f62e1693e9b1e9366edb8503ea64935356354"
+    },
+    {
+      "path": "valid-new-eval-skill-invalid.json",
+      "expected": "valid",
+      "sha256": "54ed54eb2a09218a2abaef7e60e3cb454084e6f4107343a1cc3610d9409e90c9"
+    },
+    {
+      "path": "valid-new-eval-skill-unavailable.json",
+      "expected": "valid",
+      "sha256": "4758793858693f95fa2c6f0748ac7fbb50137eeed46581189df4c786829b506b"
+    },
+    {
       "path": "valid-run-copilot-first-event-timeout.json",
       "expected": "valid",
       "sha256": "c608103148792dda7184e17274bfaf83da698b805661f8463a12496eda9cf61a"
@@ -228,6 +283,11 @@
       "path": "valid-run-discovery-empty.json",
       "expected": "valid",
       "sha256": "ec03f48f7e1fd57ed3990258801bd153ac221e136505f57375df1b6f4287c264"
+    },
+    {
+      "path": "valid-run-discovery-incomplete.json",
+      "expected": "valid",
+      "sha256": "d52bcffb3dc6dafe48514d845f3522ccb06ee2b5de479994f45afbd3c44c8e4d"
     },
     {
       "path": "valid-run-duplicate-model.json",
