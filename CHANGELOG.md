@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 13 codes for failures after `waza check` and `waza
   coverage` start, and `run_cwd_unavailable` for `waza run`. No CLI sends these
   codes yet (#1634).
+- Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
+  CLI sends these codes yet (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -145,9 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The release planner removes `release:ready` from a release tracker before
   changing its scope or verified markers, and adds it back only after them when
-  the tracker is still ready. The approval event now always follows the markers
-  it approves: a failed removal leaves the approved markers unchanged, and a
-  later failure leaves the tracker unapproved
+  the tracker is still ready. It also removes a `release:ready` that another
+  actor re-added while the markers changed, so after a successful run the
+  approval event follows the markers it approves. A failed removal leaves the
+  approved markers unchanged, and a later failure leaves no planner approval
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 - Editing the title or body of a PR that opened with a label no longer turns
   its required checks red. The metadata carry-forward now leaves out a tied
