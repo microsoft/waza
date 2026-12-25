@@ -1150,6 +1150,15 @@ test('release readiness counts only currently verified closing PRs merged into t
       // Readiness regained on new markers also needs a grant made after them.
       assert.deepEqual(await sweep(true), ['update', 'remove:release:ready', 'add:release:ready'], name);
       assert(tracker.body.includes('42@2026-12-10T01:00:00Z') && readyCount() === 1, name);
+      // A summary-only update keeps the approval event; a withdrawal on unchanged markers drops a concurrent re-grant.
+      plan.releases[0].summary = 'Patch, revised.';
+      assert.deepEqual(await sweep(false), ['update'], name);
+      assert(tracker.body.startsWith('Patch, revised.') && readyCount() === 1, name);
+      const markersOf = () => tracker.body.match(/<!-- waza-release-\S+ -->/g).join();
+      const approved = markersOf();
+      landed.body = 'Release prerequisite: verify registry publication.';
+      assert.deepEqual(await sweep(true), ['remove:release:ready', 'update', 'remove:release:ready'], name);
+      assert(markersOf() === approved && readyCount() === 0, name);
     }
   }
 });
