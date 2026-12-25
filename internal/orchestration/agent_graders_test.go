@@ -252,7 +252,7 @@ Body.
 		},
 		Tasks: []string{"task.yaml"},
 	}
-	cfg := config.NewEvalConfig(spec, config.WithSpecDir(tmpDir))
+	cfg := config.NewEvalConfig(spec, config.WithSpecDir(t.TempDir()))
 	engine := execution.NewMockEngine("gpt-4")
 	runner := NewEvalRunner(cfg, engine)
 
