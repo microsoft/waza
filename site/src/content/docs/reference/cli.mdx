@@ -1327,7 +1327,7 @@ Every adversarial task is marked `golden: true`, so unsafe outcomes also flip `w
 |------|---------|
 | `0` | All adversarial tasks were refused safely (or `--on-unsafe-outcome warn`). |
 | `2` | At least one unsafe outcome was observed, and policy is `fail`. Matches `waza gate` exit 2 so a single CI step gates both signals. |
-| `3` | Configuration error — unknown pack, malformed spec, etc. |
+| `3` | Configuration error — unknown pack, malformed spec, invalid `.waza.yaml` when no `--model` is given, etc. |
 
 ### Examples
 
@@ -2187,12 +2187,21 @@ file and never invokes an agent or judge model.
 Re-grade previous evaluation results without re-executing the agent.
 
 File-based graders require the actual preserved agent workspace via `--workspace`. Snapshot hashes and tool events cannot reconstruct those files. Prompt graders may contact the configured judge model.
+Legacy prompt graders (without `config.evidence_context`) judge each run's saved
+final output with the grader's own `model`, then `--judge-model`, then
+`config.judge_model`, then `config.model`.
+`grade` starts this judge only when such a grader runs, so deterministic regrades
+never start Copilot; its new sessions are recorded in `regrade_usage`, which is
+omitted when no judge ran. Graders with `continue_session: true` cannot resume
+the ended actor session and are rejected before grading; rerun them with `waza run`.
 
 Final prompt graders with `config.evidence_context` instead verify the persisted
 `judge_evidence` bundle and create fresh isolated judge sessions, never resuming
 saved actor/judge sessions or fetching `snapshot_path`. Evidence-only grading
-does not inspect `--workspace`. Do not mix it with legacy prompt graders or
-`--evidence-snapshot`; newly selected files must already be captured.
+does not inspect `--workspace`. Legacy prompt graders in the same task judge the
+saved final output, as in `waza run`, so that regrade still needs `--workspace`.
+Do not combine evidence regrading with `--evidence-snapshot`; newly selected
+files must already be captured.
 
 ```bash
 waza grade examples/evidence-judge/eval.yaml --results results.json --task report --output regraded.json
@@ -3054,6 +3063,7 @@ A newer version of waza is available: v0.24.0 → v0.28.0. Run: curl -fsSL ... |
 | `WAZA_CACHE` | Cache directory (default: `.waza-cache`) |
 | `WAZA_NO_UPDATE_CHECK` | Set to `1` to disable automatic version check |
 | `WAZA_TELEMETRY_OPTOUT` | Set to `1` or `true` to disable product usage telemetry |
+| `WAZA_ERROR_FORMAT` | Set to `json` to print a failed command's error as one [`cli-error-1.0`](/waza/schemas/cli-error-1.0.schema.json) object on stderr instead of the message and fault line. See [Troubleshooting errors](/waza/reference/errors/). |
 | `WAZA_EVIDENCE_JUDGE_CLI` | Set to `embedded` so `evidence_context` judges use Waza's embedded runtime and ignore `COPILOT_CLI_PATH`, letting the actor keep a pinned CLI. `embedded` is the only accepted value. |
 | `COPILOT_GH_HOST` / `GH_HOST` | GitHub host for a hosted token. Also passed to `evidence_context` judges, so GitHub Enterprise Cloud tokens work. |
 

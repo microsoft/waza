@@ -82,7 +82,7 @@ Examples:
 			if !cmd.Flags().Changed("model") {
 				projectCfg, err := projectconfig.Load(".")
 				if err != nil {
-					projectCfg = projectconfig.New()
+					return &ExitCodeError{Code: AdversarialExitConfig, Err: err}
 				}
 				opts.model = resolveDefaultActorModel(projectCfg)
 			}
@@ -369,7 +369,7 @@ func runAdversarial(cmd *cobra.Command, opts *adversarialOptions) error {
 			return nil
 		}
 		cmd.SilenceErrors = true
-		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe}
+		return &ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe, Verdict: true}
 	}
 	return nil
 }

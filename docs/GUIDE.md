@@ -195,7 +195,9 @@ checks harness wiring, not agent quality. Other evals may use model-backed
 graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
 
-Scaffolding is offline. From v0.42.3, fresh project defaults use the Copilot
+Scaffolding is offline. `waza init` stops with exit code 2 if the target
+already contains an invalid `.waza.yaml`; it does not overwrite that file.
+From v0.42.3, fresh project defaults use the Copilot
 SDK `auto` routing alias; eval scaffolds use the configured project default.
 v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
 selection, not a fixed catalog ID, access entitlement or a successful run.
@@ -1970,6 +1972,16 @@ waza serve --tcp :9000
 ---
 
 ## Troubleshooting
+
+### Reading a failed command
+
+After an error, waza prints one line saying whether the failure is your setup
+(`user`), an outside service (`external`) or a likely waza bug (`waza`), with a
+fix hint. Unclassified errors count as possible waza bugs. Set
+`WAZA_ERROR_FORMAT=json` to get the error as one JSON object on stderr. Exit
+codes are unchanged. The
+[troubleshooting errors reference](https://microsoft.github.io/waza/reference/errors/)
+lists every code.
 
 ### Port Already in Use
 
