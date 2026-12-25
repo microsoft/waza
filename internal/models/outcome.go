@@ -220,6 +220,22 @@ func (d OutcomeDigest) HasWeightedScore() bool {
 	return !d.weightedScoreDecoded || d.weightedScoreRecorded
 }
 
+// EffectiveScore returns the weighted composite score when available, falling
+// back to AggregateScore for legacy JSON artifacts without weighted_score or
+// in-memory fixtures that only populate AggregateScore.
+func (d OutcomeDigest) EffectiveScore() float64 {
+	if d.weightedScoreDecoded {
+		if d.weightedScoreRecorded {
+			return d.WeightedScore
+		}
+		return d.AggregateScore
+	}
+	if d.WeightedScore != 0 || d.AggregateScore == 0 {
+		return d.WeightedScore
+	}
+	return d.AggregateScore
+}
+
 func (d OutcomeDigest) MarshalJSON() ([]byte, error) {
 	type alias OutcomeDigest
 	var score *float64
@@ -620,6 +636,22 @@ type TestStats struct {
 // HasAvgWeightedScore reports whether decoded task statistics recorded a score.
 func (s TestStats) HasAvgWeightedScore() bool {
 	return !s.weightedScoreDecoded || s.weightedScoreRecorded
+}
+
+// EffectiveScore returns the weighted average score when available, falling
+// back to AvgScore for legacy JSON artifacts without avg_weighted_score or
+// in-memory fixtures that only populate AvgScore.
+func (s TestStats) EffectiveScore() float64 {
+	if s.weightedScoreDecoded {
+		if s.weightedScoreRecorded {
+			return s.AvgWeightedScore
+		}
+		return s.AvgScore
+	}
+	if s.AvgWeightedScore != 0 || s.AvgScore == 0 {
+		return s.AvgWeightedScore
+	}
+	return s.AvgScore
 }
 
 func (s TestStats) MarshalJSON() ([]byte, error) {

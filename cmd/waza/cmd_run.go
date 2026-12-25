@@ -1956,7 +1956,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	fmt.Fprintf(w, "Failed:         %d\n", digest.Failed)
 	fmt.Fprintf(w, "Errors:         %d\n", digest.Errors)
 	fmt.Fprintf(w, "Success Rate:   %.1f%%\n", digest.SuccessRate*100)
-	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.AggregateScore)
+	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.EffectiveScore())
 	fmt.Fprintf(w, "Min Score:      %.2f\n", digest.MinScore)
 	fmt.Fprintf(w, "Max Score:      %.2f\n", digest.MaxScore)
 	fmt.Fprintf(w, "Std Dev:        %.4f\n", digest.StdDev)
@@ -1998,7 +1998,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 				passRate += fmt.Sprintf(" [CI95 %.0f-%.0f%%]", ci.Lower*100, ci.Upper*100)
 			}
 			fmt.Fprintf(w, "      pass_rate=%s  avg=%.2f  min=%.2f  max=%.2f  stddev=%.4f  avg_dur=%dms\n",
-				passRate, to.Stats.AvgScore,
+				passRate, to.Stats.EffectiveScore(),
 				to.Stats.MinScore, to.Stats.MaxScore,
 				to.Stats.StdDevScore, to.Stats.AvgDurationMs)
 		}

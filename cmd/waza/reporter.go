@@ -36,7 +36,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 	}
 
 	fmt.Fprintf(&b, "**Status:** %s | **Score:** %.2f | **Duration:** %s\n\n",
-		statusIcon, digest.AggregateScore, formatDuration(duration))
+		statusIcon, digest.EffectiveScore(), formatDuration(duration))
 
 	// Summary stats
 	fmt.Fprintf(&b, "- **Tests:** %d total, %d passed, %d failed, %d errors\n",
@@ -59,11 +59,11 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 		// Calculate average score across runs
 		avgScore := 0.0
 		if to.Stats != nil {
-			avgScore = to.Stats.AvgScore
+			avgScore = to.Stats.EffectiveScore()
 		} else if len(to.Runs) > 0 {
 			// Fallback if stats not available
 			for _, run := range to.Runs {
-				avgScore += run.ComputeRunScore()
+				avgScore += run.ComputeWeightedRunScore()
 			}
 			avgScore /= float64(len(to.Runs))
 		}
@@ -102,7 +102,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 			fmt.Fprintf(&b, "- **%s**: %.0f%% pass rate, score=%.2f±%.2f\n",
 				to.DisplayName,
 				to.Stats.PassRate*100,
-				to.Stats.AvgScore,
+				to.Stats.EffectiveScore(),
 				to.Stats.StdDevScore,
 			)
 		}

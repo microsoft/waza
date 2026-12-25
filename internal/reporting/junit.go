@@ -152,7 +152,7 @@ func convertOutcomeToJUnitSuite(outcome *models.EvaluationOutcome, multiModel bo
 			{Name: "skill", Value: outcome.SkillTested},
 			{Name: "model", Value: outcome.Setup.ModelID},
 			{Name: "engine", Value: outcome.Setup.EngineType},
-			{Name: "score", Value: fmt.Sprintf("%.4f", outcome.Digest.AggregateScore)},
+			{Name: "score", Value: fmt.Sprintf("%.4f", outcome.Digest.EffectiveScore())},
 		},
 	}
 
@@ -246,7 +246,7 @@ func buildFailure(to *models.TestOutcome) *JUnitFailure {
 
 	score := 0.0
 	if to.Stats != nil {
-		score = to.Stats.AvgScore
+		score = to.Stats.EffectiveScore()
 	}
 
 	return &JUnitFailure{
