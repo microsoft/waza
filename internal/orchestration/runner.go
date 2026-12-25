@@ -2604,6 +2604,14 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		return nil, err
 	}
 
+	evalDir := "" // definition fallback only; definitions are not loaded without skills
+	if !noSkills {
+		evalDir = r.cfg.SpecDir()
+	}
+	triggerSkillRouting, err := r.triggerSkillRouting(tc, noSkills)
+	if err != nil {
+		return nil, err
+	}
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
 		Context:           tc.Stimulus.Metadata,
@@ -2615,11 +2623,12 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		TaskName:          tc.DisplayName,
 		TaskDescription:   tc.Summary,
 		SkillPaths:        resolvedSkillPaths,
+		EvalDir:           evalDir,
 		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
+
+		TriggerSkillRouting:      triggerSkillRouting,
 		MCPServers:               mcpServers,
 		CommandMocks:             effectiveCommandMocks(tc, spec),
 		CommandMocksBaseDir:      r.cfg.SpecDir(),
@@ -2874,7 +2883,7 @@ func (r *EvalRunner) resolveTaskAgent(tc *models.TestCase) (string, *skill.Agent
 	if err != nil {
 		return "", nil, fmt.Errorf("resolving agent working directory: %w", err)
 	}
-	return execution.ResolveAgentDefinition(append([]string{cwd}, r.taskSkillPaths(tc)...), r.cfg.Spec().SkillName)
+	return execution.ResolveAgentDefinition(r.targetDefinitionDirs(tc, cwd), r.cfg.Spec().SkillName)
 }
 
 func (r *EvalRunner) executionTimeout(tc *models.TestCase) (time.Duration, error) {
