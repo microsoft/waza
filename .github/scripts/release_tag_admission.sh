@@ -100,13 +100,15 @@ receipt_matches() {
   reason="Release Qualification run $id has no readiness receipt for $sha"
   [ -n "$name" ] || return 1
   gh run download "$id" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$receipts" || broken "cannot download $name"
+  recorded="$(jq -cs --arg repository "$GITHUB_REPOSITORY" --arg sha "$sha" --arg version "$version" '
+    if length != 1 or (.[0] | type) != "object" or (.[0] | has("tracker") | not) then error("receipt") else .[0] end
+    | if .kind == "waza.release-readiness" and .schema_version == "1.0" and .repository == $repository
+      and .source_sha == $sha and .version == $version then [.tracker] else [] end' "$receipts/release-readiness.json")" ||
+    broken "cannot read $name"
   reason="$name does not record $GITHUB_REPOSITORY $version at $sha"
-  recorded="$(jq -c --arg repository "$GITHUB_REPOSITORY" --arg sha "$sha" --arg version "$version" '
-    select(.kind == "waza.release-readiness" and .schema_version == "1.0" and .repository == $repository
-      and .source_sha == $sha and .version == $version) | .tracker' "$receipts/release-readiness.json")" || return 1
-  [ -n "$recorded" ] || return 1
+  [ "$recorded" != "[]" ] || return 1
   reason="release tracker #$number changed after $name recorded it"
-  jq -e --argjson current "$current" '. == $current' <<<"$recorded" >/dev/null
+  jq -e --argjson current "$current" '.[0] == $current' <<<"$recorded" >/dev/null
 }
 
 receipts="$(mktemp -d)"

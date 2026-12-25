@@ -379,8 +379,8 @@ is re-approved: the planner removes `release:ready`, and re-approval records a
 scope, verified entries and approval event that differ from the receipt. To
 recover, approve the tracker, then dispatch a new candidate run or re-run the
 qualification run, whose newest attempt records a fresh receipt, and re-run the
-failed jobs of the **Release** run. A failed tracker, artifact or receipt lookup
-fails closed (exit 2).
+failed jobs of the **Release** run. A failed tracker, artifact or receipt lookup,
+or a receipt that is not one JSON object with a tracker, fails closed (exit 2).
 
 ## What the Workflow Does
 

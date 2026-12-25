@@ -309,6 +309,10 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			stderr: broken + "cannot read the artifacts of Release Qualification run 702"},
 		{name: "receipt download error", code: 2, stdout: qualified, calls: append(read, download(10)), fixtures: served(approved, map[string]string{artifacts: listing}),
 			stderr: broken + "cannot download " + receipt(10)},
+		{name: "unreadable receipt", code: 2, stdout: qualified, calls: append(read, download(10)), stderr: broken + "cannot read " + receipt(10),
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null")[:40]})},
+		{name: "receipt with two values", code: 2, stdout: qualified, calls: append(read, download(10)), stderr: broken + "cannot read " + receipt(10),
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null") + readinessReceipt(sha, "0.43.0", trackerApproved)})},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, test.fixtures)
