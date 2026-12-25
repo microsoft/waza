@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "9cf93e8fd50c406e122b06b61a728a297ee594bc86481959b8ca2072bac33eb6"
-	usageError13TaxonomySHA256 = "98321cad337ed0ea8a39c09f88fd0aa07715651d6dec383717addbe6afbaaaea"
-	usageError15ManifestSHA256 = "249c712333dd3643890c0a99958fcb425a0fe0799230233dfbcd58d21be53824"
+	usageError15SchemaSHA256   = "4dbea74f1a91ae0f3dc0c9f2c4ef0c02589be9cb831f9ff77dce62e4a7a564aa"
+	usageError13TaxonomySHA256 = "a17ab27246e8b91d4afb372dc1db54f100bd859f2e9ee54d09c2a86cd11978c4"
+	usageError15ManifestSHA256 = "56d5f386808568d4b63f68541416a920e33b8a7d0c3b32751e5f461bbb03cd0c"
 )
 
 type taxonomy13 struct {
@@ -138,6 +138,20 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		"adversarial_copilot_start_failed":          {"external", copilot, "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
 		"adversarial_copilot_auth_failed":           {"external", copilot, "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
 		"adversarial_copilot_session_create_failed": {"external", copilot, "Retry later, and check the GitHub Copilot service status and your rate limits."},
+		"run_cwd_unavailable":                       {"user", "", "Run waza from an existing directory you can read."},
+		"check_invalid_options":                     {"user", "", "Use `--format text` or `--format json`."},
+		"check_cwd_unavailable":                     {"user", "", "Run waza from an existing directory you can read."},
+		"check_skill_not_found":                     {"user", "", "Pass a directory that contains SKILL.md, or a skill name listed by `waza check` with no argument."},
+		"check_skill_invalid":                       {"user", "", "Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter."},
+		"check_input_unreadable":                    {"user", "", "Check the read permissions of SKILL.md and its eval files."},
+		"check_output_write_failed":                 {"user", "", "Check that the output pipe or redirect target is still open and writable."},
+		"coverage_invalid_options":                  {"user", "", "Use `--format text`, `markdown` or `json`."},
+		"coverage_cwd_unavailable":                  {"user", "", "Run waza from an existing directory you can read."},
+		"coverage_root_invalid":                     {"user", "", "Pass a directory path, or run from the project root."},
+		"coverage_config_invalid":                   {"user", "", "Fix the `.waza.yaml` errors shown above."},
+		"coverage_no_skills":                        {"user", "", "Run from the project root, or pass `--path` with the directory that holds your skills."},
+		"coverage_input_unreadable":                 {"user", "", "Check the read permissions of the skill and eval directories."},
+		"coverage_output_write_failed":              {"user", "", "Check that the output pipe or redirect target is still open and writable."},
 	}
 	got := map[string][3]string{}
 	for _, f := range taxonomy.Faults {
