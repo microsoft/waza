@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 13 codes for failures after `waza check` and `waza
   coverage` start, and `run_cwd_unavailable` for `waza run`. No CLI sends these
   codes yet (#1634).
+- Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
+  CLI sends these codes yet (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
