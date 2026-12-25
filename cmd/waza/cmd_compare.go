@@ -147,7 +147,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 
 	for _, o := range outcomes {
 		report.Models = append(report.Models, o.Setup.ModelID)
-		report.AggScores = append(report.AggScores, o.Digest.AggregateScore)
+		report.AggScores = append(report.AggScores, o.Digest.EffectiveScore())
 		report.SuccessRates = append(report.SuccessRates, o.Digest.SuccessRate)
 		report.TotalTests = append(report.TotalTests, o.Digest.TotalTests)
 		report.DurationsMs = append(report.DurationsMs, o.Digest.DurationMs)
@@ -199,7 +199,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 					status = t.Status
 					availability = availabilityStatsMissing
 					if t.Stats != nil {
-						avg, rate := t.Stats.AvgScore, t.Stats.PassRate
+						avg, rate := t.Stats.EffectiveScore(), t.Stats.PassRate
 						score, passRate = &avg, &rate
 						availability = availabilityObserved
 					}
