@@ -1121,26 +1121,35 @@ test('release readiness counts only currently verified closing PRs merged into t
       assert(tracker.labels.some(l => l.name === 'release:ready'), 'carry unchanged verification');
       // A refreshed verification keeps readiness, but under a new approval granted after the new markers,
       // even when another actor re-grants release:ready before the planner rewrites them.
-      for (const [at, regrant] of [['2026-12-10T12:00:00Z', false], ['2026-12-10T13:00:00Z', true]]) {
+      const readyCount = () => tracker.labels.filter(l => l.name === 'release:ready').length;
+      const sweep = async regrant => {
         const before = f.writes.length;
         const update = f.github.rest.issues.update;
         f.github.rest.issues.update = async data => {
           if (regrant && data.issue_number === tracker.number) tracker.labels.push({ name: 'release:ready' });
           return update(data);
         };
-        f.issues.find(item => item.number === 43).updated_at = at;
-        await planRelease(f.github, run, plan, true);
-        f.github.rest.issues.update = update;
-        const rebound = f.writes.slice(before).filter(([, data]) => data.issue_number === tracker.number)
+        try {
+          await planRelease(f.github, run, plan, true);
+        } finally {
+          f.github.rest.issues.update = update;
+        }
+        return f.writes.slice(before).filter(([, data]) => data.issue_number === tracker.number)
           .map(([verb, data]) => verb === 'update' ? verb : `${verb}:${data.name ?? data.labels}`);
-        assert.deepEqual(rebound, ['remove:release:ready', 'update', ...(regrant ? ['remove:release:ready'] : []),
+      };
+      for (const [at, regrant] of [['2026-12-10T12:00:00Z', false], ['2026-12-10T13:00:00Z', true]]) {
+        f.issues.find(item => item.number === 43).updated_at = at;
+        assert.deepEqual(await sweep(regrant), ['remove:release:ready', 'update', ...(regrant ? ['remove:release:ready'] : []),
           'add:release:ready'], `${name} ${at}`);
-        assert(tracker.body.includes(`43@${at}`) && tracker.labels.filter(l => l.name === 'release:ready').length === 1, name);
+        assert(tracker.body.includes(`43@${at}`) && readyCount() === 1, name);
       }
       landed.updated_at = '2026-12-10T01:00:00Z';
       await planRelease(f.github, focus, fullPlan([keep(43)]), true);
       assert(tracker.body.includes('Implementation (1/2 ready)'), 'do not carry stale verification');
       assert(!tracker.labels.some(l => l.name === 'release:ready'));
+      // Readiness regained on new markers also needs a grant made after them.
+      assert.deepEqual(await sweep(true), ['update', 'remove:release:ready', 'add:release:ready'], name);
+      assert(tracker.body.includes('42@2026-12-10T01:00:00Z') && readyCount() === 1, name);
     }
   }
 });

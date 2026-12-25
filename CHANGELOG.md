@@ -141,10 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The release planner removes `release:ready` from a release tracker before
   changing its scope or verified markers, and adds it back only after them when
-  the tracker is still ready. It also removes a `release:ready` that another
-  actor re-added while the markers changed, so after a successful run the
-  approval event follows the markers it approves. A failed removal leaves the
-  approved markers unchanged, and a later failure leaves no planner approval
+  the tracker is still ready. After writing new markers it also removes a
+  `release:ready` that another actor added while they changed, so when the run
+  succeeds the approval event follows the new markers. A failed first removal
+  leaves the approved markers unchanged; after a later failure, re-approve the
+  tracker before qualifying
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 - Editing the title or body of a PR that opened with a label no longer turns
   its required checks red. The metadata carry-forward now leaves out a tied
