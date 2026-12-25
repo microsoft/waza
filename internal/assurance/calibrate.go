@@ -401,6 +401,7 @@ func calibrationLocalRubric(name string) bool {
 // explicitly null golden field into the same nil slice as an absent field.
 // Presence, including an inherited YAML merge field, is inadmissible here.
 func calibrationRubricGoldensPresent(data []byte) (bool, error) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if !bytes.HasPrefix(trimmed, []byte("---")) {
 		return false, errors.New("assurance: rubric frontmatter unavailable")

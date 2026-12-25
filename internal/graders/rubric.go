@@ -94,6 +94,7 @@ func ParseRubric(data []byte) (*Rubric, error) {
 }
 
 func splitRubricFrontmatter(data []byte) (body, frontmatter []byte, err error) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if !bytes.HasPrefix(trimmed, []byte("---")) {
 		return nil, nil, errors.New("rubric must start with --- frontmatter")

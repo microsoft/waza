@@ -1155,6 +1155,28 @@ func TestCalibrateGoldenPresenceReaderIsFrontmatterBounded(t *testing.T) {
 	}
 }
 
+func TestCalibrationRubricGoldensPresent_UTF8BOM(t *testing.T) {
+	t.Run("without goldens", func(t *testing.T) {
+		present, err := calibrationRubricGoldensPresent([]byte("\xef\xbb\xbf" + calibrationTestRubric))
+		require.NoError(t, err)
+		require.False(t, present)
+	})
+
+	t.Run("with goldens", func(t *testing.T) {
+		withGoldens := strings.Replace(calibrationTestRubric, "description: Synthetic test rubric.\n", "description: Synthetic test rubric.\ngoldens: []\n", 1)
+		present, err := calibrationRubricGoldensPresent([]byte("\xef\xbb\xbf" + withGoldens))
+		require.NoError(t, err)
+		require.True(t, present)
+	})
+
+	t.Run("CRLF", func(t *testing.T) {
+		crlf := strings.ReplaceAll(calibrationTestRubric, "\n", "\r\n")
+		present, err := calibrationRubricGoldensPresent([]byte("\xef\xbb\xbf" + crlf))
+		require.NoError(t, err)
+		require.False(t, present)
+	})
+}
+
 func calibrationTwoJudgesFixture(t *testing.T, variation string, separateDomains, separateTasks bool) (CalibrateRequest, *calibrationHarness) {
 	t.Helper()
 	request, document, root, harness := calibrationFixture(t)
