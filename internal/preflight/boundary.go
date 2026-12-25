@@ -9,7 +9,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 )
 
-func inspectBoundaryPolicy(r *Report, task *models.TestCase, spec *models.EvalSpec, source string, paths []string) {
+func inspectBoundaryPolicy(r *Report, task *models.TestCase, spec *models.EvalSpec, source, evalDir string, paths []string) {
 	for _, requirement := range task.Requirements {
 		if requirement.Category == "boundary" {
 			r.add("boundary.post_run", Unresolved, source, task.TestID, requirement.ID,
@@ -27,7 +27,7 @@ func inspectBoundaryPolicy(r *Report, task *models.TestCase, spec *models.EvalSp
 		r.Complete = false
 		return
 	}
-	agentPath, frontmatter, err := execution.ResolveAgentDefinitionOffline(append([]string{cwd}, paths...), spec.SkillName)
+	agentPath, frontmatter, err := execution.ResolveAgentDefinitionOffline(execution.TargetDefinitionDirs(cwd, paths, evalDir), spec.SkillName)
 	if err != nil {
 		r.untrackedPaths = true
 		message := fmt.Sprintf("Selected agent definition cannot be read or parsed: %v", err)

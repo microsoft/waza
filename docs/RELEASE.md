@@ -155,13 +155,37 @@ execution, or repeat the retained twelve-product/six-package acceptance.
 
 Before creating a version tag, dispatch **Release Qualification** from the
 reviewed `main` commit and provide that exact full commit SHA. The workflow
-rechecks that the selected commit is still the current `main` head, runs the
+admits the candidate with `.github/scripts/release_candidate_check.sh`, runs the
 release validation, builds the release binaries and runner image, generates and
 verifies the image inventory, creates GitHub artifact attestations, verifies
 them offline, and uploads the evidence and workflow-linked assurance package
 only to that workflow run. This candidate path has read-only repository
 permissions plus attestation permissions; it creates no version tag, GitHub
 Release assets, or public registry image.
+
+The candidate must be the dispatched commit and one of the following:
+
+- `main`'s head (`rule=main-head`);
+- the release-metadata commit after `main` has moved on (`rule=metadata-commit`):
+  a commit on `main`'s first-parent history that is the newest first-parent
+  commit to change `version.txt`, while `main` still has the same `version.txt`.
+
+An unrelated merge that lands after the release metadata therefore does not
+require a new candidate, but newer release metadata does. Qualification
+validates the dispatched ref's commit, so once `main` has moved on, pin the
+metadata commit on a candidate branch and dispatch from it:
+
+```bash
+# While the metadata commit is main's head:
+gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=<sha>
+# After main has moved on:
+git push origin <sha>:refs/heads/release-candidate/vX.Y.Z
+gh workflow run release-qualification.yml --repo microsoft/waza \
+  --ref release-candidate/vX.Y.Z -f candidate_sha=<sha>
+```
+
+No workflow runs on a push to `release-candidate/*`. Delete the branch once the
+release is tagged.
 
 Qualification's `extension-dry-run` job also runs `.github/scripts/extension_prepare.sh`,
 the entry point `release.yml` uses, on the exact source without publishing. It
@@ -256,10 +280,11 @@ Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
 successful candidate qualification for the exact release commit first. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
-repairs the tagged metadata. Create the tag on the reviewed commit, not a moving default:
+repairs the tagged metadata. Create the tag on the qualified commit by its full
+SHA, not on local `HEAD`, which may be a newer `main` commit:
 
 ```bash
-git tag vX.Y.Z
+git tag vX.Y.Z <sha>
 git push origin vX.Y.Z
 ```
 

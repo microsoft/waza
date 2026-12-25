@@ -25,6 +25,8 @@ You don't need to declare a `tool_constraint` grader in `eval.yaml` — it's add
 waza run examples/custom-agent/eval.yaml --context-dir examples/custom-agent/fixtures -v
 ```
 
+The agent definition is found next to `eval.yaml`, so the `tools:` policy applies from any launch directory.
+
 ## Expected graders per task
 
 Each task is scored by three graders:
