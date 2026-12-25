@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -97,4 +98,38 @@ func TestNewEvalCommandFailuresAreClassified(t *testing.T) {
 		require.Error(t, err, name)
 		assert.Equal(t, tc.want, code, "%s: %v", name, err)
 	}
+}
+
+// A lookup failure other than absence, such as a symlink loop, must not tell
+// the user to create a SKILL.md that already exists.
+func TestNewEvalSkillLookupKeepsNonAbsenceFailuresUnclassified(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.MkdirAll(filepath.Join("skills", "loop"), 0o755))
+	if err := os.Symlink("SKILL.md", filepath.Join("skills", "loop", "SKILL.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_, err := lookupSkillCandidates("loop")
+	require.Error(t, err)
+	assert.Equal(t, usagetelemetry.NoErrorCode, classifyNewEvalError(err), "%v", err)
+
+	_, err = lookupSkillCandidates("absent")
+	assert.Equal(t, usagetelemetry.ErrorNewEvalSkillUnavailable, classifyNewEvalError(err), "%v", err)
+}
+
+// A failed directory-handle close during output admission is cleanup, not
+// the user's output problem, even when it is the only failure.
+func TestNewEvalScenarioDirectoryCloseFailureStaysUnclassified(t *testing.T) {
+	t.Chdir(t.TempDir())
+	original := scenarioHandleClose
+	t.Cleanup(func() { scenarioHandleClose = original })
+	scenarioHandleClose = func(handle io.Closer) error {
+		return errors.Join(handle.Close(), &fs.PathError{Op: "close", Path: "scaffold", Err: fs.ErrClosed})
+	}
+	root := newRootCommand()
+	root.SetOut(&bytes.Buffer{})
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"new", "eval", "inventory", "--scenario"})
+	err := root.Execute()
+	require.ErrorContains(t, err, "close scaffold")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("new eval", err, true), "%v", err)
 }

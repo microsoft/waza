@@ -80,6 +80,8 @@ func scaffoldOutputNode(err error) (usagetelemetry.ErrorCode, bool) {
 	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifyErrorTree.
 	case *scaffoldExistsError:
 		return usagetelemetry.ErrorNewEvalOutputExists, true
+	case *scaffoldParentKindError:
+		return usagetelemetry.ErrorNewEvalOutputWriteFailed, true
 	case *fs.PathError:
 		if errors.Is(node, fs.ErrExist) {
 			return usagetelemetry.ErrorNewEvalOutputExists, true

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -114,15 +116,29 @@ func resolveSkillMDPath(skillName string) (string, error) {
 		}
 	}
 
+	return lookupSkillCandidates(skillName)
+}
+
+// lookupSkillCandidates reports a missing skill only when every candidate is
+// absent; any other lookup failure, such as a symlink loop, stays unclassified.
+func lookupSkillCandidates(skillName string) (string, error) {
 	candidates := []string{
 		filepath.Join("skills", skillName, "SKILL.md"),
 		filepath.Join(skillName, "SKILL.md"),
 	}
 
+	var lookupErrs []error
 	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
+		_, err := os.Stat(candidate)
+		if err == nil {
 			return candidate, nil
 		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			lookupErrs = append(lookupErrs, err)
+		}
+	}
+	if len(lookupErrs) > 0 {
+		return "", fmt.Errorf("looking up SKILL.md for %q: %w", skillName, errors.Join(lookupErrs...))
 	}
 	return "", &newEvalSkillLookupError{err: fmt.Errorf("SKILL.md not found for %q (looked in skills/%s/SKILL.md and %s/SKILL.md)", skillName, skillName, skillName)}
 }
