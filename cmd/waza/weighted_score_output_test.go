@@ -94,4 +94,30 @@ func TestWeightedScoreReportingAcrossConsolePRAndCompare(t *testing.T) {
 	require.NotNil(t, report.TaskDeltas[0].Scores[1])
 	require.InDelta(t, 0.75, *report.TaskDeltas[0].Scores[0], 1e-9)
 	require.InDelta(t, 0.90, *report.TaskDeltas[0].Scores[1], 1e-9)
+
+	// Flaky task summary uses weighted EffectiveScore alongside weighted CI.
+	outcomeA.TestOutcomes[0].Stats.Flaky = true
+	outcomeA.TestOutcomes[0].Stats.FlakinessPercent = 50.0
+	outcomeA.TestOutcomes[0].Stats.StdDevScore = 0.10
+	outcomeA.TestOutcomes[0].Stats.CI95Lo = 0.65
+	outcomeA.TestOutcomes[0].Stats.CI95Hi = 0.85
+	var flakyOut bytes.Buffer
+	require.NoError(t, printSummary(&flakyOut, outcomeA))
+	require.Contains(t, flakyOut.String(), "score=0.75±0.10  CI95=[0.65, 0.85]")
+
+	// Comparing a legacy artifact (no weighted_score) with a current artifact keeps
+	// both sides on the same unweighted metric so deltas never mix metrics.
+	legacyRaw := []byte(`{"eval_id":"e1","skill":"s","eval_name":"n","timestamp":"2026-01-01T00:00:00Z","config":{"trials_per_task":1,"timeout_seconds":10,"executor":"mock","model":"legacy"},"summary":{"total_tests":1,"succeeded":0,"failed":1,"aggregate_score":0.50},"tasks":[{"id":"weighted","name":"Weighted task","status":"failed","runs":[],"stats":{"avg_score":0.50,"pass_rate":0}}]}`)
+	currentRaw := []byte(`{"eval_id":"e2","skill":"s","eval_name":"n","timestamp":"2026-01-01T00:00:00Z","config":{"trials_per_task":1,"timeout_seconds":10,"executor":"mock","model":"current"},"summary":{"total_tests":1,"succeeded":0,"failed":1,"aggregate_score":0.50,"weighted_score":0.75},"tasks":[{"id":"weighted","name":"Weighted task","status":"failed","runs":[],"stats":{"avg_score":0.50,"avg_weighted_score":0.75,"pass_rate":0}}]}`)
+	legacyOutcome, err := models.ParseEvaluationOutcome(legacyRaw, "legacy.json")
+	require.NoError(t, err)
+	currentOutcome, err := models.ParseEvaluationOutcome(currentRaw, "current.json")
+	require.NoError(t, err)
+
+	mixed := buildComparisonReport([]string{"legacy.json", "current.json"}, []*models.EvaluationOutcome{legacyOutcome, currentOutcome})
+	require.Equal(t, []float64{0.50, 0.50}, mixed.AggScores)
+	require.InDelta(t, 0.0, mixed.AggScoreDelta, 1e-9)
+	require.InDelta(t, 0.50, *mixed.TaskDeltas[0].Scores[0], 1e-9)
+	require.InDelta(t, 0.50, *mixed.TaskDeltas[0].Scores[1], 1e-9)
+	require.InDelta(t, 0.0, *mixed.TaskDeltas[0].ScoreDelta, 1e-9)
 }
