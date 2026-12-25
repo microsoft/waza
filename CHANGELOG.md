@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 13 codes for failures after `waza check` and `waza
   coverage` start, and `run_cwd_unavailable` for `waza run`. No CLI sends these
   codes yet (#1634).
+- Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
+  CLI sends these codes yet (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -108,6 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   match the tag's commit, and no `release.yml` push run for that commit to be
   active
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Candidate Release Qualification uploads a readiness receipt that records the
+  `Release vX.Y.Z` tracker's scope, verified members, `release:ready` state and
+  approval event for the candidate commit. No unique tracker or marker is
+  recorded as `null`. An API error, or a tracker number or approval event ID
+  that is not a positive integer, fails the run
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Changed
 
