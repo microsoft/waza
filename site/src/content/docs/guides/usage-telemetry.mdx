@@ -285,6 +285,8 @@ in the taxonomy's `faults` list; neither is an event field.
 | `assure_calibrate_output_unsupported`, `compare_policy_with_result_files` | `input` | `user` | `assure calibrate --output` where the file cannot be replaced atomically, and `compare` result files given with policy, collection or assessment flags; `outcome: setup_error` |
 | `new_eval_*` (5 codes) | `input`, `execute` | `user` | `waza new eval` options, SKILL.md lookup or frontmatter, an existing eval directory and scaffold writes |
 | `grade_*` (13 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza grade` spec, task, mode, workspace, results and evidence inputs, and the evidence judge's typed Copilot provider, start, session-create and send failures |
+| `quality_*` (8 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza quality` options and SKILL.md lookup or frontmatter, the judge's typed Copilot failures, and an unusable judge response |
+| `adversarial_*` (9 codes) | `input`, `initialize`, `execute` | `user`, `external` | `waza adversarial` options, spec, skill and output writes, and forwarded typed Copilot failures |
 
 It is the 1.4 command shape with `taxonomy_version: "1.3"`, and each code
 is tied to its command, outcome and stage. The `cli_*` codes are valid for any

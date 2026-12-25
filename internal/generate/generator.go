@@ -2,6 +2,7 @@ package generate
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,6 +15,19 @@ type SkillFrontmatter struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
 }
+
+// ErrInvalidFrontmatter matches a ParseSkillMD failure caused by the file's
+// frontmatter, as opposed to an open or read failure.
+var ErrInvalidFrontmatter = errors.New("invalid SKILL.md frontmatter")
+
+// frontmatterError marks a frontmatter failure without changing its text.
+type frontmatterError struct{ err error }
+
+func (e *frontmatterError) Error() string        { return e.err.Error() }
+func (e *frontmatterError) Unwrap() error        { return e.err }
+func (e *frontmatterError) Is(target error) bool { return target == ErrInvalidFrontmatter }
+
+func invalidFrontmatter(err error) error { return &frontmatterError{err: err} }
 
 // ParseSkillMD reads a SKILL.md file and extracts the YAML frontmatter.
 func ParseSkillMD(path string) (fm *SkillFrontmatter, err error) {
@@ -35,10 +49,10 @@ func ParseSkillMD(path string) (fm *SkillFrontmatter, err error) {
 		if err := scanner.Err(); err != nil {
 			return nil, fmt.Errorf("reading skill file: %w", err)
 		}
-		return nil, fmt.Errorf("skill file is empty")
+		return nil, invalidFrontmatter(errors.New("skill file is empty"))
 	}
 	if strings.TrimSpace(scanner.Text()) != "---" {
-		return nil, fmt.Errorf("skill file missing YAML frontmatter delimiter (---)")
+		return nil, invalidFrontmatter(errors.New("skill file missing YAML frontmatter delimiter (---)"))
 	}
 
 	// Collect lines until closing "---"
@@ -56,7 +70,7 @@ func ParseSkillMD(path string) (fm *SkillFrontmatter, err error) {
 		return nil, fmt.Errorf("reading skill file: %w", err)
 	}
 	if !found {
-		return nil, fmt.Errorf("skill file missing closing frontmatter delimiter (---)")
+		return nil, invalidFrontmatter(errors.New("skill file missing closing frontmatter delimiter (---)"))
 	}
 
 	raw := strings.Join(lines, "\n")
@@ -67,15 +81,15 @@ func ParseSkillMD(path string) (fm *SkillFrontmatter, err error) {
 	// other tools) without causing errors in Waza.
 	decoder := yaml.NewDecoder(strings.NewReader(raw))
 	if err := decoder.Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("parsing frontmatter YAML: %w", err)
+		return nil, invalidFrontmatter(fmt.Errorf("parsing frontmatter YAML: %w", err))
 	}
 
 	if parsed.Name == "" {
-		return nil, fmt.Errorf("skill frontmatter missing required 'name' field")
+		return nil, invalidFrontmatter(errors.New("skill frontmatter missing required 'name' field"))
 	}
 
 	if err := sanitizeSkillName(parsed.Name); err != nil {
-		return nil, err
+		return nil, invalidFrontmatter(err)
 	}
 
 	return &parsed, nil
