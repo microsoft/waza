@@ -627,7 +627,7 @@ func inspectTask(r *Report, task *models.TestCase, spec *models.EvalSpec, source
 	for _, path := range paths {
 		checkDirectory(r, path, source, task.TestID, "skill.directory")
 	}
-	inspectBoundaryPolicy(r, task, spec, source, paths)
+	inspectBoundaryPolicy(r, task, spec, source, base, paths)
 	for _, repo := range task.Stimulus.Repos {
 		path := repo.Source
 		checkDirectory(r, path, source, task.TestID, "repository.source")

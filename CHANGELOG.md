@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
   no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
   CLI sends these codes yet (#1633, #1636).
+- Taxonomy 1.3 adds 5 `new_eval_*` codes for failures after `waza new eval`
+  starts, with `outcome: runtime_error` (#1635), and `run_discovery_incomplete`
+  for a `waza run --discover --strict` run that rejects only some skills;
+  `run_discovery_empty` now covers discovery that finds no eval (#1636). No CLI
+  sends these codes yet. A test checks that every code source names declared
+  identifiers, allowlisted external symbols such as Cobra's flag validators, or
+  a code listed as pending (#1256).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -101,8 +108,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records, runs its release scripts from the workflow commit, and binds the
   registry-sync handoff to that source. A tag push behaves as before
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification also admits the release-metadata commit after `main`
+  moves on: a commit on `main`'s first-parent history that last changed
+  `version.txt`, while `main` keeps that version. It is dispatched from a
+  pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
+  races candidate qualification
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
+  apply from any launch directory: the eval file's directory is searched after
+  the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- `trigger_skill_routing` checks the session's skill directories, including the
+  working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
@@ -123,9 +141,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1645](https://github.com/microsoft/waza/issues/1645)).
 - `waza coverage --format` rejects an unsupported format before scanning
   ([#1647](https://github.com/microsoft/waza/issues/1647)).
-- `waza run`, `waza results list` and `waza results compare` now report an
-  invalid `.waza.yaml` with exit code 2 instead of silently falling back to
-  defaults. A missing file still uses defaults (#1666).
+- `waza run`, `waza results list`, `waza results compare`, `waza check`,
+  `waza init`, and `waza quality` without `--model` now report an invalid
+  `.waza.yaml` with exit code 2 instead of silently falling back to
+  defaults. `waza adversarial` without `--model` reports it with its
+  configuration exit code 3, because its exit 2 means an unsafe outcome.
+  `waza init` leaves the file and directory unchanged. `waza registry
+  search` already failed and now names the line and key. A missing file
+  still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
