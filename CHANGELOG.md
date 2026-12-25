@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discovery, a workspace with no eval and denied or missing result locations
   from typed errors, but emission stays off until the collector stores schema
   1.5 (#1636).
+- `waza new eval` failures now print a setup-problem line with a fix hint
+  instead of calling them possible waza bugs: an invalid eval name or
+  `--template` without `--scenario`, a missing skill, invalid SKILL.md
+  frontmatter, an existing eval file, and a scaffold file that cannot be
+  written. A failed close or rollback stays unclassified. Error text and exit
+  codes are unchanged (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
