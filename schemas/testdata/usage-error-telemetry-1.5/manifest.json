@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "0901e5834beefb2deb9c37799b260338758f55a298e685ae99b4ab3e191e0510"
+      "sha256": "ba6f77df1533bacdf310594aab8ae9d25d0e6559bf88324b6865338dea60f3dc"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "033dd51a9a5e9ef6d97451b0403ae5c432c6e8bcf5243f11c19fcb7614f69cdb"
+      "sha256": "ca05013b2bf81655cfc2055ea431090ce65addb637419bf411a4ede109061ccf"
     }
   ],
   "fixtures": [
@@ -468,6 +468,81 @@
       "path": "invalid-mismatch-spec-tasks-missing.json",
       "expected": "invalid",
       "sha256": "b5738e5ea3ed9ab42f2dd9ef62263de35d626a16444c8eb3c4950b7aea39de42"
+    },
+    {
+      "path": "invalid-mismatch-tokens-compare-not-git.json",
+      "expected": "invalid",
+      "sha256": "7f77f6be13f5581fd8d4ef10dbf52407a570313d3677a90f98c2b997130cc20c"
+    },
+    {
+      "path": "invalid-mismatch-tokens-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "be6b512e2e4c41e7d30fd859857d89d6a221100f6195d2b5f28786cfb4572af9"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-auth-failed.json",
+      "expected": "invalid",
+      "sha256": "20297c0c2f34d0dd108ad922c456009b761867ab04436518837a03100d914d5a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-provider-failed.json",
+      "expected": "invalid",
+      "sha256": "e6e29b10a7a19deb5c7a525362eec0bf504db98b67a35ef5bad13f5c68c9f91a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-session-create-failed.json",
+      "expected": "invalid",
+      "sha256": "d3f76d651a3f85f2acf7f7d614a143b3c3ea16289f467e7bc3b1c878be0c9283"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-start-failed.json",
+      "expected": "invalid",
+      "sha256": "c8e6a99a086294a156efb9aee79babe6c1023653e1ecdd025b7f7caf6c308352"
+    },
+    {
+      "path": "invalid-mismatch-tokens-cwd-unavailable.json",
+      "expected": "invalid",
+      "sha256": "06ec37a0db001aa2e67e2c0580f415b51c244abddec51bc5c0d9d904bec3e0c9"
+    },
+    {
+      "path": "invalid-mismatch-tokens-git-ref-invalid.json",
+      "expected": "invalid",
+      "sha256": "a275e538fc55729fca112fd4b3f5f13c53db9835916e576ff661697701e9b1e2"
+    },
+    {
+      "path": "invalid-mismatch-tokens-git-unavailable.json",
+      "expected": "invalid",
+      "sha256": "43ffba401ba2bc5d723e19edf2a9e98171af4c99bbcbcf8757538a12631f3f8a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-input-unreadable.json",
+      "expected": "invalid",
+      "sha256": "b6d50983781b02756afc2741fe58b4936cf7f1a921877e5ee33e72b6d03e8b40"
+    },
+    {
+      "path": "invalid-mismatch-tokens-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "41b0718854daa0106f83419ee2327fcca8f291c07185e74901d710da0755db28"
+    },
+    {
+      "path": "invalid-mismatch-tokens-limits-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "6c7c823cd772438543b6b6f7640f6e63d09334e5a9e866e8a5665921a1df90ce"
+    },
+    {
+      "path": "invalid-mismatch-tokens-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "38bfa08f252a5d48c2de24d831d37856933f7877467dd0f60c2f89cb0f4ea56c"
+    },
+    {
+      "path": "invalid-mismatch-tokens-path-not-found.json",
+      "expected": "invalid",
+      "sha256": "73fbbbfc57af79d68431a03cc93d64df5d887b3a42996d272d0aed447b31213a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-skill-not-found.json",
+      "expected": "invalid",
+      "sha256": "89db7abc75bc5cc2ef1a70a9fba0521dd6e7029507f2f78fa1eed03bbb00048a"
     },
     {
       "path": "invalid-missing-installation-id.json",
@@ -933,6 +1008,81 @@
       "path": "valid-spec-tasks-missing.json",
       "expected": "valid",
       "sha256": "ca15bc755284f8f408183dffb553eb48910c897d344ffe373abb1fa1c2737de1"
+    },
+    {
+      "path": "valid-tokens-compare-not-git.json",
+      "expected": "valid",
+      "sha256": "06b12a2ee279f7eee19c337d87e731eae0b5ab47733be9ff85e7116406dfb880"
+    },
+    {
+      "path": "valid-tokens-config-invalid.json",
+      "expected": "valid",
+      "sha256": "653a6eb139c10ecb2d797250d37162db918fe171cb3883ae6f2d817f6422d698"
+    },
+    {
+      "path": "valid-tokens-copilot-auth-failed.json",
+      "expected": "valid",
+      "sha256": "319063b08dbe3e5d6b8fcbf36767bd6b71d3e79960629b2b1c30dae9a2bdc261"
+    },
+    {
+      "path": "valid-tokens-copilot-provider-failed.json",
+      "expected": "valid",
+      "sha256": "085e5cc0e3405f09186f49f69116163b7ebdf4bcb584ecf7842e04f77bc97301"
+    },
+    {
+      "path": "valid-tokens-copilot-session-create-failed.json",
+      "expected": "valid",
+      "sha256": "c513cea74de3866fa2f4f84c2fd106c712f9312c4f7e739cf7206bf03956c7af"
+    },
+    {
+      "path": "valid-tokens-copilot-start-failed.json",
+      "expected": "valid",
+      "sha256": "3dd859370b12304225cd9e6e66bf254de51644400f60681244e2bbb222dbb6a7"
+    },
+    {
+      "path": "valid-tokens-cwd-unavailable.json",
+      "expected": "valid",
+      "sha256": "392c87a67eeb189a5e26f52b24a0c5d2acbed648ef4894617a5d4dfd3e4fce5b"
+    },
+    {
+      "path": "valid-tokens-git-ref-invalid.json",
+      "expected": "valid",
+      "sha256": "ca5ef6c37bdbe42735ab7eb941d5382b3e24fed67490da57258844d4123508bf"
+    },
+    {
+      "path": "valid-tokens-git-unavailable.json",
+      "expected": "valid",
+      "sha256": "22dd3f493102bd96f52e7dd3bbf6dc6e4115ff1112ae58c53316e3bfeba186c6"
+    },
+    {
+      "path": "valid-tokens-input-unreadable.json",
+      "expected": "valid",
+      "sha256": "f557835c7f9e611010291a184c54c3b1c07fb2ea7107aac1d969632420970913"
+    },
+    {
+      "path": "valid-tokens-invalid-options.json",
+      "expected": "valid",
+      "sha256": "f99ed1ca4133b2fd765530674903d703e28b08642dd2b3b6f98759d2ab2dcc8d"
+    },
+    {
+      "path": "valid-tokens-limits-config-invalid.json",
+      "expected": "valid",
+      "sha256": "610b3e52f8087f2443ba068e285f504a81a6875185ee1806f161ff46ea338e57"
+    },
+    {
+      "path": "valid-tokens-output-write-failed.json",
+      "expected": "valid",
+      "sha256": "16af379ecb19ec3dba11b9409fde8d7b35cca729f272595ba055493723a333c1"
+    },
+    {
+      "path": "valid-tokens-path-not-found.json",
+      "expected": "valid",
+      "sha256": "c6a1e996062115d7e3d2b25ec57e34d820166ddb7fef4949d06706d018db9299"
+    },
+    {
+      "path": "valid-tokens-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "641c122b41451bbe52f970984319b87f44ce464b084721ebd9a191d42d3eac3a"
     }
   ]
 }

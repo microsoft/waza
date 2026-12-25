@@ -69,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes yet (#1634).
 - Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
   CLI sends these codes yet (#1634).
+- Taxonomy 1.3 adds 15 codes for failures after the `waza tokens` subcommands
+  start; each code lists the subcommands that raise it. No CLI sends these
+  codes yet (#1634). Three are reserved until a CLI path raises them:
+  `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
+  `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
+  `tokens check`, `profile`, `suggest` and `compare`, not `tokens count`.
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -147,6 +153,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- The release planner removes `release:ready` from a release tracker before
+  changing its scope or verified markers, and adds it back only after them when
+  the tracker is still ready. After writing new markers it also removes a
+  `release:ready` that another actor added while they changed, so when the run
+  succeeds the approval event follows the new markers. A failed first removal
+  leaves the approved markers unchanged; after a later failure, re-approve the
+  tracker before qualifying
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 - Editing the title or body of a PR that opened with a label no longer turns
   its required checks red. The metadata carry-forward now leaves out a tied
   validation run that completed as cancelled; any other tie still fails
