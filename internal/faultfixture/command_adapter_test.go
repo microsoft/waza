@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/microsoft/waza/internal/faultsequence"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -213,17 +213,31 @@ func TestCommandAdapterCancellationAndNilDelivery(t *testing.T) {
 	})
 	t.Run("deadline during delay consumes step", func(t *testing.T) {
 		adapter := commandAdapterForTest(t, `{"args":[],"sequence":[{"stdout":"never","delay_ms":60000},{"stdout":"second"}]}`)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		var events []Transition
-		_, delivered, err := invokeCommandForTest(adapter, ctx, nil, func(_ int, step int, transition Transition) error {
-			require.Equal(t, 0, step)
-			events = append(events, transition)
-			return nil
+		var (
+			mu        sync.Mutex
+			steps     []int
+			events    []Transition
+			delivered bool
+			err       error
+		)
+		// Reserved is the first transition reported while the context is live.
+		testutil.DeadlineAfter(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(events) > 0
+		}, func(ctx context.Context) {
+			_, delivered, err = invokeCommandForTest(adapter, ctx, nil, func(_ int, step int, transition Transition) error {
+				mu.Lock()
+				defer mu.Unlock()
+				steps = append(steps, step)
+				events = append(events, transition)
+				return nil
+			})
 		})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.False(t, delivered)
 		require.Equal(t, []Transition{Reserved, Canceled}, events)
+		require.Equal(t, []int{0, 0}, steps)
 		got, delivered, err := invokeCommandForTest(adapter, context.Background(), nil, nil)
 		require.NoError(t, err)
 		require.True(t, delivered)

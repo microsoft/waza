@@ -80,8 +80,8 @@ jobs:
             # release-metadata commit after main moved on. The candidate rule
             # binds either ref's commit to main's first-parent history.
             test "$CANDIDATE_SHA" = "$EVENT_SHA"
-            git fetch --no-tags origin refs/heads/main
-            rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" origin/main)"
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" refs/remotes/origin/main)"
             echo "Candidate $CANDIDATE_SHA admitted by $rule"
             stage=candidate
             version="$(git show "$EVENT_SHA:version.txt")"

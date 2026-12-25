@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -370,6 +371,16 @@ func TestCacheKey_TriggerSkillRoutingChangesKey(t *testing.T) {
 	assert.NotEqual(t, withoutRouting, withRouting)
 }
 
+// #1688 salts only routing-enabled keys; all other key bytes stay unchanged.
+func TestWriteSkillRoutingFlagsSaltsOnlyRoutingKeys(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		var off, on bytes.Buffer
+		require.NoError(t, writeSkillRoutingFlags(&off, false, disabled))
+		require.Equal(t, fmt.Sprintf("false\x00%t\x00", disabled), off.String())
+		require.NoError(t, writeSkillRoutingFlags(&on, true, disabled))
+		require.Contains(t, on.String(), skillRoutingAvailabilityVersion)
+	}
+}
 func TestCacheKey_UserInputResponsesChangeKey(t *testing.T) {
 	spec := &models.EvalSpec{
 		SpecIdentity: models.SpecIdentity{Name: "test"},

@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends these codes yet. A test checks that every code source names declared
   identifiers, allowlisted external symbols such as Cobra's flag validators, or
   a code listed as pending (#1256).
+- Taxonomy 1.3 adds 13 codes for failures after `waza grade` starts, each tied
+  to its command with `outcome: runtime_error`. No CLI sends these codes yet
+  (#1635).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -114,13 +117,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
   races candidate qualification
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- A version tag push fails in `setup-version`, before any validation, unless
+  a successful `workflow_dispatch` Release Qualification run exists for exactly
+  the tag commit, which must still pass the candidate rule against `main` (so
+  newer release metadata supersedes it) and carry the tag's version in
+  `version.txt`. An Actions API error, or a run record it cannot read or
+  order, fails closed
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
 - A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
   apply from any launch directory: the eval file's directory is searched after
   the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
 - `trigger_skill_routing` checks the session's skill directories, including the
   working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
+- `trigger_skill_routing` no longer tells the model to invoke an agent-only target
+  through the skill tool; it requires a `SKILL.md` and invalidates cached results
+  for routing-enabled evals ([#1688](https://github.com/microsoft/waza/issues/1688)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
