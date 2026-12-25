@@ -105,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a successful `workflow_dispatch` Release Qualification run exists for exactly
   the tag commit, which must still pass the candidate rule against `main` (so
   newer release metadata supersedes it) and carry the tag's version in
-  `version.txt`. An Actions API error fails closed
+  `version.txt`. An Actions API error, or a run record it cannot read or
+  order, fails closed
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed

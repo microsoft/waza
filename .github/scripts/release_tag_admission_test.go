@@ -99,8 +99,9 @@ func TestReleaseTagAdmission(t *testing.T) {
 		qualificationRun(1105, 11, 1, other, "workflow_dispatch", "success", qualificationPath),
 		qualificationRun(1206, 12, 1, sha, "workflow_dispatch", "success", ".github/workflows/release.yml"),
 	}
-	incomplete := ok(808, 8, 1)
+	incomplete, unnumbered := ok(808, 8, 1), ok(909, 9, 1)
 	delete(incomplete, "html_url")
+	delete(unnumbered, "run_number")
 	query := runsQuery(sha)
 	const tag = "v0.44.0-beta.1"
 	unqualified := "::error::Tag " + tag + " refused: no successful candidate Release Qualification run exists for " + sha
@@ -121,8 +122,10 @@ func TestReleaseTagAdmission(t *testing.T) {
 			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
 		{name: "incomplete newest run", tag: tag, source: sha, queried: true, code: 2, runs: runsJSON(t, ok(501, 5, 1), incomplete),
 			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
+		{name: "unnumbered newest run", tag: tag, source: sha, queried: true, code: 2, runs: runsJSON(t, ok(501, 5, 1), unnumbered),
+			stderr: "::error::Cannot admit tag " + tag + ": cannot read Release Qualification runs for " + sha},
 		{name: "not on main first-parent history", tag: tag, source: side, code: 1,
-			stderr: "::error::Tag " + tag + " refused: " + side + " is not a release candidate on main: it is not on the first-parent history of origin/main (" + sha + ")"},
+			stderr: "::error::Tag " + tag + " refused: " + side + " is not a release candidate on main: it is not on the first-parent history of refs/remotes/origin/main (" + sha + ")"},
 		{name: "version mismatch", tag: "v0.44.0", source: sha, code: 1,
 			stderr: "::error::Tag v0.44.0 refused: version.txt at " + sha + " is not 0.44.0"},
 		{name: "abbreviated source", tag: tag, source: sha[:12], code: 2,
@@ -156,14 +159,15 @@ func TestReleaseTagAdmissionRequiresCurrentCandidate(t *testing.T) {
 	run := tagAdmissionStep(t)
 	repo := tagAdmissionRepo(t, "0.44.0")
 	sha := repo.commits["metadata"]
-	// A stale origin/main naming the qualified commit, with no fetch refspec
-	// configured to refresh it, must not admit the tag either.
+	// Neither a stale origin/main naming the qualified commit, with no fetch
+	// refspec configured to refresh it, nor a tag shadowing that name admits it.
 	publicationGit(t, repo.dir, "config", "--unset-all", "remote.origin.fetch")
 	publicationGit(t, repo.dir, "update-ref", "refs/remotes/origin/main", sha)
+	publicationGit(t, repo.dir, "tag", "origin/main", sha)
 	qualified := runsJSON(t, qualificationRun(702, 7, 1, sha, "workflow_dispatch", "success", qualificationPath))
 	code, stdout, stderr, calls := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, qualified)
 	if want := "::error::Tag v0.43.0 refused: " + sha + " is not a release candidate on main: " +
-		"its version.txt differs from origin/main's, so newer release metadata has landed"; code != 1 || stdout != "" || calls != "" || annotations(stderr) != want {
+		"its version.txt differs from refs/remotes/origin/main's, so newer release metadata has landed"; code != 1 || stdout != "" || calls != "" || annotations(stderr) != want {
 		t.Fatalf("superseded candidate: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
 	}
 	if err := os.Remove(filepath.Join(repo.dir, ".github", "scripts", "release_candidate_check.sh")); err != nil {
@@ -173,6 +177,18 @@ func TestReleaseTagAdmissionRequiresCurrentCandidate(t *testing.T) {
 	if prefix := "::error::Cannot admit tag v0.43.0: cannot check " + sha + " against main: "; code != 2 || stdout != "" || calls != "" ||
 		!strings.HasPrefix(annotations(stderr), prefix) || strings.Contains(annotations(stderr), "\n") {
 		t.Fatalf("missing candidate check: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
+	}
+}
+
+// An unrelated merge after the release metadata does not strand its tag.
+func TestReleaseTagAdmissionAdmitsMetadataCommit(t *testing.T) {
+	repo := tagAdmissionRepo(t, "")
+	sha := repo.commits["metadata"]
+	runs := runsJSON(t, qualificationRun(702, 7, 1, sha, "workflow_dispatch", "success", qualificationPath))
+	code, stdout, stderr, calls := runTagAdmission(t, repo.dir, tagAdmissionStep(t), "v0.43.0", sha, runs)
+	if want := "Tag v0.43.0 admitted by Release Qualification run 702 attempt 1: https://github.com/microsoft/waza/actions/runs/702\n"; code != 0 ||
+		stdout != want || calls != runsQuery(sha)+"\n" || annotations(stderr) != "" {
+		t.Fatalf("metadata commit: exit %d, stdout %q, gh %q\nstderr: %s", code, stdout, calls, stderr)
 	}
 }
 

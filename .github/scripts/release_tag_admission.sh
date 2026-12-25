@@ -32,11 +32,12 @@ broken() {
 
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || broken "the source must be a full lowercase 40-character commit SHA"
 # Refresh origin/main explicitly; a checkout's fetch refspec may not cover it.
+# Name it in full: a fetched tag called origin/main would shadow the short name.
 git fetch --no-tags --quiet origin +refs/heads/main:refs/remotes/origin/main || broken "cannot fetch main"
 # Newer release metadata on main supersedes an older qualified commit. The
 # check's last line carries its reason; git may print diagnostics before it.
 check=0
-candidate="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_candidate_check.sh" "$sha" origin/main 2>&1)" || check=$?
+candidate="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_candidate_check.sh" "$sha" refs/remotes/origin/main 2>&1)" || check=$?
 reason="${candidate##*$'\n'}"
 case "$check" in
   0) ;;
@@ -50,7 +51,7 @@ runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-qualification
 admitted="$(jq -r --arg sha "$sha" --arg path "$workflow" '
   [.workflow_runs[] | select(.head_sha == $sha and .event == "workflow_dispatch"
     and .conclusion == "success" and .path == $path)]
-  | (max_by(.run_number) // empty)
+  | if all(.[]; (.run_number | type) == "number") then max_by(.run_number) // empty else error("unnumbered run") end
   | if [.id, .run_number, .run_attempt | type] == ["number", "number", "number"] and (.html_url | type) == "string"
     then "\(.id) \(.run_attempt) \(.html_url)" else error("incomplete run record") end' <<<"$runs")" ||
   broken "cannot read Release Qualification runs for $sha"

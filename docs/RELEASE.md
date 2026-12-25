@@ -312,7 +312,8 @@ before any validation. It refuses the tag unless all of the following hold:
 - a `workflow_dispatch` run of `.github/workflows/release-qualification.yml` for
   exactly that commit concluded `success`.
 
-It logs the newest such run, and an Actions API error fails closed. Without
+It logs the newest such run. An Actions API error, or a run record it cannot
+read or order, fails closed. Without
 such a run, the refusal prints the dispatch command: qualify the commit as
 described in [candidate qualification](#candidate-qualification-without-publication),
 then re-run the failed jobs of that **Release** run. Do not move or re-push the

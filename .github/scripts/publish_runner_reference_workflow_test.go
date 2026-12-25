@@ -331,7 +331,7 @@ func TestReleaseQualificationSeparatesCandidateAndTagPublication(t *testing.T) {
 	for _, required := range []string{
 		`if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then`,
 		`test "$CANDIDATE_SHA" = "$EVENT_SHA"`,
-		`rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" origin/main)"`,
+		`rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" refs/remotes/origin/main)"`,
 		`test "$EVENT_NAME" = "push"`,
 		`test "$RELEASE_STAGE" = released`,
 		`test "$SOURCE_SHA" = "$EVENT_SHA"`,
@@ -537,8 +537,8 @@ func TestReleaseQualificationCandidateVersionUsesExactSource(t *testing.T) {
 			if err := os.WriteFile(envPath, []byte(`git() {
   case "$*" in
     "rev-parse HEAD"|"rev-parse refs/tags/v0.42.1^{commit}") printf '%s\n' "$EVENT_SHA" ;;
-    "fetch --no-tags origin refs/heads/main") return 0 ;;
-    "rev-parse --verify --quiet origin/main^{commit}")
+    "fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main") return 0 ;;
+    "rev-parse --verify --quiet refs/remotes/origin/main^{commit}")
       if [[ "$FAKE_MODE" == stale ]]; then printf '%040d\n' 0; else printf '%s\n' "$EVENT_SHA"; fi ;;
     "rev-list --first-parent 0000000000000000000000000000000000000000") printf '%040d\n' 0 ;;
     "show $EVENT_SHA:version.txt")
