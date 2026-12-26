@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "ba6f77df1533bacdf310594aab8ae9d25d0e6559bf88324b6865338dea60f3dc"
+      "sha256": "21674cb9aa71dc5e8f26bf7a1e6fc390126385ab9f0f2d513e3b4aa21e79f538"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "5c7afc9ff5a215d21fcac53fa092c1a70d5ff9a10f6aee12e9e2864f43a2479e"
+      "sha256": "3854840b8ac2bb533d5f9f04c874d70c6c256b40350be002e358d8033dae081f"
     }
   ],
   "fixtures": [
@@ -70,6 +70,11 @@
       "sha256": "07ad11d5014cd49dbc8ea721aebcc322cf82ee54a7efaf730dd00b95fb6fe57e"
     },
     {
+      "path": "invalid-mismatch-adversarial-project-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "d4090114bbee91b9f34e33676e17c927d3f8afd436c9ed0a4c682d42aff3989e"
+    },
+    {
       "path": "invalid-mismatch-adversarial-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "3796fe3d261ed347c083d5720409a23d29b0e5e8192560dea276a12ee2fe3447"
@@ -88,6 +93,11 @@
       "path": "invalid-mismatch-assure-calibrate-output-unsupported.json",
       "expected": "invalid",
       "sha256": "9c508236e6f8b204e8f7392a1731d4c4e87efb364e47fae6d898be36eacb8038"
+    },
+    {
+      "path": "invalid-mismatch-check-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "d60d5fa34c2b48c85643979858a1892581b51e8c1191287df0737f7ef19ab082"
     },
     {
       "path": "invalid-mismatch-check-cwd-unavailable.json",
@@ -255,6 +265,11 @@
       "sha256": "3663e032d7badb46a6288815f79089cbb58a548f2558bdf9c91e4c04ca599223"
     },
     {
+      "path": "invalid-mismatch-init-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "975632b258e7c3728e1749c61304fb202ac247d3d47ea90188de7b4d0e8780bf"
+    },
+    {
       "path": "invalid-mismatch-new-eval-invalid-options.json",
       "expected": "invalid",
       "sha256": "3bcc38fca3dc0c6c8b8032a34870c996e5d7dbb25e359140c85d8c84d2656e1e"
@@ -278,6 +293,11 @@
       "path": "invalid-mismatch-new-eval-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "fbe84dfa89b94b05881bc1dfaca9cd29594400d3c13ec14e5ffef633d1f32f7f"
+    },
+    {
+      "path": "invalid-mismatch-quality-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "8234ce9cd6ffadb5ebe98c5c8c3571122867db83588f239e758b4eccc737ce9a"
     },
     {
       "path": "invalid-mismatch-quality-invalid-options.json",
@@ -318,6 +338,21 @@
       "path": "invalid-mismatch-quality-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "84cc2acb6bcf8d3bbf0eb35d505bd23a7398d17910984885b98ae0a5cffbb442"
+    },
+    {
+      "path": "invalid-mismatch-registry-search-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "4814179f6afb1f24fe9f440ae329bd0e0f1948c2227f21cbd4cf93c11a785724"
+    },
+    {
+      "path": "invalid-mismatch-results-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "12e4263d06fb226c58d6013648a051be6923e5d439f31b8d66027009b156350e"
+    },
+    {
+      "path": "invalid-mismatch-run-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "322d852add031c4add246cdb86285deb797275f6d88a52c52570c63ddeb0e161"
     },
     {
       "path": "invalid-mismatch-run-copilot-first-event-timeout.json",
@@ -555,6 +590,11 @@
       "sha256": "baae92545e1fc46cde940a912ba82892eb9fff8fc9977f46d58267322066c0d4"
     },
     {
+      "path": "invalid-outcome-run-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "191ce392387f0e813bfba484c7986bade54b12a5f449e976f1bf9f1f61633015"
+    },
+    {
       "path": "invalid-schema-1.4-run-code.json",
       "expected": "invalid-1.4",
       "sha256": "556f35518910bb4ed1f8b1662f118cc7613e58473aaef53cae1021a471b8de8e"
@@ -610,6 +650,11 @@
       "sha256": "468dedc44e4bf041fdac45c9e6927d574c3afa456e923be2bf6c6e756bf840ff"
     },
     {
+      "path": "valid-adversarial-project-config-invalid.json",
+      "expected": "valid",
+      "sha256": "0e1db89629af3cf163292526433257c9354ad5709807929563c4f459b72389a1"
+    },
+    {
       "path": "valid-adversarial-skill-unavailable.json",
       "expected": "valid",
       "sha256": "5883b5f5db3f8b8893ca55d287ade7e82850a7981bf923ce7d27e53ab84cd30c"
@@ -628,6 +673,11 @@
       "path": "valid-assure-calibrate-output-unsupported.json",
       "expected": "valid",
       "sha256": "781de97b75a9a94777e91de3740bedc6d4af31a529812e39bb9b2e7f9837fb0d"
+    },
+    {
+      "path": "valid-check-config-invalid.json",
+      "expected": "valid",
+      "sha256": "7f59938bab93b44ee210b4a2e33ea7ee1c644464112a8015fa5cb2670ad66111"
     },
     {
       "path": "valid-check-cwd-unavailable.json",
@@ -795,6 +845,11 @@
       "sha256": "36691acfa1b8143acc7cb8bd0255c6296e14d6c1651cec900b264319830bb40e"
     },
     {
+      "path": "valid-init-config-invalid.json",
+      "expected": "valid",
+      "sha256": "a0624d7a9e5c132fcf2b9b9270ec5686e96f5ae938825dd5ad9efd2e005d0144"
+    },
+    {
       "path": "valid-new-eval-invalid-options.json",
       "expected": "valid",
       "sha256": "0de30ac16ec3c875b3264e5df570686362d4c3e62f0a1b332a6a4177dc52669c"
@@ -818,6 +873,11 @@
       "path": "valid-new-eval-skill-unavailable.json",
       "expected": "valid",
       "sha256": "4758793858693f95fa2c6f0748ac7fbb50137eeed46581189df4c786829b506b"
+    },
+    {
+      "path": "valid-quality-config-invalid.json",
+      "expected": "valid",
+      "sha256": "afcc77dd315f0ab048927c2b01b50724525ec7d4fb91da6141920bf3ae0ea6d2"
     },
     {
       "path": "valid-quality-invalid-options.json",
@@ -858,6 +918,21 @@
       "path": "valid-quality-skill-unavailable.json",
       "expected": "valid",
       "sha256": "361b46b2f0d452c615114d7bec8ae86387cf2950d99297530ff567319d2e5420"
+    },
+    {
+      "path": "valid-registry-search-config-invalid.json",
+      "expected": "valid",
+      "sha256": "0a45ebae6d23dde9e0ff3c503ec8ea4adc7dafdecfe8c5d0322a85a70e02cf8a"
+    },
+    {
+      "path": "valid-results-config-invalid.json",
+      "expected": "valid",
+      "sha256": "098834f59384927f684afa00e880eabf121d362ccf2bcc349f1c6041599377de"
+    },
+    {
+      "path": "valid-run-config-invalid.json",
+      "expected": "valid",
+      "sha256": "fafe7b86da2dbd99a61c67685a25ed7b50769d85e1dafa5e90af71dc94fcb979"
     },
     {
       "path": "valid-run-copilot-first-event-timeout.json",
