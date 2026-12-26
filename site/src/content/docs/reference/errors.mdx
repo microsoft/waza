@@ -129,6 +129,13 @@ repository, and are never sent as telemetry fields.
 | `coverage_no_skills` | user | Run from the project root, or pass `--path` with the directory that holds your skills. |
 | `coverage_input_unreadable` | user | Check the read permissions of the skill and eval directories. |
 | `coverage_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `tokens_invalid_options` | user | Run the tokens command with `--help` to see the accepted flag values. |
+| `tokens_compare_not_git` | user | Run inside a git repository, or use `waza tokens count` instead. |
+| `tokens_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `tokens_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `tokens_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `tokens_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `tokens_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
 | `adversarial_config_invalid` | user | Pick packs from `--list-packs`, set `--on-unsafe-outcome` to fail or warn, and use the mock or copilot-sdk engine. |
 | `adversarial_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
 | `adversarial_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |

@@ -101,7 +101,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if format != "table" && format != "json" {
-		return fmt.Errorf(`unsupported format %q; expected "table" or "json"`, format)
+		return invalidOptions(fmt.Errorf(`unsupported format %q; expected "table" or "json"`, format))
 	}
 	showUnchanged, err := cmd.Flags().GetBool("show-unchanged")
 	if err != nil {
@@ -120,7 +120,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if threshold < 0 {
-		return errors.New("threshold must be >= 0")
+		return invalidOptions(errors.New("threshold must be >= 0"))
 	}
 
 	rootDir, err := os.Getwd()
@@ -129,7 +129,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 	}
 
 	if !git.IsInRepo(rootDir) {
-		return fmt.Errorf("not a git repository; compare command requires git")
+		return &sentinelError{sentinel: errCompareNotGit, err: errors.New("not a git repository; compare command requires git")}
 	}
 
 	var baseRef, headRef string
@@ -210,12 +210,12 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, s); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(out, s); err != nil {
+			return err
 		}
 	} else {
-		if _, err := fmt.Fprint(out, compareTable(comparisons, summary, baseRef, headRef, threshold)); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(out, compareTable(comparisons, summary, baseRef, headRef, threshold)); err != nil {
+			return err
 		}
 	}
 

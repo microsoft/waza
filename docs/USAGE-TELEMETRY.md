@@ -303,6 +303,8 @@ SKILL.md read and a failed report write the same way (#1634).
 Copilot judge, input file and report write failures the same way (#1634).
 `waza coverage` classifies its option, root, empty scan, directory walk and
 report write failures the same way (#1634).
+The `waza tokens` subcommands classify their option, git repository, Copilot
+and report write failures the same way (#1634).
 
 Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
 taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
