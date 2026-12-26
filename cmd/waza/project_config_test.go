@@ -168,7 +168,7 @@ func TestProjectConfigErrorCodeRequiresSingleTypedCause(t *testing.T) {
 	require.EqualValues(t, "run_config_invalid", commandErrorCode("run", wrapped, true))
 	require.Empty(t, commandErrorCode("run", fmt.Errorf("checking config: %w", errors.Join(loadErr, errors.New("other failure"))), true))
 	require.Empty(t, commandErrorCode("run", errors.New(loadErr.Error()), true))
-	require.Empty(t, commandErrorCode("coverage", wrapped, true))
+	require.Empty(t, commandErrorCode("serve", wrapped, true))
 	require.Empty(t, commandErrorCode("run", wrapped, false))
 }
 
