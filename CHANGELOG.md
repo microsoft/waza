@@ -173,6 +173,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   milestone that the release planner would scope is missing from the tracker's
   scope, so an issue added after the last planner pass cannot ship unapproved
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- When the release tracker is not approved as qualification recorded it, an
+  admin or maintainer can still admit a stable tag with an override comment on
+  the tracker. The comment names the tag commit and the tracker's current scope
+  on a line of its own and gives a reason; minimizing it withdraws it, and an
+  edited comment does not count. The author's repository role, not the author
+  association, decides who qualifies. The
+  `setup-version` job summary records it
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
 - The release planner removes `release:ready` from a release tracker before

@@ -193,26 +193,31 @@ func runsJSON(t *testing.T, runs ...map[string]any) string {
 }
 
 type tagAdmission struct {
-	code           int
-	stdout, stderr string
-	calls          []string
+	code                    int
+	stdout, stderr, summary string
+	calls                   []string
 }
 
 // runTagAdmission runs the admission command in dir with fakeGitHubAPI serving
-// fixtures, and returns the exit code, output and gh calls.
+// fixtures, and returns the exit code, output, job summary and gh calls.
 func runTagAdmission(t *testing.T, dir, run, tag, source string, fixtures map[string]string) tagAdmission {
 	t.Helper()
 	scratch := t.TempDir()
 	env, logged := serveGitHub(t, scratch, fixtures)
+	summary := filepath.Join(scratch, "summary.md")
 	var out, errOut bytes.Buffer
 	cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
 	cmd.Env = append(append(os.Environ(), env...), "GIT_CONFIG_NOSYSTEM=1", "GITHUB_REPOSITORY=microsoft/waza",
-		"GITHUB_REF_NAME="+tag, "GITHUB_SHA="+source)
+		"GITHUB_REF_NAME="+tag, "GITHUB_SHA="+source, "GITHUB_STEP_SUMMARY="+filepath.ToSlash(summary))
 	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
 		t.Fatal(err)
 	}
-	return tagAdmission{code: cmd.ProcessState.ExitCode(), stdout: out.String(), stderr: errOut.String(), calls: logged()}
+	written, err := os.ReadFile(summary)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return tagAdmission{code: cmd.ProcessState.ExitCode(), stdout: out.String(), stderr: errOut.String(), summary: string(written), calls: logged()}
 }
 
 func readinessReceipt(sha, version, tracker string) string {
@@ -237,9 +242,15 @@ func artifactsPage(t *testing.T, live []string, expired ...string) string {
 	return string(data)
 }
 
+func trackerComment(id int, login, association, body string) map[string]any {
+	return map[string]any{"id": id, "node_id": fmt.Sprintf("IC_%d", id), "user": map[string]any{"login": login, "type": "User"}, "author_association": association,
+		"body": body, "html_url": fmt.Sprintf("https://github.com/microsoft/waza/issues/1500#issuecomment-%d", id)}
+}
+
 // TestReleaseTagAdmissionReadiness pins lesson L56 on a qualified stable tag:
 // the tracker must be approved exactly as the newest readiness receipt of the
-// admitted run, up to the admitted attempt, recorded it.
+// admitted run, up to the admitted attempt, recorded it, or carry an admin or
+// maintainer override.
 func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	run := tagAdmissionStep(t)
 	// An unrelated merge is main's head, so admission takes the metadata-commit
@@ -248,6 +259,7 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	sha, other := repo.commits["metadata"], strings.Repeat("b", 40)
 	const (
 		artifacts     = "api --paginate repos/microsoft/waza/actions/runs/702/artifacts?per_page=100"
+		comments      = "api --paginate repos/microsoft/waza/issues/1500/comments?per_page=100"
 		milestoneList = "api --paginate repos/microsoft/waza/milestones?state=all&per_page=100"
 		members       = "api --paginate repos/microsoft/waza/issues?milestone=5&state=open&per_page=100"
 		expanded      = `{"number":1500,"scope":[1447,1448,1449],"verified":["1447@2026-12-23T15:20:49Z","1448@2026-12-23T16:00:00Z","1449@2026-12-24T09:00:00Z"],"ready":true,"ready_event_id":12}`
@@ -266,9 +278,16 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	milestones := ghPages(t, []map[string]any{{"number": 4, "title": "v0.42.9"}}, []map[string]any{{"number": 5, "title": "v0.43.0"}})
 	receipt := func(attempt int) string { return fmt.Sprintf("release-readiness-%s-702-%d", sha, attempt) }
 	download := func(attempt int) string { return "run download 702 --repo microsoft/waza --name " + receipt(attempt) }
+	role := func(login string) string {
+		return "api repos/microsoft/waza/collaborators/" + login + "/permission --jq .role_name"
+	}
+	state := func(id int) string {
+		return fmt.Sprintf(`api graphql -f id=IC_%d -f query=query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized lastEditedAt } } } --jq .data.node | "\(.isMinimized) \(.lastEditedAt != null)"`, id)
+	}
 	expandedMarkers := "<!-- waza-release-scope:1449,1447,1448 -->\n<!-- waza-release-verified:1447@2026-12-23T15:20:49Z,1448@2026-12-23T16:00:00Z,1449@2026-12-24T09:00:00Z -->"
 	approved := readinessIssue(1500, "Release v0.43.0", trackerMarkers, "agent:tracking", "release:ready")
 	reapproved := readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking", "release:ready")
+	unapproved := readinessIssue(1500, "Release v0.43.0", trackerMarkers, "agent:tracking")
 	runs := runsJSON(t, qualificationRun(702, 7, 10, sha, "workflow_dispatch", "success", qualificationPath))
 	served := func(issue map[string]any, extra map[string]string) map[string]string {
 		fixtures := map[string]string{runsQuery(sha): runs, trackerList: ghPages(t, []map[string]any{issue}),
@@ -287,38 +306,87 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	}
 	// Attempt 10 qualified: 9 sorts after it as text, 13 is newer, 11 expired, 12 is another commit's.
 	listing := artifactsPage(t, []string{receipt(9), receipt(13)}) + artifactsPage(t, []string{receipt(10), "release-readiness-" + other + "-702-12"}, receipt(11))
+	marker := "<!-- waza-release-override:v1 sha=" + sha + " scope=1447,1448 -->"
+	bot := trackerComment(315, "release-bot[bot]", "NONE", marker+"\nShip it.")
+	bot["user"] = map[string]any{"login": "release-bot[bot]", "type": "Bot"}
+	// The newest are an edited comment, reasons that are only HTML comments and a bot's; a marker
+	// indented four spaces is code. A contributor and a writer are not admins or maintainers.
+	ignored := []map[string]any{trackerComment(319, "drive-by", "NONE", marker+"\nShip it now."),
+		trackerComment(318, "maint", "MEMBER", marker+"\nShip it."), trackerComment(317, "maint", "MEMBER", marker+"\n"+
+			strings.Replace(marker, "1447,1448", "1447", 1)), trackerComment(316, "maint", "MEMBER", marker+"\n<!-- reason pending -->"), bot,
+		trackerComment(302, "writer", "COLLABORATOR", marker+"\nPlease ship."),
+		trackerComment(303, "maint", "MEMBER", strings.Replace(marker, "1447,1448", "1447", 1)+"\nShip the smaller scope."),
+		trackerComment(304, "maint", "MEMBER", "    "+marker+"\nShip it."), trackerComment(305, "drive-by", "CONTRIBUTOR", marker+"\nShip it."),
+		trackerComment(306, "maint", "MEMBER", "> "+marker+"\n> Ship it.\nNot yet."), trackerComment(307, "maint", "MEMBER", "```\n"+marker+"\n```\nUse this marker."),
+		trackerComment(308, "maint", "MEMBER", "Ship it "+marker), trackerComment(309, "maint", "MEMBER", marker+"\n> Ship it."),
+		trackerComment(310, "maint", "MEMBER", marker+"\nShip it."), trackerComment(313, "maint", "MEMBER", "````\n```\n"+marker+"\nShip it.\n````"),
+		trackerComment(314, "maint", "MEMBER", "~~~\n~~~ not a close\n"+marker+"\nShip it.\n~~~")}
+	// A role is read once per author, and a comment's state only for an admin or maintainer.
+	withdrawn := map[string]string{role("drive-by"): "read\n", role("maint"): "maintain\n", state(318): "false true\n", state(310): "true false\n",
+		role("writer"): "write\n"}
+	skipped := []string{comments, role("drive-by"), role("maint"), state(318), state(310), role("writer")}
+	servedOverrides := func(extra map[string]string) map[string]string {
+		for call, body := range withdrawn {
+			extra[call] = body
+		}
+		return served(unapproved, extra)
+	}
+	// Copied from the refusal, indented, after a line that starts with inline code, by a
+	// maintainer whose private organization membership GitHub reports as a contribution.
+	maintOverride := trackerComment(301, "maint", "CONTRIBUTOR",
+		"```gh issue edit 1449 --milestone v0.44.0``` ran.\r\n  "+marker+"\r\n#1449 moves to v0.44.0.\r\nThe scope comment is updated.\r\n")
+	// A string ID would sort as the newest comment; a spaced login would shift the fields read after it.
+	unnumbered, spaced := trackerComment(311, "maint", "MEMBER", marker+"\nShip it."), trackerComment(312, "maint", "MEMBER", marker+"\nShip it.")
+	unnumbered["id"], spaced["user"] = "spoofed", map[string]any{"login": "maint er", "type": "User"}
 	qualified := "Tag v0.43.0 qualified by Release Qualification run 702 attempt 10: https://github.com/microsoft/waza/actions/runs/702\n"
 	admitted := qualified + "Tag v0.43.0 admitted: release tracker #1500 is approved as Release Qualification run 702 recorded it\n"
 	refused, broken := "::error::Tag v0.43.0 refused: ", "::error::Cannot admit tag v0.43.0: "
 	base := []string{runsQuery(sha), trackerList}
 	read := []string{runsQuery(sha), trackerList, trackerEvents, milestoneList, members, artifacts}
 	listed := read[:5:5]
+	scoped := []string{runsQuery(sha), trackerList, milestoneList, members}
 	for _, test := range []struct {
-		name, stdout, stderr string
-		fixtures             map[string]string
-		code                 int
-		calls                []string
+		name, stdout, stderr, scope, summary string
+		fixtures                             map[string]string
+		code                                 int
+		calls                                []string
 	}{
 		{name: "approved as recorded", stdout: admitted, calls: append(read, download(10)),
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", trackerApproved)})},
-		{name: "scope expansion drops the approval", code: 1, stdout: qualified, calls: append(base[:2:2], milestoneList, members),
+		{name: "scope expansion drops the approval", code: 1, stdout: qualified, calls: append(scoped, comments), scope: "1447,1448,1449",
 			stderr:   refused + "release tracker #1500 is not approved with release:ready",
-			fixtures: served(readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking"), nil)},
-		{name: "scope expansion re-approved with a stale receipt", code: 1, stdout: qualified, calls: append(read, download(9)),
+			fixtures: served(readinessIssue(1500, "Release v0.43.0", expandedMarkers, "agent:tracking"), map[string]string{comments: "[]"})},
+		{name: "scope expansion re-approved with a stale receipt", code: 1, stdout: qualified, calls: append(read, download(9), comments), scope: "1447,1448,1449",
 			stderr: refused + "release tracker #1500 changed after " + receipt(9) + " recorded it",
 			fixtures: served(reapproved, map[string]string{artifacts: artifactsPage(t, []string{receipt(9)}),
-				download(9): readinessReceipt(sha, "0.43.0", trackerApproved)})},
+				download(9): readinessReceipt(sha, "0.43.0", trackerApproved), comments: "[]"})},
 		{name: "scope expansion with a refreshed receipt", stdout: admitted, calls: append(read, download(10)),
 			fixtures: served(reapproved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", expanded)})},
-		{name: "no readiness receipt", code: 1, stdout: qualified, calls: read,
-			stderr:   refused + "Release Qualification run 702 has no readiness receipt for " + sha,
-			fixtures: served(approved, map[string]string{artifacts: artifactsPage(t, []string{"release-readiness-" + other + "-702-12"}, receipt(11))})},
-		{name: "receipt for another commit", code: 1, stdout: qualified, calls: append(read, download(10)),
-			stderr:   refused + receipt(10) + " does not record microsoft/waza 0.43.0 at " + sha,
-			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(other, "0.43.0", trackerApproved)})},
-		{name: "receipt without a tracker", code: 1, stdout: qualified, calls: append(read, download(10)),
+		{name: "no readiness receipt", code: 1, stdout: qualified, calls: append(read, comments), scope: "1447,1448",
+			stderr: refused + "Release Qualification run 702 has no readiness receipt for " + sha,
+			fixtures: served(approved, map[string]string{artifacts: artifactsPage(t, []string{"release-readiness-" + other + "-702-12"}, receipt(11)),
+				comments: "[]"})},
+		{name: "receipt for another commit", code: 1, stdout: qualified, calls: append(read, download(10), comments), scope: "1447,1448",
+			stderr: refused + receipt(10) + " does not record microsoft/waza 0.43.0 at " + sha,
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(other, "0.43.0", trackerApproved),
+				comments: "[]"})},
+		{name: "receipt without a tracker", code: 1, stdout: qualified, calls: append(read, download(10), comments), scope: "1447,1448",
 			stderr:   refused + "release tracker #1500 changed after " + receipt(10) + " recorded it",
-			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null")})},
+			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null"), comments: "[]"})},
+		{name: "maintainer override", calls: append(append(scoped, skipped...), state(301)),
+			stdout: qualified + "Tag v0.43.0 admitted by maint's override on release tracker #1500: https://github.com/microsoft/waza/issues/1500#issuecomment-301\n",
+			summary: "### Release tracker override\n\nTag `v0.43.0` at `" + sha + "` was admitted by @maint's [override](https://github.com/microsoft/waza/issues/1500#issuecomment-301) " +
+				"on #1500 although release tracker #1500 is not approved with release:ready.\n\n" +
+				"```gh issue edit 1449 --milestone v0.44.0``` ran.\n#1449 moves to v0.44.0.\nThe scope comment is updated.\n",
+			fixtures: servedOverrides(map[string]string{comments: ghPages(t, append([]map[string]any{maintOverride}, ignored...)),
+				state(301): "false false\n"})},
+		{name: "overrides that do not qualify", code: 1, stdout: qualified, calls: append(scoped, skipped...),
+			scope: "1447,1448", stderr: refused + "release tracker #1500 is not approved with release:ready",
+			fixtures: servedOverrides(map[string]string{comments: ghPages(t, ignored)})},
+		{name: "override with an unscoped milestone issue", code: 1, stdout: qualified, calls: scoped,
+			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md",
+			fixtures: servedOverrides(map[string]string{members: inMilestone(1447, 1448, 1449), comments: ghPages(t, []map[string]any{maintOverride}),
+				state(301): "false false\n"})},
 		{name: "no tracker", code: 1, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs, trackerList: "[]"},
 			stderr: refused + "no single open Release v0.43.0 issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"},
 		{name: "tracker read error", code: 2, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs},
@@ -333,6 +401,28 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null")[:40]})},
 		{name: "receipt with two values", code: 2, stdout: qualified, calls: append(read, download(10)), stderr: broken + "cannot read " + receipt(10),
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null") + readinessReceipt(sha, "0.43.0", trackerApproved)})},
+		{name: "comment list error", code: 2, stdout: qualified, calls: append(scoped, comments), fixtures: served(unapproved, nil),
+			stderr: broken + "cannot list the comments of release tracker #1500"},
+		{name: "empty comment list", code: 2, stdout: qualified, calls: append(scoped, comments), fixtures: served(unapproved, map[string]string{comments: ""}),
+			stderr: broken + "cannot read the comments of release tracker #1500"},
+		{name: "minimized lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint"), state(301)),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "maintain\n"}),
+			stderr:   broken + "cannot read whether comment 301 is minimized or edited"},
+		{name: "minimized state unknown", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint"), state(301)),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "maintain\n", state(301): "null false\n"}),
+			stderr:   broken + "cannot read whether comment 301 is minimized or edited"},
+		{name: "override comment without a numeric ID", code: 2, stdout: qualified, calls: append(scoped, comments),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride, unnumbered})}),
+			stderr:   broken + "cannot read the comments of release tracker #1500"},
+		{name: "override comment with a spaced login", code: 2, stdout: qualified, calls: append(scoped, comments),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride, spaced})}),
+			stderr:   broken + "cannot read the comments of release tracker #1500"},
+		{name: "role lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint")),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride})}),
+			stderr:   broken + "cannot read the repository role of maint"},
+		{name: "role without a name", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint")),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "\n"}),
+			stderr:   broken + "cannot read the repository role of maint"},
 		{name: "issue added to the milestone after planning", code: 1, stdout: qualified, calls: listed, fixtures: served(approved, map[string]string{members: inMilestone(1449, 1447, 1448)}),
 			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md"},
 		{name: "no milestone", code: 1, stdout: qualified, calls: listed[:4], fixtures: served(approved, map[string]string{milestoneList: ghPages(t, []map[string]any{{"number": 4, "title": "v0.42.9"}})}),
@@ -346,13 +436,17 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got := runTagAdmission(t, repo.dir, run, "v0.43.0", sha, test.fixtures)
-			if got.code != test.code || got.stdout != test.stdout || annotations(got.stderr) != test.stderr || !reflect.DeepEqual(got.calls, test.calls) {
-				t.Fatalf("exit %d, stdout %q, gh %q\nstderr: %s", got.code, got.stdout, got.calls, got.stderr)
+			if got.code != test.code || got.stdout != test.stdout || annotations(got.stderr) != test.stderr ||
+				got.summary != test.summary || !reflect.DeepEqual(got.calls, test.calls) {
+				t.Fatalf("exit %d, stdout %q, summary %q, gh %q\nstderr: %s", got.code, got.stdout, got.summary, got.calls, got.stderr)
 			}
-			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" + "  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" +
-				sha + "\nIf main has moved on, dispatch from release-candidate/v0.43.0 instead; see docs/RELEASE.md.\n"
-			if test.code == 1 && !strings.HasSuffix(test.stderr, "see docs/RELEASE.md") && !strings.Contains(got.stderr, guidance) {
-				t.Fatalf("refusal must print how to re-approve and requalify:\n%s", got.stderr)
+			guidance := "\nreadiness receipt records the approval, then rerun this workflow run:\n" +
+				"  gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=" + sha + "\n" +
+				"Or an admin or maintainer comments on #1500 with a reason and this marker:\n" +
+				"  <!-- waza-release-override:v1 sha=" + sha + " scope=" + test.scope + " -->\n" +
+				"If main has moved on, dispatch from release-candidate/v0.43.0 instead; see docs/RELEASE.md.\n"
+			if test.scope != "" && !strings.Contains(got.stderr, guidance) {
+				t.Fatalf("refusal must print how to requalify or override for scope %s:\n%s", test.scope, got.stderr)
 			}
 		})
 	}
