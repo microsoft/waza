@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"github.com/microsoft/waza/internal/execution"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -61,6 +62,10 @@ func classifyAdversarialError(err error) usagetelemetry.ErrorCode {
 			return specLoadCode(node.path, node.err, usagetelemetry.ErrorAdversarialSpecNotFound, usagetelemetry.ErrorAdversarialSpecInvalid), true
 		case *adversarialOutputError:
 			return adversarialOutputCode(node.err), true
+		case *orchestration.IncompleteOperationalCause:
+			// Some errored tasks retained no cause, so a retained Copilot
+			// failure cannot speak for the whole run.
+			return usagetelemetry.NoErrorCode, true
 		case *runCodedError:
 			// The reused run pipeline writes --output; its other run codes
 			// describe the synthesized spec, which is waza's.

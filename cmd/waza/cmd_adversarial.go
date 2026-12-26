@@ -380,10 +380,21 @@ func adversarialEngine(skillName, engineName string) (string, error) {
 }
 
 // findAdversarialSkill resolves the named skill in the caller's workspace.
-// Only a failed lookup is the user's missing skill; failing to detect the
-// workspace itself stays unclassified.
+// A failed lookup or a workspace with no skills is the user's missing skill;
+// failing to detect the workspace itself stays unclassified. Detection drops
+// configuration errors, so the configuration is checked here first.
 func findAdversarialSkill(name string) ([]string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("getting working directory: %w", err)
+	}
+	if _, err := loadProjectWorkspaceDetectPaths(wd); err != nil {
+		return nil, err
+	}
 	ws, err := resolveWorkspace(nil)
+	if errors.Is(err, errNoSkillsDetected) {
+		return nil, withSentinel(errAdversarialSkillUnavailable, err)
+	}
 	if err != nil {
 		return nil, err
 	}

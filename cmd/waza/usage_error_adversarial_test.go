@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,7 @@ func TestClassifyAdversarialErrorUsesOnlyTypedCauses(t *testing.T) {
 		"run synthesized":     {&runCodedError{code: usagetelemetry.ErrorRunInvalidOptions, err: errors.New("x")}, usagetelemetry.NoErrorCode},
 		"copilot auth":        {fmt.Errorf("failed to initialize agent: %w", auth), usagetelemetry.ErrorAdversarialCopilotAuthFailed},
 		"copilot send":        {&execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
+		"incomplete cause":    {&orchestration.IncompleteOperationalCause{Err: &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("x")}}, usagetelemetry.NoErrorCode},
 		"auth with cleanup":   {errors.Join(auth, errors.New("stop failed")), usagetelemetry.NoErrorCode},
 		"distinct causes":     {errors.Join(config, auth), usagetelemetry.NoErrorCode},
 		"unsafe verdict":      {&ExitCodeError{Code: AdversarialExitUnsafe, Err: errAdversarialUnsafe, Verdict: true}, usagetelemetry.NoErrorCode},
@@ -58,6 +60,32 @@ type adversarialFailingEngine struct{ execution.AgentEngine }
 
 func (adversarialFailingEngine) Initialize(context.Context) error {
 	return &execution.CopilotFailure{Code: execution.CodeAuth, Err: errors.New("copilot is not authenticated")}
+}
+
+func TestAdversarialSkillInEmptyWorkspaceIsUnavailable(t *testing.T) {
+	t.Chdir(t.TempDir())
+	resetRunGlobals()
+	cmd := newAdversarialCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--skill", "ghost"})
+	err := cmd.Execute()
+	require.ErrorIs(t, err, errNoSkillsDetected)
+	assert.Equal(t, usagetelemetry.ErrorAdversarialSkillUnavailable, commandErrorCode("adversarial", err, true))
+}
+
+func TestAdversarialSkillWithBrokenConfigStaysUnclassified(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths: [unterminated\n"), 0o600))
+	resetRunGlobals()
+	cmd := newAdversarialCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--model", "gpt-4o", "--skill", "ghost"})
+	err := cmd.Execute()
+	require.ErrorContains(t, err, "loading workspace configuration")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("adversarial", err, true))
 }
 
 func TestAdversarialCommandFailuresAreClassified(t *testing.T) {
