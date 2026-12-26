@@ -299,7 +299,7 @@ schema 1.5 (#1636).
 `waza check` classifies invalid options, an invalid SKILL.md, a denied
 SKILL.md read and a failed report write the same way (#1634).
 `waza spec verify` classifies its option, skill and eval lookup, judge model,
-Copilot judge and report write failures the same way (#1634).
+Copilot judge, input file and report write failures the same way (#1634).
 
 Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
 taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`
