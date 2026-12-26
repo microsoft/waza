@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -139,4 +140,50 @@ func TestWorkspace_SuggestNoArgs_NoWorkspace(t *testing.T) {
 	// Should complete without error — CWD scan is the fallback
 	result := out.String()
 	assert.NotEmpty(t, result, "should produce some output even without workspace")
+}
+
+// --- Bare directory names fall back to paths ---
+
+const emojiMarkdown = "# 🎉🎊🎈🎆🎇🌟💫✨🌈\nLots of emojis.\n"
+
+func suggestedFiles(t *testing.T, args ...string) []string {
+	t.Helper()
+	out := new(bytes.Buffer)
+	cmd := newSuggestCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs(append([]string{"--format", "json"}, args...))
+	require.NoError(t, cmd.Execute())
+
+	var result struct {
+		Analyses []fileAnalysis `json:"analyses"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	files := make([]string, 0, len(result.Analyses))
+	for _, a := range result.Analyses {
+		files = append(files, a.File)
+	}
+	return files
+}
+
+func TestWorkspace_SuggestBareDirectoryNameFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte(emojiMarkdown), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte(emojiMarkdown), 0o644))
+	t.Chdir(dir)
+
+	assert.Equal(t, []string{"docs/guide.md"}, suggestedFiles(t, "docs"))
+}
+
+func TestWorkspace_SuggestSkillNameTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills", "docs")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	content := "---\nname: docs\ndescription: \"emoji heavy\"\n---\n" + emojiMarkdown
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte(emojiMarkdown), 0o644))
+	t.Chdir(dir)
+
+	assert.Equal(t, []string{"SKILL.md"}, suggestedFiles(t, "docs"))
 }

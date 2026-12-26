@@ -232,3 +232,45 @@ func TestProfileRejectsInvalidFormat(t *testing.T) {
 	cmd.SetArgs([]string{"testdata/count", "--format", "bad"})
 	require.ErrorContains(t, cmd.Execute(), "invalid format")
 }
+
+func TestProfile_BareDirectoryNameFallsBackToPath(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, filepath.Join(dir, "skills", "alpha"), "alpha")
+	t.Chdir(dir)
+
+	out := new(bytes.Buffer)
+	cmd := newProfileCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json", "skills"})
+	require.NoError(t, cmd.Execute())
+
+	var result SkillProfile
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	require.Equal(t, "skills/alpha/SKILL.md", result.Path)
+}
+
+func TestProfile_SkillNameTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, filepath.Join(dir, "skills", "docs"), "docs")
+	writeSkill(t, filepath.Join(dir, "docs", "other"), "other")
+	t.Chdir(dir)
+
+	out := new(bytes.Buffer)
+	cmd := newProfileCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json", "docs"})
+	require.NoError(t, cmd.Execute())
+
+	var result SkillProfile
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	require.Equal(t, "SKILL.md", result.Path)
+}
+
+func TestProfile_BareNameWithoutSkillOrPathReportsSkillNotFound(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	cmd := newProfileCmd()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetArgs([]string{"docs"})
+	require.EqualError(t, cmd.Execute(), `skill "docs" not found in workspace`)
+}

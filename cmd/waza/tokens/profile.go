@@ -23,7 +23,8 @@ func newProfileCmd() *cobra.Command {
 section count, code block count, and workflow step detection.
 
 If the argument looks like a skill name (no path separators or file
-extension), it is resolved via workspace detection.
+extension), it is resolved via workspace detection. If no skill has that name
+but a file or directory of that name exists, it is treated as a path.
 
 Produces a one-line summary and optional warnings for each file.`,
 		Args: cobra.ArbitraryArgs,
@@ -161,18 +162,17 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("getting current directory: %w", err)
 	}
 
-	// If the first arg looks like a skill name, resolve via workspace
+	// If the first arg looks like a skill name, resolve via workspace,
+	// falling back to a path when no such skill exists but the path does.
 	if len(args) > 0 && !workspace.LooksLikePath(args[0]) {
-		ctx, ctxErr := workspace.DetectContext(rootDir)
-		if ctxErr != nil {
-			return fmt.Errorf("detecting workspace: %w", ctxErr)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0])
+		if resolveErr != nil {
+			return resolveErr
 		}
-		si, findErr := workspace.FindSkill(ctx, args[0])
-		if findErr != nil {
-			return findErr
+		if !isPath {
+			rootDir = skillDir
+			args = nil
 		}
-		rootDir = si.Dir
-		args = nil
 	}
 
 	// Find SKILL.md files specifically
