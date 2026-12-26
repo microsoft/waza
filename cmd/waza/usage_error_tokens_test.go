@@ -124,7 +124,12 @@ func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
 }
 
 func TestTokensCopilotFailuresAreCodedOnlyForSuggest(t *testing.T) {
-	for code, want := range tokensCopilotFailureCodes {
+	for code, want := range map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
+		execution.CodeProvider: usagetelemetry.ErrorTokensCopilotProviderFailed,
+		execution.CodeStart:    usagetelemetry.ErrorTokensCopilotStartFailed,
+		execution.CodeAuth:     usagetelemetry.ErrorTokensCopilotAuthFailed,
+		execution.CodeCreate:   usagetelemetry.ErrorTokensCopilotSessionCreateFailed,
+	} {
 		failure := fmt.Errorf("analyzing x: %w", &execution.CopilotFailure{Code: code, Err: errors.New("boom")})
 		require.Equal(t, want, commandErrorCode("tokens suggest", failure, true))
 		assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", failure, true))
@@ -143,7 +148,7 @@ func TestTokensErrorCodesRejectMixedAndTextualCauses(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", errors.Join(err, errors.New("other")), true))
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", errors.New(err.Error()), true), "text is never read")
-	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", specInvalidOptionsError(errors.New("x")), true))
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", withErrorCode(usagetelemetry.ErrorCheckInvalidOptions, errors.New("x")), true))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte("# a"), 0o644))
 	require.NoError(t, runTokensForTest(t, nil, "count", "a.md"))
 }

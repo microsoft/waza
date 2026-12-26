@@ -16,7 +16,6 @@ import (
 	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/tokens"
-	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -130,7 +129,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 	}
 
 	if !git.IsInRepo(rootDir) {
-		return &CodedError{Code: usagetelemetry.ErrorTokensCompareNotGit, Err: errors.New("not a git repository; compare command requires git")}
+		return compareNotGit(errors.New("not a git repository; compare command requires git"))
 	}
 
 	var baseRef, headRef string

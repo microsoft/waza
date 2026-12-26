@@ -1,27 +1,58 @@
 package tokens
 
 import (
+	"errors"
 	"io"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
-// CodedError marks a waza tokens failure at a typed boundary with the
-// taxonomy 1.3 code it is constructed for. It never changes the text.
-type CodedError struct {
-	Code usagetelemetry.ErrorCode
-	Err  error
+// Sentinels mark waza tokens failures without changing their text.
+var (
+	errTokensInvalidOptions = errors.New("tokens options invalid")
+	errCompareNotGit        = errors.New("tokens compare outside a git repository")
+)
+
+var tokensSentinelCodes = map[error]usagetelemetry.ErrorCode{
+	errTokensInvalidOptions: usagetelemetry.ErrorTokensInvalidOptions,
+	errCompareNotGit:        usagetelemetry.ErrorTokensCompareNotGit,
 }
 
-func (e *CodedError) Error() string { return e.Err.Error() }
-func (e *CodedError) Unwrap() error { return e.Err }
+// sentinelError attaches a failure-kind sentinel without changing the text.
+type sentinelError struct{ sentinel, err error }
+
+func (e *sentinelError) Error() string        { return e.err.Error() }
+func (e *sentinelError) Unwrap() error        { return e.err }
+func (e *sentinelError) Is(target error) bool { return target == e.sentinel }
 
 func invalidOptions(err error) error {
-	return &CodedError{Code: usagetelemetry.ErrorTokensInvalidOptions, Err: err}
+	return &sentinelError{sentinel: errTokensInvalidOptions, err: err}
 }
 
+func compareNotGit(err error) error {
+	return &sentinelError{sentinel: errCompareNotGit, err: err}
+}
+
+// tokensOutputError marks a failed or short write of a rendered report.
+type tokensOutputError struct{ err error }
+
+func (e *tokensOutputError) Error() string { return e.err.Error() }
+func (e *tokensOutputError) Unwrap() error { return e.err }
+
 func outputFailed(err error) error {
-	return &CodedError{Code: usagetelemetry.ErrorTokensOutputWriteFailed, Err: err}
+	return &tokensOutputError{err: err}
+}
+
+// ErrorNodeCode classifies one node of a waza tokens error tree. terminal
+// reports that the node decides its subtree. It never reads text.
+func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
+	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; the caller walks the tree.
+	case *sentinelError:
+		return tokensSentinelCodes[node.sentinel], true
+	case *tokensOutputError:
+		return usagetelemetry.ErrorTokensOutputWriteFailed, true
+	}
+	return usagetelemetry.NoErrorCode, false
 }
 
 // outputWriter codes failed writes of an encoded report, so an encoding

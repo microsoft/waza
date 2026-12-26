@@ -8,24 +8,21 @@ import (
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
-// classifyTokensError applies the single-cause rule of classifyRunError to
-// the waza tokens subcommands. Only tokens suggest reaches Copilot.
+// classifyTokensError admits a tokens code only for the subcommands the
+// contract lists for it. Only tokens suggest reaches Copilot.
 func classifyTokensError(command string, err error) usagetelemetry.ErrorCode {
-	return classifySingleCause(err, func(err error) (usagetelemetry.ErrorCode, bool) {
-		switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifySingleCause.
-		case *tokens.CodedError:
-			if !slices.Contains(tokensCodeCommands[node.Code], command) {
-				return usagetelemetry.NoErrorCode, true
+	code := classifyErrorTree(err, func(err error) (usagetelemetry.ErrorCode, bool) {
+		if command == "tokens suggest" {
+			if code, terminal := copilotFailureNode(err, tokensCopilotFailureCodes); terminal {
+				return code, true
 			}
-			return node.Code, true
-		case *execution.CopilotFailure:
-			if command != "tokens suggest" {
-				return usagetelemetry.NoErrorCode, true
-			}
-			return tokensCopilotFailureCodes[node.Code], true
 		}
-		return usagetelemetry.NoErrorCode, false
+		return tokens.ErrorNodeCode(err)
 	})
+	if !slices.Contains(tokensCodeCommands[code], command) {
+		return usagetelemetry.NoErrorCode
+	}
+	return code
 }
 
 // tokensCopilotFailureCodes admits only these typed Copilot failures; any
@@ -40,7 +37,11 @@ var tokensCopilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.Erro
 // tokensCodeCommands lists the subcommands the taxonomy 1.3 contract admits
 // for each tokens code, so a code never classifies another subcommand.
 var tokensCodeCommands = map[usagetelemetry.ErrorCode][]string{
-	usagetelemetry.ErrorTokensInvalidOptions:    {"tokens count", "tokens check", "tokens compare", "tokens profile", "tokens suggest"},
-	usagetelemetry.ErrorTokensCompareNotGit:     {"tokens compare"},
-	usagetelemetry.ErrorTokensOutputWriteFailed: {"tokens count", "tokens check", "tokens compare", "tokens profile"},
+	usagetelemetry.ErrorTokensInvalidOptions:             {"tokens count", "tokens check", "tokens compare", "tokens profile", "tokens suggest"},
+	usagetelemetry.ErrorTokensCompareNotGit:              {"tokens compare"},
+	usagetelemetry.ErrorTokensOutputWriteFailed:          {"tokens count", "tokens check", "tokens compare", "tokens profile"},
+	usagetelemetry.ErrorTokensCopilotProviderFailed:      {"tokens suggest"},
+	usagetelemetry.ErrorTokensCopilotStartFailed:         {"tokens suggest"},
+	usagetelemetry.ErrorTokensCopilotAuthFailed:          {"tokens suggest"},
+	usagetelemetry.ErrorTokensCopilotSessionCreateFailed: {"tokens suggest"},
 }

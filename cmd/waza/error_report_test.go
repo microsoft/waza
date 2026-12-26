@@ -65,12 +65,11 @@ func TestErrorReport_CommandLineAndVerdictPredicates(t *testing.T) {
 func TestErrorReport_CommandsPrintOneDiagnostic(t *testing.T) {
 	isolateUsageTelemetry(t)
 	commandLine := failureLine(failureContext{commandLine: true})
-	unclassified := faultLine(usagetelemetry.NoErrorCode)
 	commands := map[string]struct {
 		args  []string
 		fault string
 	}{
-		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, unclassified},
+		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, faultLine(usagetelemetry.ErrorTokensInvalidOptions)},
 		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, faultLine(usagetelemetry.ErrorCoverageRootInvalid)},
 		"grade":    {[]string{"grade", "eval.yaml"}, commandLine},
 		"new eval": {[]string{"new", "eval"}, commandLine},
