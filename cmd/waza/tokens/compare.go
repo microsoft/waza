@@ -129,7 +129,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 	}
 
 	if !git.IsInRepo(rootDir) {
-		return compareNotGit(errors.New("not a git repository; compare command requires git"))
+		return &sentinelError{sentinel: errCompareNotGit, err: errors.New("not a git repository; compare command requires git")}
 	}
 
 	var baseRef, headRef string

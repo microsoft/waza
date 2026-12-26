@@ -30,22 +30,13 @@ func invalidOptions(err error) error {
 	return &sentinelError{sentinel: errTokensInvalidOptions, err: err}
 }
 
-func compareNotGit(err error) error {
-	return &sentinelError{sentinel: errCompareNotGit, err: err}
-}
-
 // tokensOutputError marks a failed or short write of a rendered report.
 type tokensOutputError struct{ err error }
 
 func (e *tokensOutputError) Error() string { return e.err.Error() }
 func (e *tokensOutputError) Unwrap() error { return e.err }
 
-func outputFailed(err error) error {
-	return &tokensOutputError{err: err}
-}
-
-// ErrorNodeCode classifies one node of a waza tokens error tree. terminal
-// reports that the node decides its subtree. It never reads text.
+// ErrorNodeCode classifies one tokens error node by type, never by text.
 func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; the caller walks the tree.
 	case *sentinelError:
@@ -56,9 +47,8 @@ func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 	return usagetelemetry.NoErrorCode, false
 }
 
-// outputWriter codes failed writes of an encoded report, so an encoding
-// failure, which never reaches the writer, stays unclassified. A short write
-// counts as a failure.
+// outputWriter codes failed and short report writes; an encoding failure
+// never reaches the writer, so it stays unclassified.
 type outputWriter struct{ w io.Writer }
 
 func (o outputWriter) Write(p []byte) (int, error) {
@@ -67,7 +57,7 @@ func (o outputWriter) Write(p []byte) (int, error) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		return n, outputFailed(err)
+		return n, &tokensOutputError{err: err}
 	}
 	return n, nil
 }

@@ -118,11 +118,7 @@ func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
 				root.SetErr(new(bytes.Buffer))
 				root.SetArgs(append([]string{"tokens"}, args...))
 				err := root.Execute()
-				if name == "short" {
-					assert.ErrorIs(t, err, io.ErrShortWrite)
-				} else {
-					assert.ErrorContains(t, err, "pipe closed")
-				}
+				assert.ErrorContains(t, err, map[string]string{"failed": "pipe closed", "short": io.ErrShortWrite.Error()}[name])
 				requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
 					"Check that the output pipe or redirect target is still open and writable.")
 			})
