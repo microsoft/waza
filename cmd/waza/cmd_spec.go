@@ -285,13 +285,13 @@ type specVerifyEvalConfig struct {
 func specverifyLoadEvalConfig(evalPath string) (*specVerifyEvalConfig, error) {
 	data, err := os.ReadFile(evalPath)
 	if err != nil {
-		return nil, fmt.Errorf("reading eval.yaml: %w", err)
+		return nil, &specverify.InputError{Err: fmt.Errorf("reading eval.yaml: %w", err)}
 	}
 	var raw struct {
 		Config specVerifyEvalConfig `yaml:"config"`
 	}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parsing eval.yaml: %w", err)
+		return nil, &specverify.InputError{Err: &specEvalDecodeError{err: fmt.Errorf("parsing eval.yaml: %w", err)}}
 	}
 	return &raw.Config, nil
 }
