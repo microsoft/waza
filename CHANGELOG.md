@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
   `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
   `hint` and `exit_code` (#1632).
+- Invalid `.waza.yaml` loads in `run`, `results list`, `results compare`,
+  `check`, `init`, `registry search`, `quality` and `adversarial` report a
+  setup problem and a fix hint. The seven taxonomy 1.3 codes describe a
+  `runtime_error` at the `input` stage; exit codes are unchanged (#1687).
 
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume

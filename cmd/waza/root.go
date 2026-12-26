@@ -184,18 +184,22 @@ func commandOutcome(err error, code int, entered bool) string {
 
 // commandErrorClassifiers maps each command with its own taxonomy classifier.
 var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
-	"run":         classifyRunError,
-	"quality":     classifyQualityError,
-	"grade":       classifyGradeError,
-	"adversarial": classifyAdversarialError,
-	"new eval":    classifyNewEvalError,
-	"check":       classifyCheckError,
-	"spec verify": classifySpecError,
-	"coverage":    classifyCoverageError,
+	"run":             withProjectConfigCode(usagetelemetry.ErrorRunConfigInvalid, classifyRunError),
+	"quality":         withProjectConfigCode(usagetelemetry.ErrorQualityConfigInvalid, classifyQualityError),
+	"grade":           classifyGradeError,
+	"adversarial":     withProjectConfigCode(usagetelemetry.ErrorAdversarialProjectConfigInvalid, classifyAdversarialError),
+	"new eval":        classifyNewEvalError,
+	"check":           withProjectConfigCode(usagetelemetry.ErrorCheckConfigInvalid, classifyCheckError),
+	"spec verify":     classifySpecError,
+	"coverage":        classifyCoverageError,
+	"init":            withProjectConfigCode(usagetelemetry.ErrorInitConfigInvalid, nil),
+	"registry search": withProjectConfigCode(usagetelemetry.ErrorRegistrySearchConfigInvalid, nil),
+	"results list":    withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
+	"results compare": withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
 }
 
 // commandErrorCode classifies a command failure only by its exact command and
-// an errors.Is sentinel; every other failure stays unclassified.
+// a sentinel or typed error; every other failure stays unclassified.
 func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
 	if err == nil || !entered || errors.Is(err, context.Canceled) {
 		return usagetelemetry.NoErrorCode
