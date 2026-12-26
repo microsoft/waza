@@ -74,7 +74,7 @@ func TestAdversarialSkillInEmptyWorkspaceIsUnavailable(t *testing.T) {
 	assert.Equal(t, usagetelemetry.ErrorAdversarialSkillUnavailable, commandErrorCode("adversarial", err, true))
 }
 
-func TestAdversarialSkillWithBrokenConfigStaysUnclassified(t *testing.T) {
+func TestAdversarialSkillWithBrokenConfigUsesProjectConfigCode(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("paths: [unterminated\n"), 0o600))
@@ -85,7 +85,7 @@ func TestAdversarialSkillWithBrokenConfigStaysUnclassified(t *testing.T) {
 	cmd.SetArgs([]string{"--model", "gpt-4o", "--skill", "ghost"})
 	err := cmd.Execute()
 	require.ErrorContains(t, err, "loading workspace configuration")
-	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("adversarial", err, true))
+	assert.Equal(t, usagetelemetry.ErrorAdversarialProjectConfigInvalid, commandErrorCode("adversarial", err, true))
 }
 
 func TestAdversarialCommandFailuresAreClassified(t *testing.T) {

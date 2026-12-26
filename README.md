@@ -284,7 +284,8 @@ contract and the
 ## Quick Start
 
 `waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
-the command exits with code 2 before running the evaluation. See the
+the command reports a setup problem and exits with code 2 before running the
+evaluation. See the
 [project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
 to correct the reported problem.
 

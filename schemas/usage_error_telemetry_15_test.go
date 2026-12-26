@@ -16,9 +16,9 @@ import (
 
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
-	usageError15SchemaSHA256   = "ba6f77df1533bacdf310594aab8ae9d25d0e6559bf88324b6865338dea60f3dc"
-	usageError13TaxonomySHA256 = "5c7afc9ff5a215d21fcac53fa092c1a70d5ff9a10f6aee12e9e2864f43a2479e"
-	usageError15ManifestSHA256 = "d5bfb63ff5fb98b308e8cd628db2f3d53ebc4beb0ef2e32866fefc175edab1da"
+	usageError15SchemaSHA256   = "21674cb9aa71dc5e8f26bf7a1e6fc390126385ab9f0f2d513e3b4aa21e79f538"
+	usageError13TaxonomySHA256 = "3854840b8ac2bb533d5f9f04c874d70c6c256b40350be002e358d8033dae081f"
+	usageError15ManifestSHA256 = "4e48b127702cfd81b6d19ef17933b35f5f327442d6fc04f4f436ae3381ec347b"
 )
 
 type taxonomy13 struct {
@@ -28,6 +28,8 @@ type taxonomy13 struct {
 		ErrorCode       string `json:"error_code"`
 		ErrorStage      string `json:"error_stage"`
 		Classification  string `json:"classification"`
+		Category        string
+		Severity        string
 		Coordinates     []struct {
 			Event, Command, Outcome string
 			TaxonomyVersion         string `json:"taxonomy_version"`
@@ -80,25 +82,33 @@ func TestUsageErrorTelemetry15CanonicalArtifacts(t *testing.T) {
 		require.Contains(t, taxonomy.FaultClasses, class)
 	}
 	const copilot = "GitHub Copilot"
+	const projectConfigHint = "Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field."
 	want := map[string][3]string{
-		"run_copilot_send_failed":         {"external", copilot, "The Copilot service rejected or dropped the request; check its status and retry."},
-		"run_copilot_resume_failed":       {"external", copilot, "Copilot could not resume the session; rerun the evaluation."},
-		"run_copilot_first_event_timeout": {"external", copilot, "Copilot did not start the turn in time; check its status, or raise the first-event timeout."},
-		"run_task_timed_out":              {"user", "", "Raise `timeout_seconds` in the eval config, or shorten the task."},
-		"run_tool_policy_denied":          {"user", "", "Add the tool to the agent's `tools:` allow-list, or change the task so it does not need it."},
-		"run_duplicate_model":             {"user", "", "Pass each `--model` value only once."},
-		"run_invalid_options":             {"user", "", "Fix the conflicting or invalid `waza run` options shown above."},
-		"run_discovery_empty":             {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
-		"run_discovery_incomplete":        {"user", "", "Add an eval file for each skill that `--strict` listed as missing one, or run without `--strict` to skip those skills."},
-		"run_workspace_no_eval":           {"user", "", "Run from a skill workspace, or pass the eval spec path."},
-		"run_output_write_failed":         {"user", "", "Make the output directory writable and rerun."},
-		"run_skill_not_found":             {"user", "", "Check the skill name, or pass the path to its eval spec."},
-		"cli_unknown_command":             {"user", "", "Check the command name; run `waza --help` to list the available commands."},
-		"cli_unknown_flag":                {"user", "", "Check the flag spelling; run the command with --help to list its flags."},
-		"cli_invalid_flag_value":          {"user", "", "Give the flag a valid value; run the command with --help to see what it accepts."},
-		"cli_invalid_arguments":           {"user", "", "Check the arguments; run the command with --help to see its usage."},
-		"cli_missing_required_flag":       {"user", "", "Add the required flag; run the command with --help to see which flags are required."},
-		"cli_invalid_flag_combination":    {"user", "", "Fix the flag combination; run the command with --help to see which flags go together."},
+		"run_config_invalid":                 {"user", "", projectConfigHint},
+		"results_config_invalid":             {"user", "", projectConfigHint},
+		"check_config_invalid":               {"user", "", projectConfigHint},
+		"init_config_invalid":                {"user", "", projectConfigHint},
+		"registry_search_config_invalid":     {"user", "", projectConfigHint},
+		"quality_config_invalid":             {"user", "", projectConfigHint},
+		"adversarial_project_config_invalid": {"user", "", projectConfigHint},
+		"run_copilot_send_failed":            {"external", copilot, "The Copilot service rejected or dropped the request; check its status and retry."},
+		"run_copilot_resume_failed":          {"external", copilot, "Copilot could not resume the session; rerun the evaluation."},
+		"run_copilot_first_event_timeout":    {"external", copilot, "Copilot did not start the turn in time; check its status, or raise the first-event timeout."},
+		"run_task_timed_out":                 {"user", "", "Raise `timeout_seconds` in the eval config, or shorten the task."},
+		"run_tool_policy_denied":             {"user", "", "Add the tool to the agent's `tools:` allow-list, or change the task so it does not need it."},
+		"run_duplicate_model":                {"user", "", "Pass each `--model` value only once."},
+		"run_invalid_options":                {"user", "", "Fix the conflicting or invalid `waza run` options shown above."},
+		"run_discovery_empty":                {"user", "", "Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."},
+		"run_discovery_incomplete":           {"user", "", "Add an eval file for each skill that `--strict` listed as missing one, or run without `--strict` to skip those skills."},
+		"run_workspace_no_eval":              {"user", "", "Run from a skill workspace, or pass the eval spec path."},
+		"run_output_write_failed":            {"user", "", "Make the output directory writable and rerun."},
+		"run_skill_not_found":                {"user", "", "Check the skill name, or pass the path to its eval spec."},
+		"cli_unknown_command":                {"user", "", "Check the command name; run `waza --help` to list the available commands."},
+		"cli_unknown_flag":                   {"user", "", "Check the flag spelling; run the command with --help to list its flags."},
+		"cli_invalid_flag_value":             {"user", "", "Give the flag a valid value; run the command with --help to see what it accepts."},
+		"cli_invalid_arguments":              {"user", "", "Check the arguments; run the command with --help to see its usage."},
+		"cli_missing_required_flag":          {"user", "", "Add the required flag; run the command with --help to see which flags are required."},
+		"cli_invalid_flag_combination":       {"user", "", "Fix the flag combination; run the command with --help to see which flags go together."},
 		"assure_calibrate_output_unsupported": {"user", "",
 			"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."},
 		"compare_policy_with_result_files": {"user", "",

@@ -1981,7 +1981,8 @@ fix hint. Unclassified errors count as possible waza bugs. Set
 `WAZA_ERROR_FORMAT=json` to get the error as one JSON object on stderr. Exit
 codes are unchanged. The
 [troubleshooting errors reference](https://microsoft.github.io/waza/reference/errors/)
-lists every code.
+lists every code. The commands that validate `.waza.yaml` during setup report
+invalid project configuration as a setup problem, with a hint to fix the file.
 
 ### Port Already in Use
 

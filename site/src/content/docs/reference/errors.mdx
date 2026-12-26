@@ -145,6 +145,13 @@ repository, and are never sent as telemetry fields.
 | `adversarial_skill_unavailable` | user | Pass `--skill` with a skill in this workspace, or use `--engine mock`. |
 | `adversarial_spec_invalid` | user | Fix the eval spec, and run `waza check` on it to see the problem. |
 | `adversarial_spec_not_found` | user | Check the `--spec` path passed to `waza adversarial`. |
+| `run_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `results_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `check_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `init_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `registry_search_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `quality_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `adversarial_project_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
@@ -172,3 +179,9 @@ an artifacts or output location that cannot be written, and Copilot provider,
 start, authentication and session-create failures during the run. An unsafe
 verdict is not an error and prints no line. Other taxonomy 1.3 codes are
 listed here once the CLI reports them.
+
+The seven project configuration codes report `.waza.yaml` load failures as
+setup problems and point to the [waza-yaml reference](/waza/reference/waza-yaml/).
+`results list` and `results compare` share `results_config_invalid`.
+`adversarial_config_invalid` still describes invalid command options, not the
+project file.
