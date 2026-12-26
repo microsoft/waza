@@ -114,9 +114,11 @@ receipt_matches() {
   jq -e --argjson current "$current" '.[0] == $current' <<<"$recorded" >/dev/null
 }
 
-# Override candidates: comments by an owner, member or collaborator whose
-# visible text (outside fenced code and > quotes) has the marker on a line of
-# its own and a reason on another line, newest first. A candidate without a
+# Override candidates: comments by a user, not a bot, whose visible text
+# (outside fenced code and > quotes, less up to three leading spaces) has the
+# marker on a line of its own and a reason outside HTML comments, newest first.
+# GitHub can report a private organization member as a contributor, so the role
+# lookup, not the author association, decides who qualifies. A candidate without a
 # positive integer ID, or a node ID, login or link with whitespace, is an error,
 # as is a response that is not one or more JSON array pages.
 override_candidates='
@@ -127,23 +129,28 @@ def visible:
         # Only the same character, at least as long and followed by nothing but spaces, closes a fence.
         (if $m != null and $m.f[0:1] == $open[0:1] and ($m.f | length) >= ($open | length) and ($m.rest | test("^\\s*$"))
          then .fence = null else . end)
-      elif $m != null then .fence = $m.f
+      # A backtick fence info string cannot hold a backtick; such a line starts with inline code instead.
+      elif $m != null and ($m.f[0:1] == "~" or ($m.rest | test("`") | not)) then .fence = $m.f
       elif ($l | test("^ {0,3}>")) then .
-      else .lines += [$l | sub("\\s+$"; "")] end)
+      else .lines += [$l | sub("^ {0,3}"; "") | sub("\\s+$"; "")] end)
   | .lines;
 if length == 0 or any(.[]; type != "array") then error("pages") else . end
-| [.[][] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+| [.[][] | select(.user.type == "User")
   | (visible) as $lines
-  | select(any($lines[]; . == $marker) and any($lines[]; . != $marker and test("\\S")))
-  | {id, node: .node_id, login: .user.login, url: .html_url,
-     note: ([$lines[] | select(. != $marker)] | join("\n") | gsub("^\\s+|\\s+$"; ""))}]
+  # An HTML comment, another marker included, does not render, so it is no reason.
+  | ([$lines[] | select(. != $marker)] | join("\n") | gsub("<!--[\\s\\S]*?(-->|\\z)"; "") | gsub("^\\s+|\\s+$"; "")) as $note
+  | select(any($lines[]; . == $marker) and ($note | test("\\S")))
+  | {id, node: .node_id, login: .user.login, url: .html_url, note: $note}]
 | if all(.[]; (.id | type == "number" and . > 0 and . == floor) and all(.node, .login, .url; type == "string" and test("^\\S+$")))
   then sort_by(.id) | reverse else error("override comment") end'
 
-# override admits the tag on the newest candidate comment that is not minimized
-# and whose author's repository role is admin or maintain.
+# override admits the tag on the newest candidate comment whose author's
+# repository role is admin or maintain and that is neither minimized nor edited.
+# Each author's role is read once and only their comments' state is read, so
+# comments by other accounts cost one lookup per account, not per comment.
 override() {
-  local marker comments found cid node login link minimized role note
+  local marker comments found cid node login link state note
+  local -A roles=()
   marker="<!-- waza-release-override:v1 sha=$sha scope=$scope -->"
   comments="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100")" ||
     broken "cannot list the comments of release tracker #$number"
@@ -152,27 +159,32 @@ override() {
   [ -n "$found" ] || return 0
   # A native Windows jq ends interior lines with CR.
   while read -r cid node login link; do
-    # REST omits whether a comment is minimized; a minimized override is withdrawn.
-    minimized="$(gh api graphql -f id="$node" -f query='query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized } } }' \
-      --jq .data.node.isMinimized)" || broken "cannot read whether comment $cid is minimized"
-    case "${minimized//$'\r'/}" in
-      true) continue ;;
-      false) ;;
-      *) broken "cannot read whether comment $cid is minimized" ;;
-    esac
-    role="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .role_name)" ||
-      broken "cannot read the repository role of $login"
-    # gh prints nothing for a missing role_name; any other role, custom ones included, is not admin or maintain.
-    role="${role//$'\r'/}"
-    [ -n "$role" ] || broken "cannot read the repository role of $login"
-    if [ "$role" = admin ] || [ "$role" = maintain ]; then
-      note="$(jq -rs --arg marker "$marker" --argjson id "$cid" "$override_candidates"' | .[] | select(.id == $id) | .note' <<<"$comments")" ||
-        broken "cannot read the comments of release tracker #$number"
-      echo "Tag $tag admitted by $login's override on release tracker #$number: $link"
-      printf '### Release tracker override\n\nTag `%s` at `%s` was admitted by @%s'"'"'s [override](%s) on #%s although %s.\n\n%s\n' \
-        "$tag" "$sha" "$login" "$link" "$number" "$reason" "${note//$'\r'/}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-      exit 0
+    if [ -z "${roles[$login]+set}" ]; then
+      roles[$login]="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .role_name)" ||
+        broken "cannot read the repository role of $login"
+      # gh prints nothing for a missing role_name; any other role, custom ones included, is not admin or maintain.
+      roles[$login]="${roles[$login]//$'\r'/}"
+      [ -n "${roles[$login]}" ] || broken "cannot read the repository role of $login"
     fi
+    case "${roles[$login]}" in
+      admin | maintain) ;;
+      *) continue ;;
+    esac
+    # REST omits whether a comment is minimized or edited. A minimized override is
+    # withdrawn, and a writer can edit another user's comment, so an edited one does not count.
+    state="$(gh api graphql -f id="$node" -f query='query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized lastEditedAt } } }' \
+      --jq '.data.node | "\(.isMinimized) \(.lastEditedAt != null)"')" || broken "cannot read whether comment $cid is minimized or edited"
+    case "${state//$'\r'/}" in
+      "false false") ;;
+      "true false" | "true true" | "false true") continue ;;
+      *) broken "cannot read whether comment $cid is minimized or edited" ;;
+    esac
+    note="$(jq -rs --arg marker "$marker" --argjson id "$cid" "$override_candidates"' | .[] | select(.id == $id) | .note' <<<"$comments")" ||
+      broken "cannot read the comments of release tracker #$number"
+    echo "Tag $tag admitted by $login's override on release tracker #$number: $link"
+    printf '### Release tracker override\n\nTag `%s` at `%s` was admitted by @%s'"'"'s [override](%s) on #%s although %s.\n\n%s\n' \
+      "$tag" "$sha" "$login" "$link" "$number" "$reason" "${note//$'\r'/}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+    exit 0
   done <<<"${found//$'\r'/}"
 }
 

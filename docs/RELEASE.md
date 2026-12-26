@@ -394,17 +394,22 @@ reason goes on another line:
 <!-- waza-release-override:v1 sha=<40-hex commit> scope=1447,1448 -->
 ```
 
-Only a comment by an owner, member or collaborator whose repository role is
-`admin` or `maintain` counts. The newest such comment admits the tag, and the
-`setup-version` job summary records its author, link and reason. A marker for
-another commit or scope, without a reason, inside fenced code or a `>` quote,
-or sharing a line with other text is ignored, so a later scope change needs a
-new override. Minimizing the comment withdraws it. A failed comment, minimized
-state or role lookup, or a role response without a role name, fails closed, as
-does an override comment record without a
-positive integer ID or with whitespace in its node ID, login or link. With no
-tracker there is nothing to override, and an override does not bypass the
-milestone check.
+Only an unedited comment by a user whose repository role is `admin` or
+`maintain` counts, whatever author association GitHub reports. Anyone with
+write access can edit another user's comment, so an edited override needs a
+new comment. The newest such comment admits the tag, and the `setup-version`
+job summary records its author, link and reason. A marker for another commit
+or scope, without a reason outside HTML comments, indented four or more
+spaces, inside fenced code or a `>` quote, sharing a line with other text, or
+from a bot is ignored, so a later scope change needs a new override.
+Minimizing the comment withdraws it. A failed comment, minimized or edited
+state, or role lookup, or a role response without a role name, fails closed,
+as does an override comment record without a positive integer ID or with
+whitespace in its node ID, login or link. Each author's role is read once,
+before any comment state, so a marked comment whose author's role cannot be
+read blocks admission even when minimized; delete it instead. With no tracker
+there is nothing to override, and an override does not bypass the milestone
+check.
 
 ## What the Workflow Does
 

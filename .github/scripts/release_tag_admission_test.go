@@ -243,7 +243,7 @@ func artifactsPage(t *testing.T, live []string, expired ...string) string {
 }
 
 func trackerComment(id int, login, association, body string) map[string]any {
-	return map[string]any{"id": id, "node_id": fmt.Sprintf("IC_%d", id), "user": map[string]any{"login": login}, "author_association": association,
+	return map[string]any{"id": id, "node_id": fmt.Sprintf("IC_%d", id), "user": map[string]any{"login": login, "type": "User"}, "author_association": association,
 		"body": body, "html_url": fmt.Sprintf("https://github.com/microsoft/waza/issues/1500#issuecomment-%d", id)}
 }
 
@@ -281,8 +281,8 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	role := func(login string) string {
 		return "api repos/microsoft/waza/collaborators/" + login + "/permission --jq .role_name"
 	}
-	minimized := func(id int) string {
-		return fmt.Sprintf("api graphql -f id=IC_%d -f query=query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized } } } --jq .data.node.isMinimized", id)
+	state := func(id int) string {
+		return fmt.Sprintf(`api graphql -f id=IC_%d -f query=query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized lastEditedAt } } } --jq .data.node | "\(.isMinimized) \(.lastEditedAt != null)"`, id)
 	}
 	expandedMarkers := "<!-- waza-release-scope:1449,1447,1448 -->\n<!-- waza-release-verified:1447@2026-12-23T15:20:49Z,1448@2026-12-23T16:00:00Z,1449@2026-12-24T09:00:00Z -->"
 	approved := readinessIssue(1500, "Release v0.43.0", trackerMarkers, "agent:tracking", "release:ready")
@@ -307,24 +307,37 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 	// Attempt 10 qualified: 9 sorts after it as text, 13 is newer, 11 expired, 12 is another commit's.
 	listing := artifactsPage(t, []string{receipt(9), receipt(13)}) + artifactsPage(t, []string{receipt(10), "release-readiness-" + other + "-702-12"}, receipt(11))
 	marker := "<!-- waza-release-override:v1 sha=" + sha + " scope=1447,1448 -->"
-	ignored := []map[string]any{trackerComment(302, "writer", "COLLABORATOR", marker+"\nPlease ship."),
+	bot := trackerComment(315, "release-bot[bot]", "NONE", marker+"\nShip it.")
+	bot["user"] = map[string]any{"login": "release-bot[bot]", "type": "Bot"}
+	// The newest are an edited comment, reasons that are only HTML comments and a bot's; a marker
+	// indented four spaces is code. A contributor and a writer are not admins or maintainers.
+	ignored := []map[string]any{trackerComment(319, "drive-by", "NONE", marker+"\nShip it now."),
+		trackerComment(318, "maint", "MEMBER", marker+"\nShip it."), trackerComment(317, "maint", "MEMBER", marker+"\n"+
+			strings.Replace(marker, "1447,1448", "1447", 1)), trackerComment(316, "maint", "MEMBER", marker+"\n<!-- reason pending -->"), bot,
+		trackerComment(302, "writer", "COLLABORATOR", marker+"\nPlease ship."),
 		trackerComment(303, "maint", "MEMBER", strings.Replace(marker, "1447,1448", "1447", 1)+"\nShip the smaller scope."),
-		trackerComment(304, "maint", "MEMBER", "  "+marker+"\n"), trackerComment(305, "drive-by", "CONTRIBUTOR", marker+"\nShip it."),
+		trackerComment(304, "maint", "MEMBER", "    "+marker+"\nShip it."), trackerComment(305, "drive-by", "CONTRIBUTOR", marker+"\nShip it."),
 		trackerComment(306, "maint", "MEMBER", "> "+marker+"\n> Ship it.\nNot yet."), trackerComment(307, "maint", "MEMBER", "```\n"+marker+"\n```\nUse this marker."),
 		trackerComment(308, "maint", "MEMBER", "Ship it "+marker), trackerComment(309, "maint", "MEMBER", marker+"\n> Ship it."),
 		trackerComment(310, "maint", "MEMBER", marker+"\nShip it."), trackerComment(313, "maint", "MEMBER", "````\n```\n"+marker+"\nShip it.\n````"),
 		trackerComment(314, "maint", "MEMBER", "~~~\n~~~ not a close\n"+marker+"\nShip it.\n~~~")}
-	withdrawn := map[string]string{minimized(310): "true\n", minimized(302): "false\n", role("writer"): "write\n"}
+	// A role is read once per author, and a comment's state only for an admin or maintainer.
+	withdrawn := map[string]string{role("drive-by"): "read\n", role("maint"): "maintain\n", state(318): "false true\n", state(310): "true false\n",
+		role("writer"): "write\n"}
+	skipped := []string{comments, role("drive-by"), role("maint"), state(318), state(310), role("writer")}
 	servedOverrides := func(extra map[string]string) map[string]string {
 		for call, body := range withdrawn {
 			extra[call] = body
 		}
 		return served(unapproved, extra)
 	}
-	maintOverride := trackerComment(301, "maint", "MEMBER", marker+"\r\n#1449 moves to v0.44.0.\r\nThe scope comment is updated.\r\n")
+	// Copied from the refusal, indented, after a line that starts with inline code, by a
+	// maintainer whose private organization membership GitHub reports as a contribution.
+	maintOverride := trackerComment(301, "maint", "CONTRIBUTOR",
+		"```gh issue edit 1449 --milestone v0.44.0``` ran.\r\n  "+marker+"\r\n#1449 moves to v0.44.0.\r\nThe scope comment is updated.\r\n")
 	// A string ID would sort as the newest comment; a spaced login would shift the fields read after it.
 	unnumbered, spaced := trackerComment(311, "maint", "MEMBER", marker+"\nShip it."), trackerComment(312, "maint", "MEMBER", marker+"\nShip it.")
-	unnumbered["id"], spaced["user"] = "spoofed", map[string]any{"login": "maint er"}
+	unnumbered["id"], spaced["user"] = "spoofed", map[string]any{"login": "maint er", "type": "User"}
 	qualified := "Tag v0.43.0 qualified by Release Qualification run 702 attempt 10: https://github.com/microsoft/waza/actions/runs/702\n"
 	admitted := qualified + "Tag v0.43.0 admitted: release tracker #1500 is approved as Release Qualification run 702 recorded it\n"
 	refused, broken := "::error::Tag v0.43.0 refused: ", "::error::Cannot admit tag v0.43.0: "
@@ -360,19 +373,20 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 		{name: "receipt without a tracker", code: 1, stdout: qualified, calls: append(read, download(10), comments), scope: "1447,1448",
 			stderr:   refused + "release tracker #1500 changed after " + receipt(10) + " recorded it",
 			fixtures: served(approved, map[string]string{artifacts: listing, download(10): readinessReceipt(sha, "0.43.0", "null"), comments: "[]"})},
-		{name: "maintainer override", calls: append(scoped, comments, minimized(310), minimized(302), role("writer"), minimized(301), role("maint")),
+		{name: "maintainer override", calls: append(append(scoped, skipped...), state(301)),
 			stdout: qualified + "Tag v0.43.0 admitted by maint's override on release tracker #1500: https://github.com/microsoft/waza/issues/1500#issuecomment-301\n",
 			summary: "### Release tracker override\n\nTag `v0.43.0` at `" + sha + "` was admitted by @maint's [override](https://github.com/microsoft/waza/issues/1500#issuecomment-301) " +
-				"on #1500 although release tracker #1500 is not approved with release:ready.\n\n#1449 moves to v0.44.0.\nThe scope comment is updated.\n",
+				"on #1500 although release tracker #1500 is not approved with release:ready.\n\n" +
+				"```gh issue edit 1449 --milestone v0.44.0``` ran.\n#1449 moves to v0.44.0.\nThe scope comment is updated.\n",
 			fixtures: servedOverrides(map[string]string{comments: ghPages(t, append([]map[string]any{maintOverride}, ignored...)),
-				minimized(301): "false\n", role("maint"): "maintain\n"})},
-		{name: "overrides that do not qualify", code: 1, stdout: qualified, calls: append(scoped, comments, minimized(310), minimized(302), role("writer")),
+				state(301): "false false\n"})},
+		{name: "overrides that do not qualify", code: 1, stdout: qualified, calls: append(scoped, skipped...),
 			scope: "1447,1448", stderr: refused + "release tracker #1500 is not approved with release:ready",
 			fixtures: servedOverrides(map[string]string{comments: ghPages(t, ignored)})},
 		{name: "override with an unscoped milestone issue", code: 1, stdout: qualified, calls: scoped,
 			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md",
 			fixtures: servedOverrides(map[string]string{members: inMilestone(1447, 1448, 1449), comments: ghPages(t, []map[string]any{maintOverride}),
-				minimized(301): "false\n", role("maint"): "maintain\n"})},
+				state(301): "false false\n"})},
 		{name: "no tracker", code: 1, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs, trackerList: "[]"},
 			stderr: refused + "no single open Release v0.43.0 issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"},
 		{name: "tracker read error", code: 2, stdout: qualified, calls: base, fixtures: map[string]string{runsQuery(sha): runs},
@@ -391,23 +405,23 @@ func TestReleaseTagAdmissionReadiness(t *testing.T) {
 			stderr: broken + "cannot list the comments of release tracker #1500"},
 		{name: "empty comment list", code: 2, stdout: qualified, calls: append(scoped, comments), fixtures: served(unapproved, map[string]string{comments: ""}),
 			stderr: broken + "cannot read the comments of release tracker #1500"},
-		{name: "minimized lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301)),
-			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride})}),
-			stderr:   broken + "cannot read whether comment 301 is minimized"},
-		{name: "minimized state unknown", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301)),
-			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), minimized(301): "null\n"}),
-			stderr:   broken + "cannot read whether comment 301 is minimized"},
+		{name: "minimized lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint"), state(301)),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "maintain\n"}),
+			stderr:   broken + "cannot read whether comment 301 is minimized or edited"},
+		{name: "minimized state unknown", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint"), state(301)),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "maintain\n", state(301): "null false\n"}),
+			stderr:   broken + "cannot read whether comment 301 is minimized or edited"},
 		{name: "override comment without a numeric ID", code: 2, stdout: qualified, calls: append(scoped, comments),
 			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride, unnumbered})}),
 			stderr:   broken + "cannot read the comments of release tracker #1500"},
 		{name: "override comment with a spaced login", code: 2, stdout: qualified, calls: append(scoped, comments),
 			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride, spaced})}),
 			stderr:   broken + "cannot read the comments of release tracker #1500"},
-		{name: "role lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301), role("maint")),
-			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), minimized(301): "false\n"}),
+		{name: "role lookup error", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint")),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride})}),
 			stderr:   broken + "cannot read the repository role of maint"},
-		{name: "role without a name", code: 2, stdout: qualified, calls: append(scoped, comments, minimized(301), role("maint")),
-			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), minimized(301): "false\n", role("maint"): "\n"}),
+		{name: "role without a name", code: 2, stdout: qualified, calls: append(scoped, comments, role("maint")),
+			fixtures: served(unapproved, map[string]string{comments: ghPages(t, []map[string]any{maintOverride}), role("maint"): "\n"}),
 			stderr:   broken + "cannot read the repository role of maint"},
 		{name: "issue added to the milestone after planning", code: 1, stdout: qualified, calls: listed, fixtures: served(approved, map[string]string{members: inMilestone(1449, 1447, 1448)}),
 			stderr: refused + "open issues #1449 in milestone v0.43.0 are outside the scope of release tracker #1500; run the release planner, then approve and qualify again; see docs/RELEASE.md"},
