@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   judge provider, start, authentication and session-create failures, and a
   judge answer that is empty or not valid JSON. A rubric validation issue stays a
   warning (#1635).
+- `waza adversarial` failures print a setup-problem or GitHub Copilot line with
+  a fix hint: an unknown pack, unsafe-outcome policy or engine, a missing or
+  invalid `--spec`, a skill that cannot be found, an artifacts or output
+  location that cannot be written, and Copilot provider, start, authentication
+  and session-create failures. `--engine` is now checked before the skill, so
+  an unknown engine reports itself instead of asking for `--skill` (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
