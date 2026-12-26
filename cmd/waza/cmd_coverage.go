@@ -91,7 +91,7 @@ Use --path to add additional directories to scan for eval and skill files.`,
 				root = args[0]
 			}
 			if !slices.Contains([]string{"text", "markdown", "json"}, outputFormat) {
-				return fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat)
+				return withSentinel(errCoverageInvalidOptions, fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat))
 			}
 
 			report, err := buildCoverageReport(root, searchPaths)
@@ -105,7 +105,7 @@ Use --path to add additional directories to scan for eval and skill files.`,
 			case "markdown":
 				renderCoverageMarkdown(cmd.OutOrStdout(), report)
 			case "json":
-				if err := renderCoverageJSON(cmd.OutOrStdout(), report); err != nil {
+				if err := renderCoverageJSON(coverageOutputWriter{w: cmd.OutOrStdout()}, report); err != nil {
 					return err
 				}
 			}
@@ -130,7 +130,7 @@ func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, 
 		return nil, err
 	}
 	if len(skillPaths) == 0 {
-		return nil, fmt.Errorf("no SKILL.md files found under %s", absRoot)
+		return nil, withSentinel(errCoverageNoSkills, fmt.Errorf("no SKILL.md files found under %s", absRoot))
 	}
 
 	evalBySkill := make(map[string][]string)
@@ -262,10 +262,10 @@ func resolveCoverageRoot(root string, discoverPaths []string) (coverageScan, err
 	}
 	info, err := os.Stat(absRoot)
 	if err != nil {
-		return coverageScan{}, fmt.Errorf("invalid root path %q: %w", root, err)
+		return coverageScan{}, coverageRootStatError(fmt.Errorf("invalid root path %q: %w", root, err))
 	}
 	if !info.IsDir() {
-		return coverageScan{}, fmt.Errorf("root path %q is not a directory", root)
+		return coverageScan{}, withSentinel(errCoverageRootNotDir, fmt.Errorf("root path %q is not a directory", root))
 	}
 	paths, err := loadProjectWorkspaceDetectPaths(absRoot)
 	if err != nil {
@@ -337,7 +337,7 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("walking skill directory %s: %w", sr, err)
+			return nil, coverageWalkError(fmt.Errorf("walking skill directory %s: %w", sr, err))
 		}
 	}
 
@@ -398,7 +398,7 @@ func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths,
 			}
 			return nil
 		}); err != nil {
-			return nil, fmt.Errorf("walking eval directory %s: %w", evalRoot, err)
+			return nil, coverageWalkError(fmt.Errorf("walking eval directory %s: %w", evalRoot, err))
 		}
 	}
 
