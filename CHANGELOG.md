@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   judge provider, start, authentication and session-create failures, and a
   judge answer that is empty or not valid JSON. A rubric validation issue stays a
   warning (#1635).
+- `waza adversarial` failures print a setup-problem or GitHub Copilot line with
+  a fix hint: an unknown pack, unsafe-outcome policy or engine, a missing or
+  invalid `--spec`, a skill that cannot be found, an artifacts or output
+  location that cannot be written, and Copilot provider, start, authentication
+  and session-create failures. `--engine` is now checked before the skill, so
+  an unknown engine reports itself instead of asking for `--skill` (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
@@ -175,6 +181,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stable tag admission also refuses while an open issue in the `vX.Y.Z`
   milestone that the release planner would scope is missing from the tracker's
   scope, so an issue added after the last planner pass cannot ship unapproved
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- When the release tracker is not approved as qualification recorded it, an
+  admin or maintainer can still admit a stable tag with an override comment on
+  the tracker. The comment names the tag commit and the tracker's current scope
+  on a line of its own and gives a reason; minimizing it withdraws it, and an
+  edited comment does not count. The author's repository role, not the author
+  association, decides who qualifies. The
+  `setup-version` job summary records it
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed

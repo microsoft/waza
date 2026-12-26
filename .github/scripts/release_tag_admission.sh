@@ -6,7 +6,8 @@
 # version.txt is the tag's version, and a workflow_dispatch run of
 # release-qualification.yml succeeded for exactly it.
 # A stable tag also needs its release tracker approved exactly as that run's
-# newest readiness receipt up to that attempt recorded it (lesson L56).
+# newest readiness receipt up to that attempt recorded it, or an admin or
+# maintainer override on the tracker for this commit and scope (lesson L56).
 #
 # Usage: release_tag_admission.sh vX.Y.Z SOURCE_SHA, with GITHUB_REPOSITORY set
 # and gh authenticated. Prints the admitting run and approval. Exit 1 refuses
@@ -80,6 +81,8 @@ unready() {
 Approve release tracker #$number with release:ready, qualify $sha again so its
 readiness receipt records the approval, then rerun this workflow run:
   gh workflow run release-qualification.yml --repo $GITHUB_REPOSITORY --ref main -f candidate_sha=$sha
+Or an admin or maintainer comments on #$number with a reason and this marker:
+  <!-- waza-release-override:v1 sha=$sha scope=$scope -->
 If main has moved on, dispatch from release-candidate/$tag instead; see docs/RELEASE.md.
 EOF
   exit 1
@@ -111,6 +114,80 @@ receipt_matches() {
   jq -e --argjson current "$current" '.[0] == $current' <<<"$recorded" >/dev/null
 }
 
+# Override candidates: comments by a user, not a bot, whose visible text
+# (outside fenced code and > quotes, less up to three leading spaces) has the
+# marker on a line of its own and a reason outside HTML comments, newest first.
+# GitHub can report a private organization member as a contributor, so the role
+# lookup, not the author association, decides who qualifies. A candidate without a
+# positive integer ID, or a node ID, login or link with whitespace, is an error,
+# as is a response that is not one or more JSON array pages.
+override_candidates='
+def visible:
+  reduce ((.body // "") | split("\n")[] | rtrimstr("\r")) as $l ({fence: null, lines: []};
+    ([$l | capture("^ {0,3}(?<f>`{3,}|~{3,})(?<rest>.*)$")] | .[0]) as $m | .fence as $open
+    | if $open != null then
+        # Only the same character, at least as long and followed by nothing but spaces, closes a fence.
+        (if $m != null and $m.f[0:1] == $open[0:1] and ($m.f | length) >= ($open | length) and ($m.rest | test("^\\s*$"))
+         then .fence = null else . end)
+      # A backtick fence info string cannot hold a backtick; such a line starts with inline code instead.
+      elif $m != null and ($m.f[0:1] == "~" or ($m.rest | test("`") | not)) then .fence = $m.f
+      elif ($l | test("^ {0,3}>")) then .
+      else .lines += [$l | sub("^ {0,3}"; "") | sub("\\s+$"; "")] end)
+  | .lines;
+if length == 0 or any(.[]; type != "array") then error("pages") else . end
+| [.[][] | select(.user.type == "User")
+  | (visible) as $lines
+  # An HTML comment, another marker included, does not render, so it is no reason.
+  | ([$lines[] | select(. != $marker)] | join("\n") | gsub("<!--[\\s\\S]*?(-->|\\z)"; "") | gsub("^\\s+|\\s+$"; "")) as $note
+  | select(any($lines[]; . == $marker) and ($note | test("\\S")))
+  | {id, node: .node_id, login: .user.login, url: .html_url, note: $note}]
+| if all(.[]; (.id | type == "number" and . > 0 and . == floor) and all(.node, .login, .url; type == "string" and test("^\\S+$")))
+  then sort_by(.id) | reverse else error("override comment") end'
+
+# override admits the tag on the newest candidate comment whose author's
+# repository role is admin or maintain and that is neither minimized nor edited.
+# Each author's role is read once and only their comments' state is read, so
+# comments by other accounts cost one lookup per account, not per comment.
+override() {
+  local marker comments found cid node login link state note
+  local -A roles=()
+  marker="<!-- waza-release-override:v1 sha=$sha scope=$scope -->"
+  comments="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100")" ||
+    broken "cannot list the comments of release tracker #$number"
+  found="$(jq -rs --arg marker "$marker" "$override_candidates"' | .[] | "\(.id) \(.node) \(.login) \(.url)"' <<<"$comments")" ||
+    broken "cannot read the comments of release tracker #$number"
+  [ -n "$found" ] || return 0
+  # A native Windows jq ends interior lines with CR.
+  while read -r cid node login link; do
+    if [ -z "${roles[$login]+set}" ]; then
+      roles[$login]="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$login/permission" --jq .role_name)" ||
+        broken "cannot read the repository role of $login"
+      # gh prints nothing for a missing role_name; any other role, custom ones included, is not admin or maintain.
+      roles[$login]="${roles[$login]//$'\r'/}"
+      [ -n "${roles[$login]}" ] || broken "cannot read the repository role of $login"
+    fi
+    case "${roles[$login]}" in
+      admin | maintain) ;;
+      *) continue ;;
+    esac
+    # REST omits whether a comment is minimized or edited. A minimized override is
+    # withdrawn, and a writer can edit another user's comment, so an edited one does not count.
+    state="$(gh api graphql -f id="$node" -f query='query($id: ID!) { node(id: $id) { ... on IssueComment { isMinimized lastEditedAt } } }' \
+      --jq '.data.node | "\(.isMinimized) \(.lastEditedAt != null)"')" || broken "cannot read whether comment $cid is minimized or edited"
+    case "${state//$'\r'/}" in
+      "false false") ;;
+      "true false" | "true true" | "false true") continue ;;
+      *) broken "cannot read whether comment $cid is minimized or edited" ;;
+    esac
+    note="$(jq -rs --arg marker "$marker" --argjson id "$cid" "$override_candidates"' | .[] | select(.id == $id) | .note' <<<"$comments")" ||
+      broken "cannot read the comments of release tracker #$number"
+    echo "Tag $tag admitted by $login's override on release tracker #$number: $link"
+    printf '### Release tracker override\n\nTag `%s` at `%s` was admitted by @%s'"'"'s [override](%s) on #%s although %s.\n\n%s\n' \
+      "$tag" "$sha" "$login" "$link" "$number" "$reason" "${note//$'\r'/}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+    exit 0
+  done <<<"${found//$'\r'/}"
+}
+
 receipts="$(mktemp -d)"
 trap 'rm -rf "$receipts"' EXIT
 current="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_readiness.sh" tracker "$version")" ||
@@ -118,6 +195,7 @@ current="$(bash "$(dirname "${BASH_SOURCE[0]}")/release_readiness.sh" tracker "$
 [ "$current" != null ] ||
   refuse "no single open Release v$version issue labeled agent:tracking records its scope and verification; see docs/RELEASE.md"
 number="$(jq .number <<<"$current")"
+scope="$(jq -r '.scope | map(tostring) | join(",")' <<<"$current")"
 # Every open issue the planner would scope (not a pull request, agent:tracking or
 # type:roadmap) in milestone v$version must be in the tracker's scope, so an issue
 # added to the milestone after the last planner pass cannot ship unapproved.
@@ -143,4 +221,5 @@ elif receipt_matches; then
   echo "Tag $tag admitted: release tracker #$number is approved as Release Qualification run $id recorded it"
   exit 0
 fi
+override
 unready "$reason"

@@ -182,6 +182,18 @@ func commandOutcome(err error, code int, entered bool) string {
 	return usagetelemetry.CommandRuntimeError
 }
 
+// commandErrorClassifiers maps each command with its own taxonomy classifier.
+var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
+	"run":         classifyRunError,
+	"quality":     classifyQualityError,
+	"grade":       classifyGradeError,
+	"adversarial": classifyAdversarialError,
+	"new eval":    classifyNewEvalError,
+	"check":       classifyCheckError,
+	"spec verify": classifySpecError,
+	"coverage":    classifyCoverageError,
+}
+
 // commandErrorCode classifies a command failure only by its exact command and
 // an errors.Is sentinel; every other failure stays unclassified.
 func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
@@ -193,20 +205,9 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorAggregateInvalidInput
 	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
 		return usagetelemetry.ErrorIsolationInvalidInput
-	case command == "run":
-		return classifyRunError(err)
-	case command == "quality":
-		return classifyQualityError(err)
-	case command == "grade":
-		return classifyGradeError(err)
-	case command == "new eval":
-		return classifyNewEvalError(err)
-	case command == "check":
-		return classifyCheckError(err)
-	case command == "spec verify":
-		return classifySpecError(err)
-	case command == "coverage":
-		return classifyCoverageError(err)
+	}
+	if classify, ok := commandErrorClassifiers[command]; ok {
+		return classify(err)
 	}
 	return usagetelemetry.NoErrorCode
 }
