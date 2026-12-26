@@ -93,3 +93,87 @@ test('check pages every file and reports failure through the job status', async 
   assert.equal(statuses[0][0], 'failed');
   await assert.rejects(check({ github, context: { ...context, payload: {} }, core }), /pull_request event/);
 });
+
+test('check reads the live PR body when the payload body is stale and falls back on read error', async () => {
+  const makeCore = () => {
+    const statuses = [];
+    const warnings = [];
+    const rawSummaries = [];
+    const summary = {
+      addHeading() { return this; },
+      addRaw(text) { rawSummaries.push(text); return this; },
+      async write() {},
+    };
+    return {
+      statuses,
+      warnings,
+      rawSummaries,
+      core: {
+        summary,
+        notice: m => statuses.push(['notice', m]),
+        warning: m => warnings.push(m),
+        setFailed: m => statuses.push(['failed', m]),
+      },
+    };
+  };
+  const context = {
+    repo: { owner: 'microsoft', repo: 'waza' },
+    payload: { pull_request: { number: 1714, body: 'stale body without marker', changed_files: 2 } },
+  };
+  const getCalls = [];
+  const liveGithub = {
+    rest: {
+      pulls: {
+        get: async params => {
+          getCalls.push(params);
+          return { data: { body: 'Updated body\n\nsize:large: generated fixture update across packages', changed_files: 2 } };
+        },
+        listFiles: 'listFiles',
+      },
+    },
+    paginate: async () => [file('a.go', 300), file('b.go', 200)],
+  };
+  const liveRun = makeCore();
+  const liveResult = await check({ github: liveGithub, context, core: liveRun.core });
+  assert.deepEqual(getCalls, [{ owner: 'microsoft', repo: 'waza', pull_number: 1714 }]);
+  assert.equal(liveResult.ok, true);
+  assert.equal(liveResult.marker?.kind, 'size:large');
+  assert.equal(liveRun.statuses[0][0], 'notice');
+  assert.deepEqual(liveRun.warnings, []);
+
+  const fallbackGithub = {
+    rest: {
+      pulls: {
+        get: async () => { throw new Error('transient API failure'); },
+        listFiles: 'listFiles',
+      },
+    },
+    paginate: async () => [file('a.go', 300), file('b.go', 200)],
+  };
+  const fallbackContext = {
+    repo: { owner: 'microsoft', repo: 'waza' },
+    payload: { pull_request: { number: 1714, body: 'size:large: fallback payload justification', changed_files: 2 } },
+  };
+  const fallbackRun = makeCore();
+  const fallbackResult = await check({ github: fallbackGithub, context: fallbackContext, core: fallbackRun.core });
+  assert.equal(fallbackResult.ok, true);
+  assert.equal(fallbackRun.statuses[0][0], 'notice');
+  assert.equal(fallbackRun.warnings.length, 1);
+  assert.match(fallbackRun.warnings[0], /transient API failure/);
+  assert.match(fallbackRun.rawSummaries[0], /Warning: Failed to fetch live PR #1714 metadata/);
+
+  const clearedGithub = {
+    rest: {
+      pulls: {
+        get: async () => ({ data: { body: null, changed_files: 2 } }),
+        listFiles: 'listFiles',
+      },
+    },
+    paginate: async () => [file('a.go', 300), file('b.go', 200)],
+  };
+  const clearedRun = makeCore();
+  const clearedResult = await check({ github: clearedGithub, context: fallbackContext, core: clearedRun.core });
+  assert.equal(clearedResult.ok, false);
+  assert.equal(clearedRun.statuses[0][0], 'failed');
+  assert.deepEqual(clearedRun.warnings, []);
+});
