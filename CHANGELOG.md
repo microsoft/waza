@@ -248,6 +248,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
   error rather than blaming the command's operand (#1649, #1650, #1651).
+- `waza run --recommend` no longer picks a winner on timing jitter: duration
+  differences under 1 second or 10% of the slowest run move the Speed score only
+  part of the way from 5.0 ([#1472](https://github.com/microsoft/waza/issues/1472)).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - The azd extension's pinned Extensions Kit install, version check, build and
