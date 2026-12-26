@@ -88,6 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failures and a failed JSON report write as taxonomy 1.3 codes, plus an
   invalid SKILL.md, eval.yaml or task file, unmatched task globs, an invalid
   `tasks_from` dataset and a denied input read (#1634).
+- `waza coverage` classifies an invalid `--format`, a missing or non-directory
+  root, no skills found, a denied directory walk and a failed JSON report
+  write as taxonomy 1.3 codes (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`

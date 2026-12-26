@@ -205,6 +205,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return classifyCheckError(err)
 	case command == "spec verify":
 		return classifySpecError(err)
+	case command == "coverage":
+		return classifyCoverageError(err)
 	}
 	return usagetelemetry.NoErrorCode
 }
