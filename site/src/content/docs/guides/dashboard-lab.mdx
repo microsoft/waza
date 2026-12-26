@@ -451,8 +451,8 @@ unavailable. The synthetic catalog is illustrative only.
 
 **Current implementation:** a lazy-loaded React route with scoped light styles,
 polled real-result summaries, lazy evidence loading, replayable SSE, and in-browser
-exports. `GET /api/v1/lab/runs` refreshes local artifacts without changing classic
-listing behavior. Additive API metadata includes skill, repetitions, weighted
+exports. `GET /api/v1/lab/runs` refreshes local artifacts and reports a failed
+refresh, while the classic list keeps its last snapshot. Additive API metadata includes skill, repetitions, weighted
 scores, and stable task IDs. The original dashboard retains its shell, routes,
 and dark theme. No new storage, authentication, or deployment resources are added.
 

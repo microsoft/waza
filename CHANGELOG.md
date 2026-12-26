@@ -277,6 +277,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including MCP tool keys, in `tool_calls[].arguments` instead of five built-in
   fields that were empty strings when unset. The program grading context version
   is now `2` (#1571).
+- `waza serve` without `--lab` rescans the results directory on every run list
+  and summary request, so reloading the dashboard shows new results without a
+  restart. If a rescan fails, the last good snapshot is served and a warning is
+  logged (#1546).
 
 ## [0.42.9] - 2026-12-19
 
