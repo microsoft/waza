@@ -393,47 +393,39 @@ func TestCompare_Subdirectory(t *testing.T) {
 	require.NotContains(t, output, "🆕", "no files should show as added since all exist at HEAD")
 }
 
-// TestCompare_InvalidRef verifies that an invalid/nonexistent ref does not cause
-// a hard error. The TypeScript implementation catches all git errors and returns
-// empty results; the Go implementation should behave the same way.
+// TestCompare_InvalidRef verifies that a ref which cannot be resolved is an
+// error. Treating it as an empty baseline would mark every file as added and
+// let --threshold and --strict gates pass without comparing anything.
 func TestCompare_InvalidRef(t *testing.T) {
 	dir := initRepo(t)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Hello"), 0o644))
 	commit(t, dir, "initial")
 
-	t.Run("nonexistent base ref", func(t *testing.T) {
-		out := new(bytes.Buffer)
+	for name, args := range map[string][]string{
+		"nonexistent base ref":           {"nonexistent-ref"},
+		"nonexistent head ref":           {"main", "nonexistent-ref"},
+		"nonexistent ref with threshold": {"nonexistent-ref", "--threshold", "10", "--format", "json"},
+		"nonexistent ref with skills":    {"nonexistent-ref", "--skills", "--strict"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := new(bytes.Buffer)
+			cmd := newCompareCmd()
+			cmd.SetOut(out)
+			cmd.SetErr(new(bytes.Buffer))
+			cmd.SetArgs(args)
+
+			require.ErrorContains(t, cmd.Execute(), `cannot resolve git ref "nonexistent-ref"`)
+			require.Empty(t, out.String())
+		})
+	}
+
+	t.Run("explicit working tree ref", func(t *testing.T) {
 		cmd := newCompareCmd()
-		cmd.SetOut(out)
-		cmd.SetArgs([]string{"nonexistent-ref", "main"})
-
-		// Should succeed, treating all files in main as added
-		require.NoError(t, cmd.Execute())
-		require.Contains(t, out.String(), "README.md")
-		require.Contains(t, out.String(), "🆕")
-	})
-
-	t.Run("nonexistent head ref", func(t *testing.T) {
-		out := new(bytes.Buffer)
-		cmd := newCompareCmd()
-		cmd.SetOut(out)
-		cmd.SetArgs([]string{"main", "nonexistent-ref"})
-
-		// Should succeed, treating all files in main as removed
-		require.NoError(t, cmd.Execute())
-		require.Contains(t, out.String(), "README.md")
-		require.Contains(t, out.String(), "🗑️")
-	})
-
-	t.Run("both refs nonexistent", func(t *testing.T) {
-		out := new(bytes.Buffer)
-		cmd := newCompareCmd()
-		cmd.SetOut(out)
-		cmd.SetArgs([]string{"bad-ref-1", "bad-ref-2"})
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetArgs([]string{"main", "WORKING"})
 
 		require.NoError(t, cmd.Execute())
-		require.Equal(t, "No changes detected.\n", out.String())
 	})
 }
 

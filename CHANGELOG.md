@@ -277,6 +277,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including MCP tool keys, in `tool_calls[].arguments` instead of five built-in
   fields that were empty strings when unset. The program grading context version
   is now `2` (#1571).
+- `waza tokens compare` now fails when a ref passed on the command line cannot
+  be resolved, instead of treating it as an empty baseline that let
+  `--threshold` and `--strict` gates pass (#1469).
 
 ## [0.42.9] - 2026-12-19
 
