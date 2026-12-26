@@ -1710,7 +1710,7 @@ func printModelComparison(results []modelResult) {
 		totalTokens := ""
 		turns := ""
 		if mr.outcome != nil {
-			score = mr.outcome.Digest.AggregateScore
+			score = mr.outcome.Digest.EffectiveScore()
 			passRate = mr.outcome.Digest.SuccessRate * 100
 			durationMs = mr.outcome.Digest.DurationMs
 			if mr.outcome.Digest.Usage != nil && !mr.outcome.Digest.Usage.IsZero() {
@@ -1956,7 +1956,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	fmt.Fprintf(w, "Failed:         %d\n", digest.Failed)
 	fmt.Fprintf(w, "Errors:         %d\n", digest.Errors)
 	fmt.Fprintf(w, "Success Rate:   %.1f%%\n", digest.SuccessRate*100)
-	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.AggregateScore)
+	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.EffectiveScore())
 	fmt.Fprintf(w, "Min Score:      %.2f\n", digest.MinScore)
 	fmt.Fprintf(w, "Max Score:      %.2f\n", digest.MaxScore)
 	fmt.Fprintf(w, "Std Dev:        %.4f\n", digest.StdDev)
@@ -1998,7 +1998,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 				passRate += fmt.Sprintf(" [CI95 %.0f-%.0f%%]", ci.Lower*100, ci.Upper*100)
 			}
 			fmt.Fprintf(w, "      pass_rate=%s  avg=%.2f  min=%.2f  max=%.2f  stddev=%.4f  avg_dur=%dms\n",
-				passRate, to.Stats.AvgScore,
+				passRate, to.Stats.EffectiveScore(),
 				to.Stats.MinScore, to.Stats.MaxScore,
 				to.Stats.StdDevScore, to.Stats.AvgDurationMs)
 		}
@@ -2042,7 +2042,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 				to.DisplayName,
 				to.Stats.PassRate*100,
 				to.Stats.FlakinessPercent,
-				to.Stats.AvgScore,
+				to.Stats.EffectiveScore(),
 				to.Stats.StdDevScore,
 				to.Stats.CI95Lo,
 				to.Stats.CI95Hi,

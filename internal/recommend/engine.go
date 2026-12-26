@@ -143,7 +143,7 @@ func (e *Engine) extractMetrics(results []ModelInput) map[int]rawMetrics {
 	for i, mr := range results {
 		d := mr.Outcome.Digest
 		metrics[i] = rawMetrics{
-			aggScore:   d.AggregateScore,
+			aggScore:   d.EffectiveScore(),
 			passRate:   d.SuccessRate * 100,
 			stdDev:     d.StdDev,
 			durationMs: d.DurationMs,
@@ -224,7 +224,7 @@ func (e *Engine) buildReason(winner, runnerUp models.ModelScore, digest models.O
 	var parts []string
 
 	if wAgg > rAgg {
-		parts = append(parts, fmt.Sprintf("Highest aggregate score: %.2f", digest.AggregateScore))
+		parts = append(parts, fmt.Sprintf("Highest aggregate score: %.2f", digest.EffectiveScore()))
 	}
 	if wPass > rPass {
 		parts = append(parts, fmt.Sprintf("Pass rate: %.0f%%", digest.SuccessRate*100))
