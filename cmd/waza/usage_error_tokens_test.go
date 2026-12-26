@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,16 +111,22 @@ func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
 		{"check", "--format", "table"},
 		{"profile", "--format", "json"},
 	} {
-		t.Run(args[0]+" "+args[2], func(t *testing.T) {
-			root := newRootCommand()
-			root.SetOut(failingWriter{})
-			root.SetErr(new(bytes.Buffer))
-			root.SetArgs(append([]string{"tokens"}, args...))
-			err := root.Execute()
-			assert.ErrorContains(t, err, "pipe closed")
-			requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
-				"Check that the output pipe or redirect target is still open and writable.")
-		})
+		for name, writer := range map[string]io.Writer{"failed": failingWriter{}, "short": shortWriter{}} {
+			t.Run(args[0]+" "+args[2]+" "+name, func(t *testing.T) {
+				root := newRootCommand()
+				root.SetOut(writer)
+				root.SetErr(new(bytes.Buffer))
+				root.SetArgs(append([]string{"tokens"}, args...))
+				err := root.Execute()
+				if name == "short" {
+					assert.ErrorIs(t, err, io.ErrShortWrite)
+				} else {
+					assert.ErrorContains(t, err, "pipe closed")
+				}
+				requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
+					"Check that the output pipe or redirect target is still open and writable.")
+			})
+		}
 	}
 }
 

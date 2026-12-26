@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -69,4 +70,12 @@ func (o outputWriter) Write(p []byte) (int, error) {
 		return n, outputFailed(err)
 	}
 	return n, nil
+}
+
+// writeReport writes a rendered report, coding a failed or short write.
+func writeReport(w io.Writer, report string) error {
+	if _, err := io.WriteString(outputWriter{w: w}, report); err != nil {
+		return fmt.Errorf("writing output: %w", err)
+	}
+	return nil
 }

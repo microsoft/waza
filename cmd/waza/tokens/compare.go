@@ -210,12 +210,12 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, s); err != nil {
-			return outputFailed(fmt.Errorf("writing output: %w", err))
+		if err := writeReport(out, s); err != nil {
+			return err
 		}
 	} else {
-		if _, err := fmt.Fprint(out, compareTable(comparisons, summary, baseRef, headRef, threshold)); err != nil {
-			return outputFailed(fmt.Errorf("writing output: %w", err))
+		if err := writeReport(out, compareTable(comparisons, summary, baseRef, headRef, threshold)); err != nil {
+			return err
 		}
 	}
 

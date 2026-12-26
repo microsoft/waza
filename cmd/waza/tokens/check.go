@@ -149,8 +149,8 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	}
 
 	if !quiet {
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), output); err != nil {
-			return outputFailed(fmt.Errorf("writing output: %w", err))
+		if err := writeReport(cmd.OutOrStdout(), output); err != nil {
+			return err
 		}
 	}
 
@@ -337,8 +337,8 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			})
 		case "table":
 			if !quiet {
-				if _, wErr := fmt.Fprint(out, checkTable(results)); wErr != nil {
-					return outputFailed(fmt.Errorf("writing output: %w", wErr))
+				if wErr := writeReport(out, checkTable(results)); wErr != nil {
+					return wErr
 				}
 			}
 		default:
@@ -357,8 +357,8 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 		if err := enc.Encode(report); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, buf.String()); err != nil {
-			return outputFailed(fmt.Errorf("writing output: %w", err))
+		if err := writeReport(out, buf.String()); err != nil {
+			return err
 		}
 	}
 
