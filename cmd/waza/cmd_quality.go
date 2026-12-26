@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/microsoft/waza/internal/execution"
@@ -57,11 +57,11 @@ Each dimension is scored 1-5 with specific feedback. Requires Copilot authentica
 
 func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags) error {
 	if flags.format != "table" && flags.format != "json" {
-		return fmt.Errorf("invalid format %q: must be table or json", flags.format)
+		return withSentinel(errQualityInvalidOptions, fmt.Errorf("invalid format %q: must be table or json", flags.format))
 	}
 
 	if flags.rubric != "" {
-		return fmt.Errorf("custom rubric files are not yet supported (coming soon)")
+		return withSentinel(errQualityInvalidOptions, fmt.Errorf("custom rubric files are not yet supported (coming soon)"))
 	}
 
 	skillInput, err := quality.LoadSkill(skillPath)
@@ -72,8 +72,8 @@ func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags
 	engine := newQualityEngine(flags.model)
 
 	if err := engine.Initialize(cmd.Context()); err != nil {
-		if isAuthError(err) {
-			return fmt.Errorf("not authenticated — run \"copilot login\" first")
+		if failure, ok := errors.AsType[*execution.CopilotFailure](err); ok && failure.Code == execution.CodeAuth {
+			return &qualityAuthError{err: err}
 		}
 		return fmt.Errorf("failed to connect to Copilot: %w", err)
 	}
@@ -87,8 +87,8 @@ func runQualityCommand(cmd *cobra.Command, skillPath string, flags *qualityFlags
 
 	resp, err := quality.JudgeSkill(cmd.Context(), engine, skillInput, quality.JudgeOptions{})
 	if err != nil {
-		// If we got a partial response with validation issues, still display it
-		if resp != nil && strings.Contains(err.Error(), "judge response validation") {
+		// A response that parsed but failed rubric validation is still shown.
+		if _, partial := errors.AsType[*quality.JudgeResponseError](err); partial && resp != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n\n", err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			return outputQualityReport(cmd, resp, flags.format)
 		}

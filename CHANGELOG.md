@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a judge start, session-create or send failure is reported as a GitHub
   Copilot failure. A judge failure joined with cleanup, policy, cancellation or
   deadline errors stays unclassified (#1635).
+- `waza quality` failures print a setup-problem or GitHub Copilot line with a
+  fix hint: an invalid `--format` or `--rubric`, a missing or invalid SKILL.md,
+  judge provider, start, authentication and session-create failures, and a
+  judge answer that is empty or not valid JSON. A rubric validation issue stays a
+  warning (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
