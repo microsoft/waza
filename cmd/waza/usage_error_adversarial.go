@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io/fs"
+	"syscall"
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -73,14 +74,15 @@ func classifyAdversarialError(err error) usagetelemetry.ErrorCode {
 }
 
 // adversarialOutputCode admits a write to the user's chosen location only
-// when every leaf cause is a denied, missing or already-taken path, which the
-// user fixes by choosing another location. A full disk, other I/O failures
-// and any mix with them stay unclassified, as in resultWriteError. A taken
-// path is admitted too because the same collision is EEXIST on Unix and
-// ERROR_PATH_NOT_FOUND on Windows.
+// when every leaf cause is a denied, missing, already-taken or
+// not-a-directory path, which the user fixes by choosing another location. A
+// full disk, other I/O failures and any mix with them stay unclassified, as in
+// resultWriteError. The same collision with an existing file is ENOTDIR on
+// Linux and ERROR_PATH_NOT_FOUND on Windows.
 func adversarialOutputCode(err error) usagetelemetry.ErrorCode {
 	if _, ok := errors.AsType[*fs.PathError](err); ok && everyLeaf(err, func(leaf error) bool {
-		return errors.Is(leaf, fs.ErrPermission) || errors.Is(leaf, fs.ErrNotExist) || errors.Is(leaf, fs.ErrExist)
+		return errors.Is(leaf, fs.ErrPermission) || errors.Is(leaf, fs.ErrNotExist) ||
+			errors.Is(leaf, fs.ErrExist) || errors.Is(leaf, syscall.ENOTDIR)
 	}) {
 		return usagetelemetry.ErrorAdversarialOutputWriteFailed
 	}

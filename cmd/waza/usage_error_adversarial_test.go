@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/microsoft/waza/internal/execution"
@@ -32,6 +33,7 @@ func TestClassifyAdversarialErrorUsesOnlyTypedCauses(t *testing.T) {
 		"artifacts denied":    {&adversarialOutputError{err: fmt.Errorf("create: %w", denied)}, usagetelemetry.ErrorAdversarialOutputWriteFailed},
 		"artifacts untyped":   {&adversarialOutputError{err: errors.New("disk full")}, usagetelemetry.NoErrorCode},
 		"artifacts taken":     {&adversarialOutputError{err: &fs.PathError{Op: "mkdir", Path: "x", Err: fs.ErrExist}}, usagetelemetry.ErrorAdversarialOutputWriteFailed},
+		"artifacts not dir":   {&adversarialOutputError{err: &fs.PathError{Op: "mkdir", Path: "x", Err: syscall.ENOTDIR}}, usagetelemetry.ErrorAdversarialOutputWriteFailed},
 		"artifacts disk full": {&adversarialOutputError{err: &fs.PathError{Op: "write", Path: "x", Err: errors.New("no space left on device")}}, usagetelemetry.NoErrorCode},
 		"artifacts mixed":     {&adversarialOutputError{err: errors.Join(denied, errors.New("disk full"))}, usagetelemetry.NoErrorCode},
 		"temp dir write":      {artifactsWriteError(false, denied), usagetelemetry.NoErrorCode},
