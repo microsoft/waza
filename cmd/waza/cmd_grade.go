@@ -96,7 +96,7 @@ func runGradeWithEvidence(ctx context.Context, w, errW io.Writer, specPath, task
 func parseGradeOutcome(data []byte, resultsFile string, spec *models.EvalSpec) (*models.EvaluationOutcome, error) {
 	outcome, err := models.ParseEvaluationOutcome(data, resultsFile)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse results JSON: %w", err)
+		return nil, withSentinel(errGradeResultsInvalid, fmt.Errorf("failed to parse results JSON: %w", err))
 	}
 	if err := spec.ApplyModelDefault(outcome.Setup.ModelID); err != nil {
 		return nil, err
@@ -106,11 +106,11 @@ func parseGradeOutcome(data []byte, resultsFile string, spec *models.EvalSpec) (
 
 func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID, resultsFile, workspace, judgeModel, outputFile string, verbose bool, evidenceSnapshot string, judgeExecutor graders.Executor) (resultErr error) {
 	if evidenceSnapshot != "" && taskID == "" {
-		return fmt.Errorf("--evidence-snapshot requires --task")
+		return withSentinel(errGradeUnsupportedMode, fmt.Errorf("--evidence-snapshot requires --task"))
 	}
 	spec, err := models.LoadEvalSpec(specPath)
 	if err != nil {
-		return fmt.Errorf("failed to load spec: %w", err)
+		return &gradeSpecLoadError{path: specPath, err: fmt.Errorf("failed to load spec: %w", err)}
 	}
 
 	allTasks, err := loadGradeTasks(spec, specPath, taskID)
@@ -119,9 +119,9 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 	}
 	if len(allTasks) == 0 {
 		if taskID != "" {
-			return fmt.Errorf("task %q not found in spec or is disabled", taskID)
+			return withSentinel(errGradeTaskUnavailable, fmt.Errorf("task %q not found in spec or is disabled", taskID))
 		}
-		return errors.New("no tasks found in spec")
+		return withSentinel(errGradeTaskUnavailable, errors.New("no tasks found in spec"))
 	}
 	for _, task := range allTasks {
 		if err := rejectUnsupportedRegrade(spec.Graders, task); err != nil {
@@ -134,15 +134,15 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		evidenceOnly = evidenceOnly && onlyEvidenceGraders(spec.Graders, task)
 	}
 	if evidenceRequested && evidenceSnapshot != "" {
-		return errors.New("evidence_context and --evidence-snapshot cannot be combined; judge the persisted run bundle without a snapshot")
+		return withSentinel(errGradeUnsupportedMode, errors.New("evidence_context and --evidence-snapshot cannot be combined; judge the persisted run bundle without a snapshot"))
 	}
 	if !evidenceOnly {
 		info, err := os.Stat(workspace)
 		if err != nil {
-			return fmt.Errorf("--workspace path %q: %w", workspace, err)
+			return &gradeWorkspaceError{err: fmt.Errorf("--workspace path %q: %w", workspace, err)}
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("--workspace path %q is not a directory", workspace)
+			return &gradeWorkspaceError{err: fmt.Errorf("--workspace path %q is not a directory", workspace)}
 		}
 	}
 	var regradeScope *execution.UsageScope
@@ -152,11 +152,11 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 
 	data, readErr := os.ReadFile(resultsFile)
 	if readErr != nil {
-		return fmt.Errorf("failed to read results file: %w", readErr)
+		return &gradeResultsReadError{err: fmt.Errorf("failed to read results file: %w", readErr)}
 	}
 	if evidenceSnapshot != "" {
 		if _, err := jsonutil.Parse(data); err != nil {
-			return fmt.Errorf("preserved-state results JSON: %w", err)
+			return withSentinel(errGradeResultsInvalid, fmt.Errorf("preserved-state results JSON: %w", err))
 		}
 	}
 	outcome, jsonErr := parseGradeOutcome(data, resultsFile, spec)
@@ -168,7 +168,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 	cachedByTask := make(map[string]bool)
 	for _, to := range outcome.TestOutcomes {
 		if _, exists := runsByTask[to.TestID]; exists {
-			return fmt.Errorf("results file contains duplicate task ID %q", to.TestID)
+			return withSentinel(errGradeResultsInvalid, fmt.Errorf("results file contains duplicate task ID %q", to.TestID))
 		}
 		runsByTask[to.TestID] = append([]models.RunResult(nil), to.Runs...)
 		cachedByTask[to.TestID] = to.Cached
@@ -178,7 +178,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		for _, run := range runsByTask[tc.TestID] {
 			if run.Evidence != nil && !models.UsesJudgeEvidence(spec.Graders, tc) {
 				if err := evidence.Bind(run.Evidence, outcome.RunID, tc.TestID, run.RunNumber, run.Attempts, cachedByTask[tc.TestID]); err != nil {
-					return fmt.Errorf("grading task %q run %d original evidence: %w", tc.TestID, run.RunNumber, err)
+					return &gradeEvidenceError{err: fmt.Errorf("grading task %q run %d original evidence: %w", tc.TestID, run.RunNumber, err)}
 				}
 			}
 		}
@@ -200,7 +200,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		runs, ok := runsByTask[tc.TestID]
 		if !ok {
 			if taskID != "" {
-				return fmt.Errorf("task %q not found in results file", tc.TestID)
+				return withSentinel(errGradeNoMatchingRuns, fmt.Errorf("task %q not found in results file", tc.TestID))
 			}
 			if verbose {
 				_, _ = fmt.Fprintf(errW, "warning: task %q not found in results file, skipping\n", tc.TestID)
@@ -209,7 +209,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 		}
 		if len(runs) == 0 {
 			if taskID != "" {
-				return fmt.Errorf("task %q has no runs in results file", tc.TestID)
+				return withSentinel(errGradeNoMatchingRuns, fmt.Errorf("task %q has no runs in results file", tc.TestID))
 			}
 			if verbose {
 				if _, err = fmt.Fprintf(errW, "warning: task %q has no runs in results file, skipping\n", tc.TestID); err != nil {
@@ -221,11 +221,11 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 
 		if evidenceSnapshot != "" {
 			if len(runs) != 1 || runs[0].Evidence == nil {
-				return fmt.Errorf("preserved-state grading requires exactly one run with assessed evidence")
+				return &gradeEvidenceError{err: errors.New("preserved-state grading requires exactly one run with assessed evidence")}
 			}
 			snap, err := snapshot.LoadSnapshotFile(evidenceSnapshot)
 			if err != nil {
-				return err
+				return &gradeEvidenceError{err: err}
 			}
 			required, err := preservedGradeInputs(spec, tc)
 			if err != nil {
@@ -237,7 +237,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 			}
 			materialized, err := snapshot.MaterializeWorkspace(snap, runs[0].Evidence.Origin, manifestSHA, required)
 			if err != nil {
-				return fmt.Errorf("preserved-state grading: %w", err)
+				return snapshotMaterializeError(fmt.Errorf("preserved-state grading: %w", err))
 			}
 			defer func() { resultErr = errors.Join(resultErr, materialized.Close()) }()
 			workspace = materialized.Path()
@@ -287,7 +287,7 @@ func runGradeWithJudge(ctx context.Context, w, errW io.Writer, specPath, taskID,
 	gradeErrors = append(gradeErrors, finalizeLegacyJudge(legacyJudge, spec.Graders, allTasks, taskResults, gradedOutcomes)...)
 
 	if len(taskResults) == 0 {
-		return errors.New("no tasks were graded: none of the spec's tasks had matching runs in the results file")
+		return withSentinel(errGradeNoMatchingRuns, errors.New("no tasks were graded: none of the spec's tasks had matching runs in the results file"))
 	}
 
 	var overallSum float64
@@ -531,7 +531,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 		}
 		if err != nil {
 			if !usesEvidence {
-				return nil, fmt.Errorf("original evidence: %w", err)
+				return nil, &gradeEvidenceError{err: fmt.Errorf("original evidence: %w", err)}
 			}
 			gradedRun.Evidence = nil
 			if _, writeErr := fmt.Fprintln(errW, "warning: legacy snapshot manifest was withheld because it is invalid or does not match the selected run; record a new execution to restore snapshot provenance"); writeErr != nil {
@@ -581,7 +581,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 	if usesEvidence {
 		origin, err := snapshot.CaptureOrigin(snapshot.CaptureInput{EvalID: source.EvalID, Task: tc, Run: run})
 		if err != nil {
-			return fail(errors.New("evidence judging requires a valid enclosing evaluation/task/run origin"), true)
+			return fail(&gradeEvidenceError{err: errors.New("evidence judging requires a valid enclosing evaluation/task/run origin")}, true)
 		}
 		gradingCtx.JudgeOrigin, gradingCtx.JudgeEvidence = origin, run.JudgeEvidence
 		gradingCtx.JudgingPurpose = "regrade"
@@ -597,7 +597,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 			verifyErr = errors.New("evidence judging does not accept cached source runs; record a new execution")
 		}
 		if verifyErr != nil {
-			return fail(verifyErr, true)
+			return fail(&gradeEvidenceError{err: verifyErr}, true)
 		}
 		gradedRun.ErrorMsg = ""
 		configurations := append([]models.GraderConfig(nil), spec.Graders...)
@@ -613,7 +613,7 @@ func gradeRunWithJudge(ctx context.Context, spec *models.EvalSpec, tc *models.Te
 				continue
 			}
 			if _, err := judgeevidence.Delivery(run.JudgeEvidence, origin, *parameters.EvidenceContext); err != nil {
-				return fail(err, true)
+				return fail(&gradeEvidenceError{err: err}, true)
 			}
 		}
 		gradingCtx.EvidenceExecutor = source.Executor

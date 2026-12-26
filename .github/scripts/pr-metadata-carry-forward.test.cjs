@@ -106,6 +106,53 @@ test('the most recently started validation attempt wins', () => {
   assert.equal(later.source_run_id, 3688);
 });
 
+test('a cancelled tied run is left out; any other tie stays ambiguous', () => {
+  // Shape of runs 51651528083 (success) and 51651528022 (cancelled), both
+  // created when a labeled PR opened (#1710).
+  const cancelled = (id) => ({ ...run(id, 1), conclusion: 'cancelled' });
+  const finished = (id, conclusion) => ({ ...run(id, 1), conclusion });
+  const jobs = { 1: validationJobs(), 2: validationJobs('cancelled') };
+  for (const runs of [[finished(1, 'success'), cancelled(2)], [cancelled(2), finished(1, 'success')]]) {
+    for (const check of REQUIRED_CHECKS) {
+      const result = verdict(runs, jobs, { check });
+      assert.equal(result.outcome, 'success', check);
+      assert.equal(result.source_run_id, 1);
+      assert.equal(verdict(runs, jobs, { check, attested: { run_id: '1', base_sha: BASE } }).outcome, 'success', check);
+    }
+  }
+  // A cancelled run whose required jobs passed still never becomes the source.
+  assert.equal(verdict([finished(1, 'failure'), cancelled(2)], { 1: validationJobs('failure'), 2: validationJobs() }).source_run_id, 1);
+  // A tied run that is still running is not left out.
+  assert.equal(verdict([cancelled(2), run(1, 1, 'in_progress')], { ...jobs, 1: validationJobs('success', 'in_progress') }).outcome, 'pending');
+  // A cancelled run rerun after listing shows newer jobs; the tie stays ambiguous.
+  for (const rerunJobs of [validationJobs('success', 'in_progress'), [], validationJobs('cancelled').map((job) => ({ ...job, run_attempt: 2 }))]) {
+    const rerun = verdict([finished(1, 'success'), cancelled(2)], { ...jobs, 2: rerunJobs });
+    assert.equal(rerun.outcome, 'failure');
+    assert.match(rerun.reason, /ambiguous/);
+  }
+  for (const [first, second] of [['success', 'success'], ['success', 'failure']]) {
+    const result = verdict([finished(1, first), finished(2, second)], { 1: validationJobs(first), 2: validationJobs(second) });
+    assert.equal(result.outcome, 'failure', `${first} and ${second}`);
+    assert.match(result.reason, /ambiguous/);
+  }
+  const both = verdict([cancelled(1), cancelled(2)], { 1: validationJobs('cancelled'), 2: validationJobs('cancelled') });
+  assert.equal(both.outcome, 'failure');
+  assert.match(both.reason, /ambiguous/);
+});
+
+test('a cancelled tied full-suite run never lets a fast run satisfy a required check', () => {
+  const fastChecks = REQUIRED_CHECKS.map((check) => fastName(check, true));
+  const runs = [{ ...run(1, 1), conclusion: 'cancelled' }, { ...run(2, 1), conclusion: 'success' }];
+  const jobs = { 1: validationJobs('cancelled'), 2: validationJobs('success', 'completed', fastChecks) };
+  for (const check of REQUIRED_CHECKS) {
+    assert.equal(verdict(runs, jobs, { check }).source_run_id, 2, check);
+    // Attested as fast, the run reports only suffixed names; attested as full,
+    // it has no required-name platform or completeness job.
+    assert.equal(verdict(runs, jobs, { check, attested: { run_id: '2', base_sha: BASE, tier: 'full' } }).outcome, check === 'Lint' ? 'success' : 'failure', check);
+    assert.equal(verdict(runs, jobs, { check, attested: { run_id: '1', base_sha: BASE, tier: 'full' } }).outcome, 'failure', check);
+  }
+});
+
 test('state changed after the edit fails closed', () => {
   const jobs = { 1: validationJobs() };
   assert.equal(verdict([run(1, 1)], jobs, { pr: { ...pr, head: { sha: OTHER_HEAD } } }).outcome, 'failure');
@@ -377,4 +424,19 @@ test('CLI refuses tied validation starts but ignores tied metadata runs', { time
       assert.doesNotMatch(verified.stdout, /::notice/);
     }
   }
+});
+
+test('CLI carries the surviving run when a tied run was cancelled', { timeout: 30000 }, async (t) => {
+  const fixture = await cliFixture(t, {
+    runs: [{ ...run(2, 1), conclusion: 'cancelled' }, { ...run(1, 1), conclusion: 'success' }],
+    peerJobs: validationJobs('cancelled'),
+  });
+  const selected = await fixture.command(['select']);
+  assert.equal(selected.code, 0, selected.stderr);
+  assert.equal(selected.outputs.source_run_id, '1');
+  const verified = await fixture.command(['verify', ...REQUIRED_CHECKS], {
+    ATTESTED_RUN_ID: '1', ATTESTED_BASE_SHA: BASE,
+  });
+  assert.equal(verified.code, 0, verified.stderr);
+  for (const check of REQUIRED_CHECKS) assert.match(verified.stdout, new RegExp(`${check}: success`));
 });

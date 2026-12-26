@@ -705,16 +705,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	var systemMessageParts []string
 	if !req.NoSkills {
 		skillDirs = e.getSkillDirs(sourceDir, req)
+		definitionDirs := TargetDefinitionDirs("", skillDirs, req.EvalDir)
 		var msg string
 		if e.diagnostics != nil {
-			msg, err = buildSkillSystemMessageChecked(skillDirs, req.SkillName, !req.SuppressSkillBody, false)
+			msg, err = buildSkillSystemMessageChecked(definitionDirs, req.SkillName, !req.SuppressSkillBody, false)
 			if err != nil {
 				op := operationFrom(ctx)
 				op.report(StageExecute, CodeExecute, "")
 				return nil, op.err()
 			}
 		} else {
-			msg = buildSkillSystemMessage(skillDirs, req.SkillName, !req.SuppressSkillBody)
+			msg = buildSkillSystemMessage(definitionDirs, req.SkillName, !req.SuppressSkillBody)
 		}
 		if msg != "" {
 			systemMessageParts = append(systemMessageParts, msg)
@@ -2294,6 +2295,26 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 	return "", nil
 }
 
+// TargetDefinitionDirs returns the roots searched for the target SKILL.md or
+// .agent.md: cwd, skill paths, then the eval directory (#1466), dropping blank
+// entries and later duplicates of the same absolute path.
+func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []string {
+	dirs := make([]string, 0, len(skillPaths)+2)
+	seen := make(map[string]bool, len(skillPaths)+2)
+	for _, dir := range append(append([]string{cwd}, skillPaths...), evalDir) {
+		key, err := filepath.Abs(dir)
+		if err != nil {
+			key = filepath.Clean(dir)
+		}
+		if strings.TrimSpace(dir) == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
 // ResolveAgentDefinition uses the same selection and SKILL.md precedence as
 // system-message injection, including nested directories and fallback names.
 func ResolveAgentDefinition(skillDirs []string, skillName string) (string, *skill.AgentFrontmatter, error) {
@@ -2349,20 +2370,36 @@ func IsSkillAvailable(skillDirs []string, skillName string) bool {
 	return err == nil && sd != nil
 }
 
+// TriggerSkillRoutingAvailable keeps a requested routing control only when a
+// SKILL.md for the target is in the SDK's skill roots, warning when it is dropped.
+// The SDK skill tool cannot invoke an agent-only target (#1674, #1688).
+func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
+	if !requested {
+		return false
+	}
+	if sd, err := findSkillDefinitionWithReader(skillDirs, skillName, false, routingDefinitionReader); err == nil && sd != nil {
+		return true
+	}
+	slog.Warn("trigger_skill_routing requested but no SKILL.md for the target skill is in the session's skill directories; routing instruction omitted", "skill", skillName, "dirs", skillDirs)
+	return false
+}
 func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition, error) {
 	return findSkillDefinitionWithLogging(skillDirs, skillName, true)
 }
 
 // definitionReader reads a definition file. strictSkill reports every SKILL.md
 // read error other than absence instead of falling back to agent files.
+// skillOnly never falls back to agent files.
 type definitionReader struct {
 	read        func(string) ([]byte, error)
 	strictSkill bool
+	skillOnly   bool
 }
 
 var (
 	runtimeDefinitionReader = definitionReader{read: os.ReadFile}
 	offlineDefinitionReader = definitionReader{read: workspace.ReadSkillDefinition, strictSkill: true}
+	routingDefinitionReader = definitionReader{read: os.ReadFile, skillOnly: true}
 )
 
 func findSkillDefinitionWithLogging(skillDirs []string, skillName string, logRaw bool) (*skillDefinition, error) {
@@ -2509,8 +2546,12 @@ func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionRea
 }
 
 // listAgentEntries applies the reader's SKILL.md policy to the directory
-// listing: strict readers report every failure other than absence.
+// listing: strict readers report every failure other than absence, and
+// skillOnly readers list no agents.
 func listAgentEntries(dir string, reader definitionReader) ([]os.DirEntry, error) {
+	if reader.skillOnly {
+		return nil, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && reader.strictSkill && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("listing agents in %q: %w", dir, err)

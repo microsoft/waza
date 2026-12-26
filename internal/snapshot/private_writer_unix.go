@@ -4,7 +4,6 @@ package snapshot
 
 import (
 	"bytes"
-	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/waza/internal/pathadmission"
+	"github.com/microsoft/waza/internal/randname"
 	"golang.org/x/sys/unix"
 )
 
@@ -68,7 +68,7 @@ func writePrivateSnapshotWithHooks(root string, data []byte, hooks privateWriter
 	if identityErr := checkPrivatePublicationDirectoryIdentity(absolute, dir); identityErr != nil {
 		return "", identityErr
 	}
-	name := "evidence-" + rand.Text() + ".json"
+	name := "evidence-" + randname.Text() + ".json"
 	temporary := "." + name + ".tmp"
 	fd, createErr := unix.Openat(int(dir.Fd()), temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0o600)
 	if createErr != nil {

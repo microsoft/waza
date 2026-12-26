@@ -605,7 +605,11 @@ func loadTestCase(path string, offline bool) (*TestCase, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseTestCase(data, path, offline, os.ReadFile, nil)
+	tc, err := parseTestCase(data, path, offline, os.ReadFile, nil)
+	if err != nil {
+		return nil, invalidTestCase(err)
+	}
+	return tc, nil
 }
 
 // ParseCapturedTestCaseOffline resolves prompt_file through a captured-byte reader.

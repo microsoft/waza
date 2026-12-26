@@ -1,7 +1,6 @@
 package copilotconfig
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/mcpmock"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/randname"
 )
 
 // ConvertMCPServers converts eval YAML mcp_servers entries into Copilot SDK MCP
@@ -231,7 +231,7 @@ func (a *MCPMockAttempt) initialize() error {
 	if err != nil {
 		return fmt.Errorf("open MCP mock attempt parent: %w", err)
 	}
-	name := "waza-mcp-attempt-" + rand.Text()
+	name := "waza-mcp-attempt-" + randname.Text()
 	if err := a.parent.Mkdir(name, 0700); err != nil {
 		return fmt.Errorf("create MCP mock attempt directory: %w", err)
 	}
@@ -253,7 +253,7 @@ func (a *MCPMockAttempt) serverConfig(cfg mcpmock.Config) (_ copilot.MCPStdioSer
 			return copilot.MCPStdioServerConfig{}, err
 		}
 	}
-	name := "mock-" + rand.Text()
+	name := "mock-" + randname.Text()
 	if err := a.root.Mkdir(name, 0700); err != nil {
 		return copilot.MCPStdioServerConfig{}, fmt.Errorf("create MCP mock %q attempt directory: %w", cfg.Name, err)
 	}

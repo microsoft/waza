@@ -97,8 +97,12 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 
 // writeFailure prints the message and, when it applies, the fault line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
+	applies := fc.annotate && faultApplies(err, exit)
+	if writeJSONFailure(diagnostics, message, exit, fc, applies) {
+		return
+	}
 	_, _ = fmt.Fprintln(diagnostics, message)
-	if fc.annotate && faultApplies(err, exit) {
+	if applies {
 		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))
 	}
 }

@@ -71,7 +71,7 @@ func TestErrorReport_CommandsPrintOneDiagnostic(t *testing.T) {
 		fault string
 	}{
 		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, unclassified},
-		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, unclassified},
+		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, faultLine(usagetelemetry.ErrorCoverageRootInvalid)},
 		"grade":    {[]string{"grade", "eval.yaml"}, commandLine},
 		"new eval": {[]string{"new", "eval"}, commandLine},
 	}

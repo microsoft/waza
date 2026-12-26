@@ -12,6 +12,7 @@ import (
 
 	"github.com/microsoft/waza/internal/jsonrpc"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -103,14 +104,24 @@ func TestServerFaultSequenceReportsRecoveryAndExhaustion(t *testing.T) {
 func TestServerFaultSequenceCancellationConsumesOnlyTheStartedStep(t *testing.T) {
 	server := NewServer(&Config{Name: "inventory", Tools: map[string]Tool{
 		"read": {Responses: []Response{{Sequence: []ResponseStep{
-			{Error: "late failure", DelayMS: 1000},
+			{Error: "late failure", DelayMS: 300000},
 			{Return: "recovered"},
 		}}}},
 	}}, nil)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	requireToolErrorWithContext(t, ctx, server, "read", map[string]any{}, "deadline exceeded")
+	req := toolCallRequest(t, "read", map[string]any{})
+	var resp *jsonrpc.Response
+	// The server reserves the delayed step before it waits on the deadline.
+	testutil.DeadlineAfter(t, func() bool {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		return len(server.steps) > 0
+	}, func(ctx context.Context) {
+		resp = server.HandleRequest(ctx, req)
+	})
+	result := decodeToolCall(t, resp)
+	require.True(t, result.IsError, "expected tool error")
+	require.Contains(t, result.Content[0].Text, "deadline exceeded")
 	requireToolJSON(t, server, "read", map[string]any{}, "recovered")
 }
 
@@ -294,21 +305,26 @@ type callResult struct {
 }
 
 func toolCall(t *testing.T, srv *Server, name string, args map[string]any) callResult {
-	return toolCallWithContext(t, context.Background(), srv, name, args)
+	t.Helper()
+	return decodeToolCall(t, srv.HandleRequest(context.Background(), toolCallRequest(t, name, args)))
 }
 
-func toolCallWithContext(t *testing.T, ctx context.Context, srv *Server, name string, args map[string]any) callResult {
+func toolCallRequest(t *testing.T, name string, args map[string]any) *jsonrpc.Request {
 	t.Helper()
 	argsJSON, err := json.Marshal(args)
 	require.NoError(t, err)
 	params, err := json.Marshal(map[string]any{"name": name, "arguments": json.RawMessage(argsJSON)})
 	require.NoError(t, err)
-	resp := srv.HandleRequest(ctx, &jsonrpc.Request{
+	return &jsonrpc.Request{
 		JSONRPC: "2.0",
 		Method:  "tools/call",
 		Params:  params,
 		ID:      json.RawMessage(`1`),
-	})
+	}
+}
+
+func decodeToolCall(t *testing.T, resp *jsonrpc.Response) callResult {
+	t.Helper()
 	require.Nil(t, resp.Error)
 	data, err := json.Marshal(resp.Result)
 	require.NoError(t, err)
@@ -316,13 +332,6 @@ func toolCallWithContext(t *testing.T, ctx context.Context, srv *Server, name st
 	require.NoError(t, json.Unmarshal(data, &result))
 	require.Len(t, result.Content, 1)
 	return result
-}
-
-func requireToolErrorWithContext(t *testing.T, ctx context.Context, srv *Server, name string, args map[string]any, want string) {
-	t.Helper()
-	result := toolCallWithContext(t, ctx, srv, name, args)
-	require.True(t, result.IsError, "expected tool error")
-	require.Contains(t, result.Content[0].Text, want)
 }
 
 func osWriteFile(path, content string) error {

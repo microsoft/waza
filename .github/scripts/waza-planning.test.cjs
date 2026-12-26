@@ -613,9 +613,20 @@ test('focused planning drops release readiness when milestone scope changed exte
   const member = n => issue(n, [...readyTags, 'release:v0.42.7', 'agent:ready'], { milestone: structuredClone(milestone) });
   const tracker = issue(90, ['type:roadmap', 'agent:tracking', 'release:v0.42.7', 'release:ready'], { title: 'Release v0.42.7',
     milestone: structuredClone(milestone), body: 'Patch.\n\n### Implementation (1/1 ready)\n- #42\n\n<!-- waza-release-scope:42 -->' });
+  const focus = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const failed = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member(42), member(44), structuredClone(tracker)] });
+  const remove = failed.github.rest.issues.removeLabel;
+  failed.github.rest.issues.removeLabel = async data => {
+    if (data.issue_number === 90 && data.name === 'release:ready') throw new Error('Bad Gateway');
+    return remove(data);
+  };
+  await assert.rejects(planRelease(failed.github, focus, fullPlan([keep(42)]), true), /Bad Gateway/);
+  assert.equal(failed.issues[2].body, tracker.body, 'a failed revocation leaves the approved markers unchanged');
   const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member(42), member(44), tracker] });
-  await planRelease(f.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  await planRelease(f.github, focus, fullPlan([keep(42)]), true);
   assert(!tracker.labels.some(label => label.name === 'release:ready'));
+  const order = f.writes.filter(([, data]) => data.issue_number === 90).map(([verb]) => verb);
+  assert(order.includes('remove') && order.indexOf('remove') < order.indexOf('update'), order.join());
 });
 
 test('planner rechecks linked decisions and decisions proposed in the same batch', async () => {
@@ -1108,10 +1119,46 @@ test('release readiness counts only currently verified closing PRs merged into t
       const focus = context('workflow_dispatch', { inputs: { issue_number: '43' } });
       await planRelease(f.github, focus, fullPlan([keep(43)]), true);
       assert(tracker.labels.some(l => l.name === 'release:ready'), 'carry unchanged verification');
+      // A refreshed verification keeps readiness, but under a new approval granted after the new markers,
+      // even when another actor re-grants release:ready before the planner rewrites them.
+      const readyCount = () => tracker.labels.filter(l => l.name === 'release:ready').length;
+      const sweep = async regrant => {
+        const before = f.writes.length;
+        const update = f.github.rest.issues.update;
+        f.github.rest.issues.update = async data => {
+          if (regrant && data.issue_number === tracker.number) tracker.labels.push({ name: 'release:ready' });
+          return update(data);
+        };
+        try {
+          await planRelease(f.github, run, plan, true);
+        } finally {
+          f.github.rest.issues.update = update;
+        }
+        return f.writes.slice(before).filter(([, data]) => data.issue_number === tracker.number)
+          .map(([verb, data]) => verb === 'update' ? verb : `${verb}:${data.name ?? data.labels}`);
+      };
+      for (const [at, regrant] of [['2026-12-10T12:00:00Z', false], ['2026-12-10T13:00:00Z', true]]) {
+        f.issues.find(item => item.number === 43).updated_at = at;
+        assert.deepEqual(await sweep(regrant), ['remove:release:ready', 'update', ...(regrant ? ['remove:release:ready'] : []),
+          'add:release:ready'], `${name} ${at}`);
+        assert(tracker.body.includes(`43@${at}`) && readyCount() === 1, name);
+      }
       landed.updated_at = '2026-12-10T01:00:00Z';
       await planRelease(f.github, focus, fullPlan([keep(43)]), true);
       assert(tracker.body.includes('Implementation (1/2 ready)'), 'do not carry stale verification');
       assert(!tracker.labels.some(l => l.name === 'release:ready'));
+      // Readiness regained on new markers also needs a grant made after them.
+      assert.deepEqual(await sweep(true), ['update', 'remove:release:ready', 'add:release:ready'], name);
+      assert(tracker.body.includes('42@2026-12-10T01:00:00Z') && readyCount() === 1, name);
+      // A summary-only update keeps the approval event; a withdrawal on unchanged markers drops a concurrent re-grant.
+      plan.releases[0].summary = 'Patch, revised.';
+      assert.deepEqual(await sweep(false), ['update'], name);
+      assert(tracker.body.startsWith('Patch, revised.') && readyCount() === 1, name);
+      const markersOf = () => tracker.body.match(/<!-- waza-release-\S+ -->/g).join();
+      const approved = markersOf();
+      landed.body = 'Release prerequisite: verify registry publication.';
+      assert.deepEqual(await sweep(true), ['remove:release:ready', 'update', 'remove:release:ready'], name);
+      assert(markersOf() === approved && readyCount() === 0, name);
     }
   }
 });

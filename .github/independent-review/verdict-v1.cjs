@@ -38,6 +38,37 @@ function candidates(authors) {
   if (family === 'fusion') return [];
   return family === 'mai' ? ['gpt-6.1-sol'] : ['hydrafusion', 'mai-code-2'];
 }
+// A finding blocks only when a family independent of both the author and the deciding reviewer confirms it.
+function confirmers(authors, reviewerFamily) {
+  const excluded = new Set([modelFamily(authors[0].model), reviewerFamily]);
+  // Pinned to models a 2026-12-24 Actions probe proved callable; claude-opus-5.5 was not available there.
+  return ['gpt-6.1-sol', 'claude-sonnet-5.5', 'mai-code-2'].filter(model => !excluded.has(modelFamily(model)));
+}
+const oneLine = (text, max) => typeof text === 'string' && text.trim().length > 0 &&
+  text.length <= max && !/[\u0000-\u001f\u007f]/u.test(text);
+function validFindings(findings, dispositions) {
+  return Array.isArray(findings) && findings.length > 0 && findings.length <= 10 && findings.every(finding =>
+    record(finding, ['severity', 'path', 'line', 'message', ...dispositions ? ['disposition'] : []]) &&
+    ['high', 'medium'].includes(finding.severity) && oneLine(finding.path, 300) && positiveInt(finding.line) &&
+    oneLine(finding.message, 500) && (!dispositions || dispositions.includes(finding.disposition)));
+}
+const effectiveAttempt = attempt => record(attempt, ['requested', 'model', 'family', 'responseId']) &&
+  modelFamily(attempt.model) === attempt.family && typeof attempt.responseId === 'string' &&
+  /^[a-zA-Z0-9_-]{1,128}$/.test(attempt.responseId);
+const fallbackAttempt = (attempt, requested) => record(attempt, ['requested', 'outcome']) &&
+  attempt.requested === requested && ['unavailable', 'unconfirmed'].includes(attempt.outcome);
+function validateConfirmation(verdict, authors) {
+  const pool = confirmers(authors, verdict.attempts.at(-1).family), chain = verdict.confirmer;
+  requireValue(Array.isArray(chain) && chain.length <= pool.length, 'Invalid confirmer attempts');
+  const effective = chain.length > 0 && Object.hasOwn(Object(chain.at(-1)), 'model');
+  requireValue(chain.every((attempt, index) => effective && index === chain.length - 1 ?
+    effectiveAttempt(attempt) && attempt.requested === pool[index] && attempt.model === attempt.requested :
+    fallbackAttempt(attempt, pool[index])) && (effective || chain.length === pool.length), 'Invalid confirmer attempts');
+  requireValue(validFindings(verdict.findings, effective ? ['confirmed', 'refuted'] : ['unverified']),
+    'Invalid finding dispositions');
+  requireValue((verdict.verdict === 'pass') === verdict.findings.every(finding => finding.disposition === 'refuted'),
+    'Verdict disagrees with its confirmation');
+}
 function decode(bytes) {
   requireValue(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 64 * 1024,
     'Missing or oversized verdict');
@@ -51,15 +82,11 @@ function decode(bytes) {
 function validateVerdict(bytes, expectedSource, expectedAuthors) {
   const verdict = decode(bytes);
   const fields = ['version', 'source', 'authors', 'attempts', 'verdict'];
-  if (verdict?.verdict === 'findings') fields.push('findings');
+  const confirmed = verdict !== null && typeof verdict === 'object' && Object.hasOwn(verdict, 'findings');
+  if (confirmed) fields.push('findings', 'confirmer');
   requireValue(record(verdict, fields) &&
     verdict.version === 1 && ['pass', 'findings', 'incomplete'].includes(verdict.verdict), 'Invalid v1 verdict');
-  const oneLine = (text, max) => typeof text === 'string' && text.trim().length > 0 &&
-    text.length <= max && !/[\u0000-\u001f\u007f]/u.test(text);
-  if (verdict.verdict === 'findings') requireValue(Array.isArray(verdict.findings) &&
-    verdict.findings.length > 0 && verdict.findings.length <= 10 && verdict.findings.every(finding =>
-      record(finding, ['severity', 'path', 'line', 'message']) && ['high', 'medium'].includes(finding.severity) &&
-      oneLine(finding.path, 300) && positiveInt(finding.line) && oneLine(finding.message, 500)), 'Invalid review findings');
+  requireValue(confirmed ? verdict.verdict !== 'incomplete' : verdict.verdict !== 'findings', 'Invalid review findings');
   const keys = validateSource(expectedSource, true);
   validateSource(verdict.source, true);
   requireValue(keys.every(key => verdict.source[key] === expectedSource[key]), 'Stale or mismatched review source');
@@ -73,18 +100,15 @@ function validateVerdict(bytes, expectedSource, expectedAuthors) {
     verdict.attempts.length <= preferred.length, 'Missing or invalid reviewer attempts');
   for (const [index, attempt] of verdict.attempts.entries()) {
     if (index < verdict.attempts.length - 1) {
-      requireValue(record(attempt, ['requested', 'outcome']) && attempt.requested === preferred[index] &&
-        ['unavailable', 'unconfirmed'].includes(attempt.outcome), 'Invalid reviewer fallback');
+      requireValue(fallbackAttempt(attempt, preferred[index]), 'Invalid reviewer fallback');
       continue;
     }
-    const family = modelFamily(attempt?.model);
-    requireValue(record(attempt, ['requested', 'model', 'family', 'responseId']) &&
-      attempt.requested === preferred[index] &&
+    requireValue(effectiveAttempt(attempt) && attempt.requested === preferred[index] &&
       (attempt.requested === 'hydrafusion' || attempt.model === attempt.requested) &&
-      family && family === attempt.family && !['fusion', 'human', 'dependabot'].includes(family) && !authorFamilies.has(family) &&
-      typeof attempt.responseId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(attempt.responseId),
+      !['fusion', 'human', 'dependabot'].includes(attempt.family) && !authorFamilies.has(attempt.family),
     'Missing or unconfirmed effective reviewer');
   }
+  if (confirmed) validateConfirmation(verdict, expectedAuthors);
   return verdict;
 }
 function validatePassingVerdict(...args) {
@@ -92,4 +116,4 @@ function validatePassingVerdict(...args) {
   requireValue(verdict.verdict === 'pass', `Nonpassing review: ${verdict.verdict}`);
   return verdict;
 }
-module.exports = { candidates, modelFamily, reviewSha256, validatePassingVerdict, validateSource, validateVerdict };
+module.exports = { candidates, confirmers, modelFamily, reviewSha256, validatePassingVerdict, validateSource, validateVerdict, validFindings };
