@@ -697,3 +697,20 @@ func TestValidateEvalBytes_NativeUserInputRequiresScenarioCopilot(t *testing.T) 
 		})
 	}
 }
+
+func TestValidateEvalFile_BasePathWithGlobMetacharacters(t *testing.T) {
+	for _, relDir := range []string{filepath.Join("routes", "[id]"), "eval[1"} {
+		t.Run(relDir, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), relDir)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+			evalPath := filepath.Join(dir, "eval.yaml")
+			require.NoError(t, os.WriteFile(evalPath, []byte(validEvalYAML), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "bad.yaml"), []byte("id: bad\n"), 0o600))
+
+			evalErrs, taskErrs, err := ValidateEvalFile(evalPath)
+			require.NoError(t, err)
+			require.Empty(t, evalErrs)
+			require.NotEmpty(t, taskErrs[filepath.Join("tasks", "bad.yaml")])
+		})
+	}
+}

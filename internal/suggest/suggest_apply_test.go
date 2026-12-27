@@ -366,3 +366,30 @@ func TestWriteToDirRejectsTaskMissingRationale(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "rationale")
 }
+
+func TestWriteToDir_BasePathWithGlobMetacharacters(t *testing.T) {
+	for _, relDir := range []string{filepath.Join("routes", "[id]"), "eval[1"} {
+		t.Run(relDir, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), relDir)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+			require.NoError(t, os.WriteFile(
+				filepath.Join(dir, "tasks", "existing.yaml"),
+				[]byte("id: task-01\nname: Existing\ninputs:\n  prompt: existing\n"),
+				0o600,
+			))
+
+			// Collision with existing task-01 must be detected even under [id] / eval[1 paths.
+			s := minimalSuggestion()
+			_, err := s.WriteToDir(dir, WriteOptions{})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "task-01")
+
+			// A distinct task ID succeeds without ErrBadPattern.
+			s.Tasks[0].Path = "tasks/task-02.yaml"
+			s.Tasks[0].Content = "id: task-02\nname: Task Two\ninputs:\n  prompt: hi\n"
+			written, err := s.WriteToDir(dir, WriteOptions{})
+			require.NoError(t, err)
+			require.NotEmpty(t, written)
+		})
+	}
+}

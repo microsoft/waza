@@ -3069,7 +3069,7 @@
     {
       "file": "internal/orchestration/task_selection.go",
       "function": "loadSelectedTestCases",
-      "complexity": 18
+      "complexity": 17
     },
     {
       "file": "internal/orchestration/telemetry.go",

@@ -522,14 +522,9 @@ func loadTestCases(spec *models.EvalSpec, specPath string) ([]*models.TestCase, 
 
 func loadTestCasesFromFiles(spec *models.EvalSpec, specPath string) ([]*models.TestCase, error) {
 	specDir := filepath.Dir(specPath)
-	testFiles := make([]string, 0)
-	for _, pattern := range spec.Tasks {
-		fullPattern := filepath.Join(specDir, pattern)
-		matches, err := filepath.Glob(fullPattern)
-		if err != nil {
-			return nil, err
-		}
-		testFiles = append(testFiles, matches...)
+	testFiles, err := spec.ResolveTestFiles(specDir)
+	if err != nil {
+		return nil, err
 	}
 	sort.Strings(testFiles)
 	if len(testFiles) == 0 {

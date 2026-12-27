@@ -202,7 +202,8 @@ func discoverTasks(r *Report, spec *models.EvalSpec, base string) ([]*models.Tes
 	var sources []string
 	var blockedMocks [][]models.MCPMockConfig
 	for _, pattern := range spec.Tasks {
-		matches, err := filepath.Glob(r.inputPath(filepath.Join(base, pattern)))
+		r.inputPath(filepath.Join(base, pattern))
+		matches, err := models.GlobFromBase(base, pattern)
 		if err != nil {
 			r.untrackedPaths = true
 			r.add("tasks.pattern", Invalid, r.Source, "", "", "A task pattern is malformed.", "Use valid glob syntax; at least one task must be discovered across all patterns.")

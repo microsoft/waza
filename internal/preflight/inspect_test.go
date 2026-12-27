@@ -921,3 +921,30 @@ func TestInspectUserInputCheckedWhenTaskDecodeIsBlocked(t *testing.T) {
 		})
 	}
 }
+
+func TestInspect_BasePathWithGlobMetacharacters(t *testing.T) {
+	eval := strings.Replace(validEval, "  - task.yaml", "  - tasks/*.yaml", 1)
+	for _, relDir := range []string{filepath.Join("routes", "[id]"), "eval[1"} {
+		t.Run(relDir, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), relDir)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+			evalPath := filepath.Join(dir, "eval.yaml")
+			require.NoError(t, os.WriteFile(evalPath, []byte(eval), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "task.yaml"), []byte(validTask), 0o600))
+
+			r := Inspect(evalPath, Options{})
+			require.False(t, r.Failed(false), "%+v", r.Diagnostics)
+			require.Len(t, r.Tasks, 1)
+			require.Equal(t, "task", r.Tasks[0].ID)
+
+			paths, complete := r.ResolutionPaths()
+			require.True(t, complete)
+			require.Contains(t, paths, filepath.Join(dir, "tasks/*.yaml"))
+
+			badEval := strings.Replace(validEval, "  - task.yaml", "  - tasks/[bad", 1)
+			require.NoError(t, os.WriteFile(evalPath, []byte(badEval), 0o600))
+			badReport := Inspect(evalPath, Options{})
+			require.True(t, hasDiagnostic(badReport, "tasks.pattern", Invalid), "%+v", badReport.Diagnostics)
+		})
+	}
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/microsoft/waza/cmd/waza/dev"
 	"github.com/microsoft/waza/internal/checks"
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/scoring"
 	"github.com/microsoft/waza/internal/skill"
@@ -1151,7 +1152,7 @@ func countValidatedTasks(report *readinessReport) int {
 	baseDir := filepath.Dir(report.evalPath)
 	count := 0
 	for _, pattern := range spec.Tasks {
-		matches, err := filepath.Glob(filepath.Join(baseDir, pattern))
+		matches, err := models.GlobFromBase(baseDir, pattern)
 		if err == nil {
 			count += len(matches)
 		}

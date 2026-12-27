@@ -554,3 +554,19 @@ func TestIsTextFile(t *testing.T) {
 	assert.False(t, isTextFile("archive.zip"))
 	assert.False(t, isTextFile("binary.exe"))
 }
+
+func TestLoadTestCasesFromFiles_BasePathWithGlobMetacharacters(t *testing.T) {
+	for _, relDir := range []string{filepath.Join("routes", "[id]"), "eval[1"} {
+		t.Run(relDir, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), relDir)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte("id: t1\nname: Task One\ninputs: {prompt: Hello}\n"), 0o600))
+
+			spec := &models.EvalSpec{Config: models.Config{EngineType: "mock"}, Tasks: []string{"tasks/*.yaml"}}
+			cases, err := loadTestCasesFromFiles(spec, filepath.Join(dir, "eval.yaml"))
+			require.NoError(t, err)
+			require.Len(t, cases, 1)
+			require.Equal(t, "t1", cases[0].TestID)
+		})
+	}
+}

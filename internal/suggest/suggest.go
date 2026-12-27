@@ -460,7 +460,7 @@ func fallbackTaskPath(taskGlob, taskFileSuffix string, index int) string {
 // file paths for collision detection. Missing directories are treated as empty.
 func collectExistingTaskIDs(outputDir string, taskGlob string) (map[string][]string, error) {
 	ids := make(map[string][]string)
-	matches, err := filepath.Glob(filepath.Join(outputDir, taskGlob))
+	matches, err := models.GlobFromBase(outputDir, taskGlob)
 	if err != nil {
 		return nil, fmt.Errorf("scanning tasks with glob %q: %w", taskGlob, err)
 	}

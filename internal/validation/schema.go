@@ -104,8 +104,7 @@ func ValidateEvalFile(evalPath string) (evalErrs []string, taskErrs map[string][
 	taskErrs = make(map[string][]string)
 
 	for _, pattern := range spec.Tasks {
-		fullPattern := filepath.Join(baseDir, pattern)
-		matches, globErr := filepath.Glob(fullPattern)
+		matches, globErr := models.GlobFromBase(baseDir, pattern)
 		if globErr != nil {
 			continue
 		}

@@ -898,3 +898,30 @@ Body.
 		}
 	}
 }
+
+func TestCheckCommand_BasePathWithGlobMetacharacters(t *testing.T) {
+	skillContent := "---\nname: bracket-skill\ndescription: A test skill in a path with glob metacharacters.\n---\n\n# Bracket Skill\n\nBody.\n"
+	evalContent := "schemaVersion: \"1.4\"\nname: bracket-eval\nskill: bracket-skill\nversion: \"1.0\"\nconfig: {trials_per_task: 1, timeout_seconds: 60, executor: mock, model: test-model}\nmetrics: [{name: pass, weight: 1, threshold: 0.8}]\ntasks: [tasks/*.yaml]\n"
+	taskContent := "id: t1\nname: Task One\ninputs: {prompt: Hello}\n"
+
+	for _, relDir := range []string{filepath.Join("routes", "[id]"), "eval[1"} {
+		t.Run(relDir, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), relDir)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "tasks"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(skillContent), 0o600))
+			evalPath := filepath.Join(dir, "eval.yaml")
+			require.NoError(t, os.WriteFile(evalPath, []byte(evalContent), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t1.yaml"), []byte(taskContent), 0o600))
+
+			assert.Equal(t, 1, countValidatedTasks(&readinessReport{evalPath: evalPath}))
+
+			cmd := newCheckCommand()
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs([]string{dir})
+			require.NoError(t, cmd.Execute())
+			assert.Contains(t, output.String(), "1 task file(s) validated")
+		})
+	}
+}

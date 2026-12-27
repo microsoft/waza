@@ -3,7 +3,6 @@ package orchestration
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/microsoft/waza/internal/dataset"
@@ -56,13 +55,9 @@ func loadSelectedTestCases(
 		specDir = "."
 	}
 
-	testFiles := make([]string, 0)
-	for _, pattern := range spec.Tasks {
-		matches, err := filepath.Glob(filepath.Join(specDir, pattern))
-		if err != nil {
-			return nil, err
-		}
-		testFiles = append(testFiles, matches...)
+	testFiles, err := spec.ResolveTestFiles(specDir)
+	if err != nil {
+		return nil, err
 	}
 	if len(testFiles) == 0 {
 		return nil, fmt.Errorf("no test files matched patterns: %v in directory: %s", spec.Tasks, specDir)

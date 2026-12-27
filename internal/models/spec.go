@@ -842,8 +842,7 @@ func validateGraderReasoningEffort(name string, parameters GraderParameters, exe
 func (s *EvalSpec) ResolveTestFiles(basePath string) ([]string, error) {
 	var files []string
 	for _, pattern := range s.Tasks {
-		fullPattern := filepath.Join(basePath, pattern)
-		matches, err := filepath.Glob(fullPattern)
+		matches, err := GlobFromBase(basePath, pattern)
 		if err != nil {
 			return nil, err
 		}
