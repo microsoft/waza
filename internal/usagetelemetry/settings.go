@@ -292,12 +292,14 @@ func ResetID(path string) error {
 			return err
 		}
 		markErr := markRevoked(path, s.InstallationID)
-		removeErr := removeSpool(path)
 		if s.InstallationID == "" {
-			return errors.Join(markErr, removeErr)
+			return errors.Join(markErr, removeSpool(path))
 		}
 		s.InstallationID = ""
-		return errors.Join(markErr, removeErr, SaveSettings(path, s))
+		// Save before removing the spool, as Disable does, so any writer whose
+		// staged copy the removal misses sees the cleared ID at its publish check.
+		saveErr := SaveSettings(path, s)
+		return errors.Join(markErr, saveErr, removeSpool(path))
 	})
 }
 
