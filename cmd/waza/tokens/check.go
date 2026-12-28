@@ -263,6 +263,16 @@ func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix stri
 	return results, nil
 }
 
+// appendSkillCheckFailure warns about a skill that could not be checked and,
+// for JSON output, records it in the batch report.
+func appendSkillCheckFailure(errW io.Writer, reports []skillCheckReport, name string, err error, format string) []skillCheckReport {
+	fmt.Fprintf(errW, "  ⚠️  %s: %s\n", name, err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
+	if format != "json" {
+		return reports
+	}
+	return append(reports, skillCheckReport{Skill: name, Error: err.Error()})
+}
+
 // batchCheckReport wraps per-skill check results for JSON output.
 type batchCheckReport struct {
 	Timestamp string             `json:"timestamp"`
@@ -304,14 +314,12 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 
 		results, err := computeCheckResults(si.Dir, nil, computeWorkspaceRelPrefix(workspaceRoot, si.Dir), cmd.ErrOrStderr())
 		if err != nil {
-			checkErrors = append(checkErrors, fmt.Errorf("checking skill %q: %w", si.Name, err))
-			fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️  %s: %s\n", si.Name, err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
-			if format == "json" {
-				skillReports = append(skillReports, skillCheckReport{
-					Skill: si.Name,
-					Error: err.Error(),
-				})
+			skillErr := fmt.Errorf("checking skill %q: %w", si.Name, err)
+			if isConfigInvalid(err) {
+				return skillErr
 			}
+			checkErrors = append(checkErrors, skillErr)
+			skillReports = appendSkillCheckFailure(cmd.ErrOrStderr(), skillReports, si.Name, err, format)
 			continue
 		}
 

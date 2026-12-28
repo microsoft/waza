@@ -327,6 +327,9 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 		}
 
 		analyses, aErr := collectFileAnalyses(si.Dir, nil, counter, engine, cmd, computeWorkspaceRelPrefix(workspaceRoot, si.Dir))
+		if isConfigInvalid(aErr) {
+			return fmt.Errorf("analyzing skill %q: %w", si.Name, aErr)
+		}
 		if aErr != nil {
 			fmt.Fprintf(errOut, "  ⚠️  %s: %s\n", si.Name, aErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			continue
