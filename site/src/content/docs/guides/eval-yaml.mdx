@@ -175,6 +175,7 @@ the existing runtime glob semantics and uses the root fallback.
 Older suites must be regenerated to adopt this policy; Git attributes do not
 rewrite existing working copies.
 Task globs and `inputs.context.fixture` resolve relative to the eval directory.
+The eval directory is treated literally; glob syntax applies only within the `tasks` patterns.
 Fixtures default to its `fixtures/` directory; `inputs.files` and
 `instruction_files` resolve from the fixtures/context root. The repository
 template explicitly declares `inputs.context.fixture: fixtures/inventory.txt`.

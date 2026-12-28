@@ -104,12 +104,12 @@ func TestG2BoundedEncodingExactWireAndInclusiveBytes(t *testing.T) {
 
 func TestG2PatternDepthAndCancellation(t *testing.T) {
 	reader := newRetainedArmInputs(context.Background(), "/lexical", armAssociations{}, nil)
-	matches, err := matchCapturedPattern(context.Background(), strings.Repeat("*/", 10002)+"file", &retainedDiscoveryInputs{reader})
+	matches, err := matchCapturedPattern(context.Background(), strings.Repeat("*/", 10002)+"file", &retainedDiscoveryInputs{reader: reader})
 	require.Error(t, err)
 	require.Nil(t, matches)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	matches, err = matchCapturedPattern(ctx, "file", &retainedDiscoveryInputs{reader})
+	matches, err = matchCapturedPattern(ctx, "file", &retainedDiscoveryInputs{reader: reader})
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, matches)
 	for _, op := range []associationOperation{kindOperation, readOperation, directoryOperation} {

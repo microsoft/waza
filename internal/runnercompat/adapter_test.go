@@ -45,13 +45,13 @@ func TestAdapterCompleteResolvedTaskPath(t *testing.T) {
 		name, parent, entry string
 		reject              bool
 	}{
-		{"directory character class", "suite[1]", "tasks/selected.case.yaml", true},
-		{"directory wildcard", "suite*", "tasks/selected.case.yaml", true},
-		{"directory question mark", "suite?", "tasks/selected.case.yaml", true},
+		{"directory character class", "suite[1]", "tasks/selected.case.yaml", false},
+		{"directory wildcard", "suite*", "tasks/selected.case.yaml", false},
+		{"directory question mark", "suite?", "tasks/selected.case.yaml", false},
 		{"task character class", "suite", "tasks/selected[1].yaml", true},
 		{"task wildcard", "suite", "tasks/selected*.yaml", true},
 		{"task question mark", "suite", "tasks/selected?.yaml", true},
-		{"directory escape or Windows separator", `suite\1`, "tasks/selected.case.yaml", filepath.Separator != '\\'},
+		{"directory escape or Windows separator", `suite\1`, "tasks/selected.case.yaml", false},
 		{"task escape or Windows separator", "suite", `tasks\selected.case.yaml`, filepath.Separator != '\\'},
 		{"closing bracket is literal", "suite]1", "tasks/selected.case.yaml", false},
 		{"native nested separators", filepath.Join("suite", "nested"), filepath.Join("tasks", "selected.case.yaml"), false},

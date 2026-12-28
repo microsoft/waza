@@ -75,13 +75,13 @@ func assertAdaptedAdmission(t *testing.T, binary, directory string, data []byte)
 func TestRunnerAdapterCompleteTaskPathCompiledProcess(t *testing.T) {
 	binary := buildRecoveryCLI(t)
 	for _, control := range []struct {
-		name, evalDir, entry, nativeDir, nativeEntry string
-		unixOnly, reject                             bool
+		name, evalDir, entry, nativeEntry, decoyDir string
+		unixOnly, reject                            bool
 	}{
-		{"eval directory glob", "suite[1]", "tasks/selected.case.yaml", "suite1", "tasks/selected.case.yaml", false, true},
-		{"task filename escape", "suite", `tasks/selected\.case.yaml`, "suite", "tasks/selected.case.yaml", true, true},
-		{"eval directory escape", `suite\1`, "tasks/selected.case.yaml", "suite1", "tasks/selected.case.yaml", true, true},
-		{"literal closing bracket and native separators", "suite]1", filepath.Join("tasks", "nested", "selected.case.yaml"), "suite]1", filepath.Join("tasks", "nested", "selected.case.yaml"), false, false},
+		{"eval directory glob", "suite[1]", "tasks/selected.case.yaml", "tasks/selected.case.yaml", "suite1", false, false},
+		{"task filename escape", "suite", `tasks/selected\.case.yaml`, "tasks/selected.case.yaml", "", true, true},
+		{"eval directory escape", `suite\1`, "tasks/selected.case.yaml", "tasks/selected.case.yaml", "suite1", true, false},
+		{"literal closing bracket and native separators", "suite]1", filepath.Join("tasks", "nested", "selected.case.yaml"), filepath.Join("tasks", "nested", "selected.case.yaml"), "", false, false},
 	} {
 		t.Run(control.name, func(t *testing.T) {
 			if control.unixOnly && filepath.Separator == '\\' {
@@ -91,7 +91,7 @@ func TestRunnerAdapterCompleteTaskPathCompiledProcess(t *testing.T) {
 			directory := filepath.Dir(originalEval)
 			evalPath := filepath.Join(directory, control.evalDir, "custom-suite.yaml")
 			taskPath := filepath.Join(directory, control.evalDir, control.entry)
-			nativeTask := filepath.Join(directory, control.nativeDir, control.nativeEntry)
+			nativeTask := filepath.Join(directory, control.evalDir, control.nativeEntry)
 			eval = bytes.Replace(eval, []byte(`"tasks/selected.case.yaml"`), []byte("'"+control.entry+"'"), 1)
 			require.Contains(t, string(eval), "'"+control.entry+"'", "setup must change the declared task entry")
 			require.NoError(t, os.MkdirAll(filepath.Dir(taskPath), 0o700))
@@ -101,7 +101,13 @@ func TestRunnerAdapterCompleteTaskPathCompiledProcess(t *testing.T) {
 			require.NotEqual(t, task, nativeBytes)
 			require.NoError(t, os.MkdirAll(filepath.Dir(nativeTask), 0o700))
 			require.NoError(t, os.WriteFile(nativeTask, nativeBytes, 0o600))
-			matches, err := filepath.Glob(filepath.Join(filepath.Dir(evalPath), control.entry))
+			if control.decoyDir != "" {
+				// The directory that the eval directory would match as a glob.
+				decoy := filepath.Join(directory, control.decoyDir, control.entry)
+				require.NoError(t, os.MkdirAll(filepath.Dir(decoy), 0o700))
+				require.NoError(t, os.WriteFile(decoy, task, 0o600))
+			}
+			matches, err := models.GlobFromBase(filepath.Dir(evalPath), control.entry)
 			require.NoError(t, err)
 			require.Equal(t, []string{nativeTask}, matches, "native glob must select exactly the intended control")
 			if control.reject {
@@ -143,12 +149,12 @@ func TestRunnerAdapterCompleteTaskPathCompiledProcess(t *testing.T) {
 				output, diagnostic := adapterProcess(t, binary, directory, nil, 2,
 					append([]string{"runner", "adapt"}, adapterCommandArgs(evalPath, taskPath)...)...)
 				require.Empty(t, output, "rejection must not emit a runnable request")
-				require.Contains(t, diagnostic, "complete resolved task path")
+				require.Contains(t, diagnostic, "eval-relative task path")
 				require.Contains(t, diagnostic, "keep using waza run")
 				output, diagnostic = adapterProcess(t, binary, directory, nil, 2, "run", evalPath,
 					"--runner-compat", "--output", compatArtifact, "--no-summary")
 				require.Empty(t, output)
-				require.Contains(t, diagnostic, "complete resolved task path", "reject before reading even a missing literal task")
+				require.Contains(t, diagnostic, "eval-relative task path", "reject before reading even a missing literal task")
 				require.Contains(t, diagnostic, "remove --runner-compat")
 				_, err = os.Stat(compatArtifact)
 				require.ErrorIs(t, err, os.ErrNotExist, "rejection must not publish an outcome")

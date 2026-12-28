@@ -485,6 +485,7 @@ nonblocking open and checks the opened definition is regular. Windows and
 other hosts cannot guarantee a nonblocking open if a path is replaced
 concurrently. These checks do not authenticate paths, guarantee stable
 content, or protect later skill loads.
+The eval directory is treated literally; glob syntax applies only within the `tasks` patterns.
 Valid unmatched task globs are optional when other patterns discover tasks.
 CSV paths must be lexically within the eval directory and remain within it
 after resolving symlinks;

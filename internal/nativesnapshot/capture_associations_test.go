@@ -111,6 +111,32 @@ func TestG2CaptureOldIdentityAndRootFreeReconstruction(t *testing.T) {
 	}
 }
 
+func TestG2CaptureAndReplaySelectLiteralEvalDirectory(t *testing.T) {
+	base, locations := fixture(t)
+	for arm, location := range locations {
+		prefix := string(arm)
+		for _, suite := range []string{"suite[1]", "suite1"} {
+			write(t, base, prefix+"/"+suite+"/eval.yaml", snapshotEval)
+			write(t, base, prefix+"/"+suite+"/tasks/task.yaml", "id: "+suite+"\ninputs: {prompt: hello}\n")
+		}
+		location.EvalPath = prefix + "/suite[1]/eval.yaml"
+		locations[arm] = location
+	}
+	capture, err := prepareProjectionCapture(context.Background(), locations)
+	require.NoError(t, err)
+	var snapshots map[releasepolicy.Arm]armSnapshot
+	require.NoError(t, json.Unmarshal(capture.prepared.canonical, &snapshots))
+	for arm, snapshot := range snapshots {
+		require.Len(t, snapshot.Tasks, 1)
+		require.Equal(t, string(arm)+"/suite[1]/tasks/task.yaml", snapshot.Tasks[0].Path)
+	}
+	input, err := detachProjectionInput(context.Background(), capture)
+	require.NoError(t, err)
+	projections, err := reconstructProjection(context.Background(), input)
+	require.NoError(t, err)
+	require.Len(t, projections, 2)
+}
+
 func resealG2(t *testing.T, capture *projectionCapture, mutate func(*captureAssociations)) {
 	t.Helper()
 	var associated captureAssociations

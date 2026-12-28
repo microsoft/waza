@@ -404,13 +404,12 @@ func captureArmRecorded(ctx context.Context, binding boundLocation, total *int, 
 		if _, err := filepath.Match(pattern, ""); err != nil {
 			return result, nil, err
 		}
-		rootPattern := filepath.Join(filepath.Dir(location.EvalPath), pattern)
 		var discoveryInput fs.FS = discoveryFiles{files}
 		if recorder != nil {
 			recorder.set(discoveryPhase, uint32(patternIndex))
 			discoveryInput = associatedDiscoveryFiles{discoveryFiles{files}, recorder}
 		}
-		matches, err := fs.Glob(discoveryInput, rootPattern)
+		matches, err := models.GlobFS(discoveryInput, filepath.ToSlash(filepath.Dir(location.EvalPath)), pattern)
 		if err != nil {
 			return result, nil, err
 		}

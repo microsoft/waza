@@ -71,7 +71,7 @@ func adapt(eval, task []byte, options Options) (*runnercontract.Request, error) 
 	if err != nil {
 		return nil, fmt.Errorf("resolving declared task filename: %w", err)
 	}
-	if err := ValidateLiteralTaskPath(declared); err != nil {
+	if err := ValidateLiteralTaskPath(options.EvalPath, declared); err != nil {
 		return nil, err
 	}
 	selected, err := filepath.Abs(options.TaskPath)
@@ -154,20 +154,29 @@ func runnerCompatTaskDiscoveryConfigured(task *models.TestCase) bool {
 	return len(task.SkillPaths) != 0 || (task.AgentPaths != nil && len(*task.AgentPaths) != 0)
 }
 
-// ValidateLiteralTaskPath rejects paths that native task loading would interpret
-// as a glob, including syntax in eval parent directories. Backslashes are path
-// separators on Windows, where filepath.Glob disables escape processing.
-func ValidateLiteralTaskPath(path string) error {
-	resolved, err := filepath.Abs(path)
+// ValidateLiteralTaskPath rejects a task path whose eval-relative part, the
+// eval.tasks entry, native task loading would interpret as a glob. The eval
+// directory itself is literal. Backslashes are path separators on Windows,
+// where filepath.Glob disables escape processing.
+func ValidateLiteralTaskPath(evalPath, taskPath string) error {
+	directory, err := filepath.Abs(filepath.Dir(evalPath))
+	if err != nil {
+		return fmt.Errorf("resolving eval directory: %w", err)
+	}
+	resolved, err := filepath.Abs(taskPath)
 	if err != nil {
 		return fmt.Errorf("resolving literal task filename: %w", err)
+	}
+	entry, err := filepath.Rel(directory, resolved)
+	if err != nil {
+		return fmt.Errorf("resolving task filename relative to the eval directory: %w", err)
 	}
 	syntax := "*?["
 	if filepath.Separator != '\\' {
 		syntax += `\`
 	}
-	if strings.ContainsAny(resolved, syntax) {
-		return fmt.Errorf("complete resolved task path %q must be literal, without glob metacharacters or Unix escapes; keep using waza run with the original inputs", resolved)
+	if strings.ContainsAny(entry, syntax) {
+		return fmt.Errorf("eval-relative task path %q must be literal, without glob metacharacters or Unix escapes; keep using waza run with the original inputs", entry)
 	}
 	return nil
 }

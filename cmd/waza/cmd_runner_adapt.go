@@ -33,7 +33,7 @@ func newRunnerAdaptCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("resolving selected task filename: %w", err)
 			}
-			if err := runnercompat.ValidateLiteralTaskPath(options.TaskPath); err != nil {
+			if err := runnercompat.ValidateLiteralTaskPath(options.EvalPath, options.TaskPath); err != nil {
 				return err
 			}
 			if err := rejectAdapterFixtures(options.EvalPath); err != nil {

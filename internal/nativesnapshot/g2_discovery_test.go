@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/stretchr/testify/require"
 )
@@ -64,11 +66,62 @@ func TestG2TypedDiscoveryMatchesOriginalGlobQueriesAndResults(t *testing.T) {
 			require.Equal(t, original.queries, queries)
 			retained := newRetainedArmInputs(context.Background(), base, associated, nil)
 			retained.set(discoveryPhase, 0, "task")
-			reconstructed, reconstructedErr := matchCapturedPattern(context.Background(), pattern, &retainedDiscoveryInputs{retained})
+			reconstructed, reconstructedErr := matchCapturedPattern(context.Background(), pattern, &retainedDiscoveryInputs{reader: retained})
 			require.Equal(t, expectedErr, reconstructedErr)
 			require.Equal(t, expected, reconstructed)
 			require.Equal(t, len(associated.Events), retained.position)
 		})
+	}
+}
+
+func TestG2DiscoveryReplaysLiteralAndJoinedEvalDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("native directory capture is explicitly unsupported; covered by the platform negative")
+	}
+	const evalDir = "apps/suite[1]"
+	patterns := []string{"tasks/*.yaml", "tasks/a.yaml", "*/a.yaml", "*.yaml", "tasks/missing.yaml"}
+	for name, control := range map[string]struct {
+		glob     func(fs.FS, string) ([]string, error)
+		selected string
+	}{
+		"literal eval directory": {func(files fs.FS, pattern string) ([]string, error) {
+			return models.GlobFS(files, evalDir, pattern)
+		}, "apps/suite[1]/tasks/a.yaml"},
+		"historical joined pattern": {func(files fs.FS, pattern string) ([]string, error) {
+			return fs.Glob(files, evalDir+"/"+pattern)
+		}, "apps/suite1/tasks/a.yaml"},
+	} {
+		// Each pattern takes a turn as the first query of the recorded tape.
+		for first := range patterns {
+			ordered := append(append([]string{}, patterns[first:]...), patterns[:first]...)
+			t.Run(name+"/"+ordered[0], func(t *testing.T) {
+				files, base := reader(t, context.Background())
+				write(t, base, evalDir+"/tasks/a.yaml", "literal")
+				write(t, base, "apps/suite1/tasks/a.yaml", "sibling")
+				recorder := newAssociationRecorder(context.Background(), base, &associationBudget{})
+				captured := make([][]string, len(ordered))
+				for i, pattern := range ordered {
+					recorder.set(discoveryPhase, uint32(i))
+					var err error
+					captured[i], err = control.glob(associatedDiscoveryFiles{discoveryFiles{files}, recorder}, pattern)
+					require.NoError(t, err)
+					if pattern == "tasks/*.yaml" {
+						require.Equal(t, []string{control.selected}, captured[i])
+					}
+				}
+				associated, err := recorder.finish(nil)
+				require.NoError(t, err)
+				retained := newRetainedArmInputs(context.Background(), base, associated, nil)
+				literalBase, prefix := retained.discoveryBase(evalDir)
+				for i, pattern := range ordered {
+					retained.set(discoveryPhase, uint32(i), "task")
+					replayed, err := matchCapturedTasks(context.Background(), retained, literalBase, path.Join(prefix, pattern))
+					require.NoError(t, err)
+					require.Equal(t, captured[i], replayed)
+				}
+				require.Equal(t, len(associated.Events), retained.position)
+			})
+		}
 	}
 }
 

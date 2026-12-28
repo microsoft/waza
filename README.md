@@ -2347,6 +2347,7 @@ graders:
       expected_actions: ["bash", "edit", "report_progress"]
 
 # Task definitions: glob patterns or CSV dataset
+# The eval directory is treated literally; glob syntax applies only within the `tasks` patterns.
 tasks:
   - "tasks/*.yaml"
 

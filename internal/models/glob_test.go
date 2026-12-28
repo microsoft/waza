@@ -75,6 +75,16 @@ func TestResolveTestFiles_BasePathWithGlobMetacharacters(t *testing.T) {
 		got, err := (&EvalSpec{Tasks: []string{"tasks/*.yaml"}}).ResolveTestFiles("")
 		require.NoError(t, err)
 		require.Equal(t, []string{filepath.Join("tasks", "a.yaml")}, got)
+
+		// "missing" does not exist: the pattern is cleaned before matching.
+		got, err = (&EvalSpec{Tasks: []string{"missing/../tasks/*.yaml"}}).ResolveTestFiles("")
+		require.NoError(t, err)
+		require.Equal(t, []string{filepath.Join("tasks", "a.yaml")}, got)
+
+		// Rooted patterns stay rooted, as with filepath.Join("", pattern).
+		got, err = (&EvalSpec{Tasks: []string{filepath.Join(tasksDir, "*.yaml")}}).ResolveTestFiles("")
+		require.NoError(t, err)
+		require.Equal(t, []string{filepath.Join(tasksDir, "a.yaml")}, got)
 	})
 
 	t.Run("non-listable parent directory", func(t *testing.T) {

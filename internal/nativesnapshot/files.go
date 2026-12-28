@@ -54,7 +54,13 @@ type capturedFiles struct {
 type discoveryFiles struct{ *capturedFiles }
 
 func (f discoveryFiles) Stat(path string) (os.FileInfo, error) {
-	return f.capturedFiles.Stat(filepath.Join(f.base, path))
+	absolute := filepath.Join(f.base, path)
+	if _, err := f.relative(absolute); err != nil {
+		// fs.Glob drops Stat errors; an unsupported path must not become "no match".
+		f.sticky = err
+		return nil, err
+	}
+	return f.capturedFiles.Stat(absolute)
 }
 
 func (f *capturedFiles) SetInputRole(role string) { f.role = role }

@@ -17,14 +17,17 @@ import (
 // for relative paths, ".." traversal, leading separators, and
 // filepath.ErrBadPattern.
 func GlobFromBase(basePath, pattern string) ([]string, error) {
-	if basePath == "" {
-		return filepath.Glob(pattern)
-	}
-
 	// Preserve filepath.Join(basePath, pattern) semantics: leading separators on
 	// pattern do not discard basePath, and cleaning collapses internal ".."
 	// before applying leading ".." segments to basePath.
 	trimmed := strings.TrimLeftFunc(pattern, isPathSeparatorRune)
+	if basePath == "" {
+		// filepath.Join("", pattern) keeps a rooted pattern rooted.
+		if trimmed != pattern || filepath.IsAbs(pattern) {
+			return filepath.Glob(filepath.Clean(pattern))
+		}
+		basePath = "."
+	}
 	rel := filepath.ToSlash(filepath.Clean(trimmed))
 	anchor := filepath.Clean(basePath)
 	for rel == ".." || strings.HasPrefix(rel, "../") {
@@ -47,7 +50,7 @@ func GlobFromBase(basePath, pattern string) ([]string, error) {
 		return nil, nil
 	}
 
-	matches, err := fs.Glob(os.DirFS(anchor), rel)
+	matches, err := GlobFS(os.DirFS(anchor), ".", rel)
 	if err != nil {
 		if errors.Is(err, path.ErrBadPattern) {
 			return nil, filepath.ErrBadPattern
@@ -62,6 +65,37 @@ func GlobFromBase(basePath, pattern string) ([]string, error) {
 		resolved[i] = filepath.Join(anchor, filepath.FromSlash(match))
 	}
 	return resolved, nil
+}
+
+// GlobFS expands pattern with fs.Glob below base, a literal slash-separated
+// directory in fsys, and returns matches relative to the root of fsys. fs.Sub
+// cannot replace it: its Glob joins the directory back into the pattern.
+func GlobFS(fsys fs.FS, base, pattern string) ([]string, error) {
+	matches, err := fs.Glob(literalBaseFS{fsys, base}, pattern)
+	if err != nil {
+		return nil, err
+	}
+	for i, match := range matches {
+		matches[i] = path.Join(base, match)
+	}
+	return matches, nil
+}
+
+type literalBaseFS struct {
+	fsys fs.FS
+	base string
+}
+
+func (f literalBaseFS) Open(name string) (fs.File, error) {
+	return f.fsys.Open(path.Join(f.base, name))
+}
+
+func (f literalBaseFS) Stat(name string) (fs.FileInfo, error) {
+	return fs.Stat(f.fsys, path.Join(f.base, name))
+}
+
+func (f literalBaseFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(f.fsys, path.Join(f.base, name))
 }
 
 func isPathSeparatorRune(r rune) bool {

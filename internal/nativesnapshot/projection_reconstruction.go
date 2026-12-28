@@ -191,13 +191,18 @@ func (r *retainedArmInputs) Walk(absolute string, visit func(string, orchestrati
 	return err
 }
 
-type retainedDiscoveryInputs struct{ reader *retainedArmInputs }
+// retainedDiscoveryInputs answers discovery queries relative to the literal base.
+type retainedDiscoveryInputs struct {
+	reader *retainedArmInputs
+	base   string
+}
 
 func (r *retainedDiscoveryInputs) Kind(label string) (nodeKind, error) {
-	return r.reader.kind(label, kindOperation)
+	return r.reader.kind(path.Join(r.base, label), kindOperation)
 }
 
 func (r *retainedDiscoveryInputs) DirectoryNames(label string) ([]string, error) {
+	label = path.Join(r.base, label)
 	event, err := r.reader.next(label, directoryOperation)
 	if err != nil {
 		return nil, err
@@ -218,6 +223,34 @@ func (r *retainedDiscoveryInputs) DirectoryNames(label string) ([]string, error)
 		names = append(names, entry.Name)
 	}
 	return names, nil
+}
+
+// discoveryBase returns the literal base that capture used for task discovery and
+// the prefix it joined to every task pattern. Older captures joined evalDir into
+// the pattern, so glob syntax in evalDir was expanded. Their first query is then
+// a glob-free ancestor of evalDir; a literal capture never queries above evalDir.
+// Without glob syntax in evalDir both forms record the same queries.
+func (r *retainedArmInputs) discoveryBase(evalDir string) (base, prefix string) {
+	if !strings.ContainsAny(evalDir, "*?[\\") || r.position >= len(r.associated.Events) {
+		return evalDir, "."
+	}
+	first := r.associated.Events[r.position].Path
+	if first == evalDir || strings.HasPrefix(first, evalDir+"/") {
+		return evalDir, "."
+	}
+	return ".", evalDir
+}
+
+// matchCapturedTasks replays one task pattern below the literal base.
+func matchCapturedTasks(ctx context.Context, reader *retainedArmInputs, base, pattern string) ([]string, error) {
+	matches, err := matchCapturedPattern(ctx, pattern, &retainedDiscoveryInputs{reader: reader, base: base})
+	if err != nil {
+		return nil, err
+	}
+	for i, match := range matches {
+		matches[i] = path.Join(base, match)
+	}
+	return matches, nil
 }
 
 // Discovery still uses fs.Glob at capture time. This pure matcher consumes only
@@ -397,6 +430,7 @@ func reconstructArm(ctx context.Context, snapshot armSnapshot, associated armAss
 	}
 	taskIndex := 0
 	ids := map[string]bool{}
+	discoveryBase, patternPrefix := reader.discoveryBase(path.Dir(snapshot.EvalPath))
 	for patternIndex, pattern := range spec.Tasks {
 		if err := canonical(pattern, false); err != nil {
 			return controlledprojection.SourceProjection{}, err
@@ -405,7 +439,7 @@ func reconstructArm(ctx context.Context, snapshot armSnapshot, associated armAss
 			return controlledprojection.SourceProjection{}, fmt.Errorf("native discovery pattern changed")
 		}
 		reader.set(discoveryPhase, uint32(patternIndex), "task")
-		matches, err := matchCapturedPattern(ctx, path.Join(path.Dir(snapshot.EvalPath), pattern), &retainedDiscoveryInputs{reader})
+		matches, err := matchCapturedTasks(ctx, reader, discoveryBase, path.Join(patternPrefix, pattern))
 		if err != nil {
 			return controlledprojection.SourceProjection{}, err
 		}
