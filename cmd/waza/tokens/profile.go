@@ -196,7 +196,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	for _, f := range files {
 		content, readErr := os.ReadFile(f)
 		if readErr != nil {
-			return fmt.Errorf("reading %s: %w", f, readErr)
+			return &tokensInputError{err: fmt.Errorf("reading %s: %w", f, readErr)}
 		}
 		rel, relErr := filepath.Rel(rootDir, f)
 		if relErr != nil {

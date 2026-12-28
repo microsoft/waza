@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/assert"
@@ -238,4 +241,55 @@ func TestTokensMalformedProjectConfigIsCoded(t *testing.T) {
 			assert.Equal(t, "input", command["error_stage"])
 		})
 	}
+}
+
+func TestTokensInputErrorsAreCoded(t *testing.T) {
+	dir := t.TempDir()
+	writeCheckSkill(t, dir, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	t.Chdir(dir)
+	for _, sub := range []string{"count", "check", "profile"} {
+		err := runTokensForTest(t, nil, sub, "missing.md")
+		assert.Contains(t, err.Error(), `stat "`, sub)
+		requireTokensCode(t, "tokens "+sub, err, usagetelemetry.ErrorTokensPathNotFound,
+			"Check the path, which resolves relative to the current directory.")
+	}
+
+	for content, text := range map[string]string{"{": "error parsing limits ", "{}": `missing or invalid "defaults" field`} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".token-limits.json"), []byte(content), 0o644))
+		err := runTokensForTest(t, nil, "check")
+		assert.Contains(t, err.Error(), text)
+		requireTokensCode(t, "tokens check", err, usagetelemetry.ErrorTokensLimitsConfigInvalid,
+			"Fix the token limits in `.waza.yaml`, or migrate `.token-limits.json` into it.")
+		err = runTokensForTest(t, nil, "suggest")
+		require.Error(t, err)
+		assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens suggest", err, true), "limits are admitted only for tokens check")
+	}
+}
+
+func TestTokensUnreadableSkillFileIsCoded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file mode 0 does not deny reads on Windows; TestTokensInputCausesAdmitOnlyTypedCauses covers the mapping")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	dir := t.TempDir()
+	writeCheckSkill(t, dir, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	path := filepath.Join(dir, "SKILL.md")
+	require.NoError(t, os.Chmod(path, 0))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	t.Chdir(dir)
+	for _, sub := range []string{"count", "profile"} {
+		err := runTokensForTest(t, nil, sub, "SKILL.md")
+		requireTokensCode(t, "tokens "+sub, err, usagetelemetry.ErrorTokensInputUnreadable, "Check the read permissions of the skill files.")
+	}
+}
+
+func TestTokensInputCausesAdmitOnlyTypedCauses(t *testing.T) {
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", fmt.Errorf("stat: %w", fs.ErrNotExist), true),
+		"only the path boundary codes a missing path")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", fmt.Errorf("reading: %w", fs.ErrPermission), true),
+		"only the read boundary codes a denied read")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", fmt.Errorf("limits: %w", checks.ErrInvalidLimitsConfig), true),
+		"only the limits load codes an invalid limits file")
 }

@@ -50,7 +50,7 @@ func findMarkdownFiles(paths []string, rootDir string) ([]string, error) {
 
 		info, err := os.Stat(p)
 		if err != nil {
-			return nil, fmt.Errorf("stat %q: %w", p, err)
+			return nil, &tokensInputError{err: fmt.Errorf("stat %q: %w", p, err), path: true}
 		}
 
 		if !info.IsDir() {
@@ -194,7 +194,11 @@ func skillLimits(rootDir string, paths []string, workspaceRelPrefix string, errW
 		Paths:              paths,
 		WorkspaceRelPrefix: workspaceRelPrefix,
 	}
-	return checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	data, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	if err != nil {
+		return nil, &tokensInputError{err: err, path: len(paths) > 0}
+	}
+	return data, nil
 }
 
 // hasConfiguredTokenLimits reports whether the user declared a token limits

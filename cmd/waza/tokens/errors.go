@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 
+	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -42,6 +44,30 @@ type configInvalidError struct{ err error }
 func (e *configInvalidError) Error() string { return e.err.Error() }
 func (e *configInvalidError) Unwrap() error { return e.err }
 
+// tokensInputError marks a failed path stat, skill file read or token limits
+// load; its typed cause picks the code, and any other cause stays uncoded.
+type tokensInputError struct {
+	err error
+	// path reports that the failure belongs to a path argument, so a missing
+	// file is that path not existing.
+	path bool
+}
+
+func (e *tokensInputError) Error() string { return e.err.Error() }
+func (e *tokensInputError) Unwrap() error { return e.err }
+
+func (e *tokensInputError) code() usagetelemetry.ErrorCode {
+	switch {
+	case errors.Is(e.err, checks.ErrInvalidLimitsConfig):
+		return usagetelemetry.ErrorTokensLimitsConfigInvalid
+	case errors.Is(e.err, fs.ErrPermission):
+		return usagetelemetry.ErrorTokensInputUnreadable
+	case e.path && errors.Is(e.err, fs.ErrNotExist):
+		return usagetelemetry.ErrorTokensPathNotFound
+	}
+	return usagetelemetry.NoErrorCode
+}
+
 // ErrorNodeCode classifies one tokens error node by type, never by text.
 func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; the caller walks the tree.
@@ -51,6 +77,8 @@ func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 		return usagetelemetry.ErrorTokensOutputWriteFailed, true
 	case *configInvalidError:
 		return usagetelemetry.ErrorTokensConfigInvalid, true
+	case *tokensInputError:
+		return node.code(), true
 	}
 	return usagetelemetry.NoErrorCode, false
 }
