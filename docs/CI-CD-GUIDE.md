@@ -564,6 +564,15 @@ was cancelled before its lint step could report success and upload a receipt.
 The split gives the controls and each platform separate budgets; the old
 combined-job p95 is not a measurement of the new jobs.
 
+Both Go Lint jobs check out only the tested commit and its parents, without
+tags or LFS objects. The checkout's three-minute cap bounds its built-in
+retries; a 30-second Git HTTP low-speed cutoff makes stalled transfers
+retryable. The platform workers fetch only the selected complexity base when
+needed, with one bounded retry; the aggregate job keeps its tested-parent
+receipt checks and bounds their history fallback separately. The
+`TestGoLintUsesBoundedShallowCheckouts` check prevents regression to the
+whole-repository checkout that stalled the merge queue in [#1755](https://github.com/microsoft/waza/issues/1755).
+
 To revise a budget, use `gh run view <run-id> --attempt <n> --json jobs` on
 recent comparable Actions attempts. Record the run IDs, attempt numbers and
 selection criteria; compute p95 from successful `completedAt - startedAt`
