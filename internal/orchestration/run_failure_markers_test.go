@@ -42,3 +42,31 @@ func TestRunBenchmarkResetsIncompleteOperationalCause(t *testing.T) {
 	_, incomplete = errors.AsType[*IncompleteOperationalCause](runner.OperationalCause())
 	require.False(t, incomplete)
 }
+
+// Only a trial's own deadline, with the run still live, marks a timeout.
+func TestMarkTrialTimeoutRequiresTheTrialDeadline(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cause := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
+	for name, tc := range map[string]struct {
+		run        context.Context
+		execErr    error
+		controlled bool
+		marked     bool
+	}{
+		"trial deadline":    {t.Context(), context.DeadlineExceeded, false, true},
+		"run canceled":      {canceled, context.DeadlineExceeded, false, false},
+		"trial canceled":    {t.Context(), context.Canceled, false, false},
+		"no trial deadline": {t.Context(), nil, false, false},
+		"controlled":        {t.Context(), context.DeadlineExceeded, true, false},
+	} {
+		resp := &execution.ExecutionResponse{ExecutionCause: cause}
+		err := markTrialTimeout(tc.run, tc.execErr, tc.controlled, resp, cause)
+		_, returned := errors.AsType[*TrialTimeoutError](err)
+		_, retained := errors.AsType[*TrialTimeoutError](resp.ExecutionCause)
+		require.Equal(t, tc.marked, returned, name)
+		require.Equal(t, tc.marked, retained, name)
+		require.EqualError(t, err, cause.Error(), name)
+	}
+	require.NoError(t, markTrialTimeout(t.Context(), context.DeadlineExceeded, false, nil, nil))
+}

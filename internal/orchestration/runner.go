@@ -1638,6 +1638,30 @@ func (r *EvalRunner) recordOperationalCause(cause error) {
 	r.operationalCause = errors.Join(r.operationalCause, cause)
 }
 
+// TrialTimeoutError marks a trial that exceeded its own time budget while the
+// run itself was still live. Its text is the wrapped text.
+type TrialTimeoutError struct{ Err error }
+
+func (e *TrialTimeoutError) Error() string { return e.Err.Error() }
+func (e *TrialTimeoutError) Unwrap() error { return e.Err }
+
+// markTrialTimeout marks the trial's failure, returned or retained, only when
+// its own deadline fired and the run context is live. The engine cannot tell
+// its deadline from the caller's, so only the runner decides this. Controlled
+// executions keep their existing causes.
+func markTrialTimeout(runCtx context.Context, execErr error, controlled bool, resp *execution.ExecutionResponse, err error) error {
+	if controlled || runCtx.Err() != nil || !errors.Is(execErr, context.DeadlineExceeded) {
+		return err
+	}
+	if resp != nil && resp.ExecutionCause != nil {
+		resp.ExecutionCause = &TrialTimeoutError{Err: resp.ExecutionCause}
+	}
+	if err != nil {
+		return &TrialTimeoutError{Err: err}
+	}
+	return nil
+}
+
 // IncompleteOperationalCause wraps the retained causes when another errored
 // run retained none, so they do not explain the whole run. Its text is the
 // wrapped text.
@@ -1903,6 +1927,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		additionalInfrastructureFailure = true
 	}
 	execErr := execCtx.Err()
+	err = markTrialTimeout(ctx, execErr, controlled, resp, err)
 	if controlled && err == nil && execErr != nil {
 		err = fmt.Errorf("controlled execution completed after its deadline or cancellation: %w", execErr)
 	}

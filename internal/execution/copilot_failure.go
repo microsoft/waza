@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // CopilotFailure marks a Copilot initialization or session-creation failure
@@ -50,4 +51,34 @@ func joinsCauses(err error) bool {
 		return joinsCauses(node.Unwrap())
 	}
 	return false
+}
+
+// FirstEventTimeoutError marks a turn that produced no event within the
+// first-event timeout while the caller's context was still live. Its text is
+// the wrapped text.
+type FirstEventTimeoutError struct{ Err error }
+
+func (e *FirstEventTimeoutError) Error() string { return e.Err.Error() }
+func (e *FirstEventTimeoutError) Unwrap() error { return e.Err }
+
+// firstEventTimeoutFailure reports a session-start hang, marked only when ctx,
+// the parent of the watchdog's send context, is still live.
+func firstEventTimeoutFailure(ctx context.Context, timeout time.Duration) error {
+	err := fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", timeout, errFirstEventTimeout)
+	if ctx.Err() != nil {
+		return err
+	}
+	return &FirstEventTimeoutError{Err: err}
+}
+
+// ToolPolicyViolationError marks tool calls the agent's tool policy denied.
+// Its text is ToolPolicyViolationMessage.
+type ToolPolicyViolationError struct{ Count int }
+
+func (e *ToolPolicyViolationError) Error() string { return ToolPolicyViolationMessage(e.Count) }
+
+// withToolPolicyCause adds a denial to the retained execution cause, so a
+// denial alongside another failure stays a mixed cause.
+func withToolPolicyCause(cause error, count int) error {
+	return errors.Join(cause, &ToolPolicyViolationError{Count: count})
 }

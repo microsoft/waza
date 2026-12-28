@@ -1255,7 +1255,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
-			err = fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
+			err = firstEventTimeoutFailure(ctx, req.FirstEventTimeout)
 			errMsg = err.Error()
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
@@ -1376,6 +1376,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			slog.Warn("tool denied by .agent.md tool policy",
 				"session_id", sessionID, "tool", d.Tool, "kind", d.Kind, "reason", d.Reason)
 		}
+		resp.ExecutionCause = e.exposedExecutionCause(withToolPolicyCause(resp.ExecutionCause, len(denials)))
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = ToolPolicyViolationMessage(len(denials))

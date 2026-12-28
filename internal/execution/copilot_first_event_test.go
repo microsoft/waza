@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -104,6 +105,9 @@ func testFirstEventTimeoutAbortsSessionStartHang(t *testing.T) {
 	require.False(t, resp.Success)
 	require.Contains(t, resp.ErrorMsg, "session start timeout")
 	require.Contains(t, resp.ErrorMsg, "no first turn")
+	timeout, ok := errors.AsType[*FirstEventTimeoutError](resp.ExecutionCause)
+	require.True(t, ok, "a first-event timeout is retained as a typed cause")
+	require.Contains(t, resp.ErrorMsg, timeout.Error())
 	require.Len(t, resp.Events, 5, "a creation marker queued past the watchdog is recorded")
 	require.Less(t, elapsed, 5*time.Second,
 		"first-event watchdog must fire near its 50ms budget, not the 30s overall deadline (took %s)", elapsed)
