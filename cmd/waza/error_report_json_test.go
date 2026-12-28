@@ -23,7 +23,7 @@ func TestErrorReport_JSONPrintsOneObject(t *testing.T) {
 		args  []string
 		fault string
 	}{
-		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, "waza"},
+		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, "user"},
 		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, "user"},
 		"grade":    {[]string{"grade", "eval.yaml"}, "user"},
 		"new eval": {[]string{"new", "eval"}, "user"},
@@ -53,7 +53,8 @@ func TestErrorReport_JSONMatchesSchema(t *testing.T) {
 	for args, want := range map[string]map[string]any{
 		"run|" + filepath.Join(t.TempDir(), "missing.yaml"): {"error_code": "run_spec_not_found", "fault": "user", "exit_code": float64(2)},
 		"definitely-not-a-command":                          {"error_code": nil, "fault": "user", "hint": commandLineHint, "exit_code": float64(2)},
-		"tokens|count|--format|xml":                         {"error_code": nil, "fault": "waza", "hint": unclassifiedHint, "exit_code": float64(2)},
+		"tokens|count|--format|xml":                         {"error_code": "tokens_invalid_options", "fault": "user", "exit_code": float64(2)},
+		"tokens|count|definitely-missing-skill":             {"error_code": nil, "fault": "waza", "hint": unclassifiedHint, "exit_code": float64(2)},
 	} {
 		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Split(args, "|")...)...)
 		lines := stderrLines(got.stderr)
