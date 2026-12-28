@@ -139,7 +139,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	if format == "json" {
-		return outputCountJSON(outputWriter{w: out}, results)
+		return outputCountJSON(out, results)
 	}
 	outputCountTable(out, results, !noTotal)
 	return nil

@@ -206,7 +206,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	if format == "json" {
-		return outputProfileJSON(outputWriter{w: out}, profiles)
+		return outputProfileJSON(out, profiles)
 	}
 	outputProfileText(out, profiles)
 	return nil
