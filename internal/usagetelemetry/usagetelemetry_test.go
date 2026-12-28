@@ -358,6 +358,65 @@ func TestSlowCollectorIsCutOffAtDeadline(t *testing.T) {
 	assert.Less(t, time.Since(started), time.Second)
 }
 
+func TestShutdownSpoolsInFlightAndQueuedBodies(t *testing.T) {
+	entered := make(chan []byte, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err == nil {
+			entered <- body
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
+	path := settingsPath(t)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	var sent []byte
+	select {
+	case sent = <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("periodic request did not start")
+	}
+	RecordFeature(FeatureHTTPAPI)
+	c := current()
+	c.mu.Lock()
+	pending := append([][]byte(nil), c.queue...)
+	c.mu.Unlock()
+	require.Len(t, pending, 1)
+	started := time.Now()
+	Shutdown(ShutdownTimeout)
+	assert.Less(t, time.Since(started), ShutdownTimeout+100*time.Millisecond)
+	spool := loadSpool(spoolPath(path))
+	require.Len(t, spool.Events, 2)
+	assert.Equal(t, sent, spool.Events[0].Body)
+	assert.Equal(t, pending[0], spool.Events[1].Body)
+	require.NoError(t, Disable(path))
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestShutdownSpoolRespectsSettingsChanges(t *testing.T) {
+	for name, change := range map[string]func(string) error{
+		"disable": Disable,
+		"reset":   ResetID,
+		"change ID": func(path string) error {
+			return SaveSettings(path, Settings{InstallationID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			collector := newFakeCollector(t)
+			activate(t, collector, false)
+			path := settingsPath(t)
+			startClient(t, nil, path)
+			RecordFeature(FeatureDashboard)
+			require.NoError(t, change(path))
+			Shutdown(ShutdownTimeout)
+			assert.NoFileExists(t, spoolPath(path))
+			assert.Empty(t, collector.events(t))
+		})
+	}
+}
+
 func TestPeriodicDeliveryAndQueueBound(t *testing.T) {
 	collector := newFakeCollector(t)
 	activate(t, collector, false)
