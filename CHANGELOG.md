@@ -116,6 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contain as `*_skill_not_found`, through the new `workspace.ErrCwdUnavailable`
   and `workspace.ErrSkillNotFound` sentinels. `waza check` also classifies a
   directory without SKILL.md as `check_skill_not_found` (#1634).
+- `waza run` classifies a skill name argument the workspace does not contain as
+  `run_skill_not_found`, and an unreadable working directory as
+  `run_cwd_unavailable` (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`

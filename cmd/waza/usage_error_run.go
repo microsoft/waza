@@ -9,6 +9,7 @@ import (
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // runSpecLoadError marks a failure at the waza run spec-load boundary so
@@ -144,7 +145,12 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 	if err == orchestration.ErrNoTestCases { //nolint:errorlint // Exact per-node identity; see classifyRunError.
 		return usagetelemetry.ErrorRunNoTasksSelected, true
 	}
-	return usagetelemetry.NoErrorCode, false
+	return workspaceNodeCode(err, runWorkspaceCodes)
+}
+
+var runWorkspaceCodes = map[error]usagetelemetry.ErrorCode{
+	workspace.ErrSkillNotFound:  usagetelemetry.ErrorRunSkillNotFound,
+	workspace.ErrCwdUnavailable: usagetelemetry.ErrorRunCwdUnavailable,
 }
 
 // copilotFailureCodes admits only these typed Copilot failures; any other
