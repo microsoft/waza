@@ -42,7 +42,7 @@ func TestShutdownSpoolsExhaustedRetries(t *testing.T) {
 	s, err := LoadSettings(path)
 	require.NoError(t, err)
 	assert.Equal(t, s.InstallationID, loadSpool(spoolPath(path)).InstallationID)
-	assert.NoFileExists(t, spoolPath(path)+".tmp")
+	assertNoStagedSpool(t, path)
 }
 
 func TestCIShutdownDoesNotSpool(t *testing.T) {
@@ -109,13 +109,16 @@ func TestSavePendingMergesOnlySameInstallation(t *testing.T) {
 	}
 }
 
-func TestWriteSpoolHonorsDeadline(t *testing.T) {
+func TestWriteSpoolHonorsDeadlineAndOwnership(t *testing.T) {
 	path := spoolPath(settingsPath(t))
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	other := path + stagingInfix + "successor"
+	writeFile(t, other, "successor")
 	err := writeSpool(path, eventSpool{InstallationID: foreignID}, time.Now().Add(-time.Millisecond))
 	assert.True(t, errors.Is(err, os.ErrDeadlineExceeded))
 	assert.NoFileExists(t, path)
-	assert.NoFileExists(t, path+".tmp")
+	require.NoError(t, writeSpool(path, eventSpool{InstallationID: foreignID}, time.Time{}))
+	assert.FileExists(t, path)
+	assert.FileExists(t, other, "a writer never removes another writer's staging file")
 }
 
 func TestOptOutRemovesStagedSpool(t *testing.T) {
@@ -124,10 +127,19 @@ func TestOptOutRemovesStagedSpool(t *testing.T) {
 			path := settingsPath(t)
 			require.NoError(t, SaveSettings(path, Settings{}))
 			writeFile(t, spoolPath(path), "{}")
-			writeFile(t, spoolPath(path)+".tmp", "interrupted")
+			writeFile(t, spoolPath(path)+stagingInfix+"interrupted", "interrupted")
 			require.NoError(t, optOut(path))
 			assert.NoFileExists(t, spoolPath(path))
-			assert.NoFileExists(t, spoolPath(path)+".tmp")
+			assertNoStagedSpool(t, path)
 		})
+	}
+}
+
+func assertNoStagedSpool(t *testing.T, settings string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(settings))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.NotContains(t, entry.Name(), stagingInfix)
 	}
 }
