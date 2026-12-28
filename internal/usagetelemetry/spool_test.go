@@ -226,6 +226,9 @@ func TestUnclaimableClientLeavesUsableSpool(t *testing.T) {
 		"started before reset": func(t *testing.T, path string) *client {
 			c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
 			require.NoError(t, ResetID(path))
+			revokedAt, err := readRevocation(path)
+			require.NoError(t, err)
+			afterClockTick(revokedAt) // an observation on the reset's tick counts as revoked
 			ownedSpool(t, path)
 			return c
 		},
