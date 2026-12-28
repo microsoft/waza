@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,6 +99,31 @@ func TestTokensErrorCodesCarryHints(t *testing.T) {
 	requireTokensCode(t, "tokens compare", err, usagetelemetry.ErrorTokensCompareNotGit,
 		"Run inside a git repository, or use `waza tokens count` instead.")
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", err, true), "a compare code never classifies count")
+}
+
+func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
+	dir := t.TempDir()
+	writeCheckSkill(t, dir, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	t.Chdir(dir)
+	for _, args := range [][]string{
+		{"count", "--format", "json"},
+		{"check", "--format", "json"},
+		{"check", "--format", "table"},
+		{"profile", "--format", "json"},
+	} {
+		for name, writer := range map[string]io.Writer{"failed": failingWriter{}, "short": shortWriter{}} {
+			t.Run(args[0]+" "+args[2]+" "+name, func(t *testing.T) {
+				root := newRootCommand()
+				root.SetOut(writer)
+				root.SetErr(new(bytes.Buffer))
+				root.SetArgs(append([]string{"tokens"}, args...))
+				err := root.Execute()
+				assert.ErrorContains(t, err, map[string]string{"failed": "pipe closed", "short": io.ErrShortWrite.Error()}[name])
+				requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
+					"Check that the output pipe or redirect target is still open and writable.")
+			})
+		}
+	}
 }
 
 func TestTokensCopilotFailuresAreCodedOnlyForSuggest(t *testing.T) {

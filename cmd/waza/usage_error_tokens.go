@@ -39,6 +39,7 @@ var tokensCopilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.Erro
 var tokensCodeCommands = map[usagetelemetry.ErrorCode][]string{
 	usagetelemetry.ErrorTokensInvalidOptions:             {"tokens count", "tokens check", "tokens compare", "tokens profile", "tokens suggest"},
 	usagetelemetry.ErrorTokensCompareNotGit:              {"tokens compare"},
+	usagetelemetry.ErrorTokensOutputWriteFailed:          {"tokens count", "tokens check", "tokens compare", "tokens profile"},
 	usagetelemetry.ErrorTokensCopilotProviderFailed:      {"tokens suggest"},
 	usagetelemetry.ErrorTokensCopilotStartFailed:         {"tokens suggest"},
 	usagetelemetry.ErrorTokensCopilotAuthFailed:          {"tokens suggest"},
