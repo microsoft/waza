@@ -199,12 +199,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
-
-- Usage telemetry events still undelivered when the CLI exits are now kept in a
-  small private spool and sent, byte for byte, by the next run that may
-  collect. The spool is capped at 32 events and seven days, is never replayed
-  across opt-out or an installation ID reset, and is deleted by
-  `waza telemetry disable` and `waza telemetry reset-id` (#1716).
+- Usage telemetry events undelivered at exit are kept in a small private spool
+  and replayed unchanged by the next run that may collect (at most 32 events
+  and seven days; never across opt-out or an ID reset, which delete it) (#1716).
 - The release planner removes `release:ready` from a release tracker before
   changing its scope or verified markers, and adds it back only after them when
   the tracker is still ready. After writing new markers it also removes a
