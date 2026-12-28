@@ -51,3 +51,20 @@ func joinsCauses(err error) bool {
 	}
 	return false
 }
+
+// turnFailureMark holds a turn failure's marker until the response's causes
+// are final. Any sibling cause, such as a failed teardown, a rejected user
+// input or a tool-policy denial, withholds it, so a mixed failure stays
+// uncoded. A workspace capture failure needs no flag: ExecutionResponse.Failure
+// already joins it as a sibling.
+type turnFailureMark struct {
+	mark    func(error) error
+	sibling bool
+}
+
+func (m *turnFailureMark) apply(resp *ExecutionResponse) {
+	if resp == nil || resp.ExecutionCause == nil || m.mark == nil || m.sibling {
+		return
+	}
+	resp.ExecutionCause = m.mark(resp.ExecutionCause)
+}
