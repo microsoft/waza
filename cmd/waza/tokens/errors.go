@@ -44,13 +44,22 @@ type configInvalidError struct{ err error }
 func (e *configInvalidError) Error() string { return e.err.Error() }
 func (e *configInvalidError) Unwrap() error { return e.err }
 
-// tokensInputError marks a failed path stat, skill file read or token limits
-// load; its typed cause picks the code, and any other cause stays uncoded.
+// inputBoundary names where a tokensInputError failed, so each code is
+// admitted only from its own boundary.
+type inputBoundary int
+
+const (
+	boundaryPathArg inputBoundary = iota + 1
+	boundaryFileRead
+	boundaryLimits
+)
+
+// tokensInputError marks a failed path argument stat, skill file read or
+// token limits load; its typed cause picks the code, and any other cause
+// stays uncoded.
 type tokensInputError struct {
-	err error
-	// path reports that the failure belongs to a path argument, so a missing
-	// file is that path not existing.
-	path bool
+	err      error
+	boundary inputBoundary
 }
 
 func (e *tokensInputError) Error() string { return e.err.Error() }
@@ -58,11 +67,11 @@ func (e *tokensInputError) Unwrap() error { return e.err }
 
 func (e *tokensInputError) code() usagetelemetry.ErrorCode {
 	switch {
-	case errors.Is(e.err, checks.ErrInvalidLimitsConfig):
+	case e.boundary == boundaryLimits && errors.Is(e.err, checks.ErrInvalidLimitsConfig):
 		return usagetelemetry.ErrorTokensLimitsConfigInvalid
-	case errors.Is(e.err, fs.ErrPermission):
+	case e.boundary == boundaryFileRead && errors.Is(e.err, fs.ErrPermission):
 		return usagetelemetry.ErrorTokensInputUnreadable
-	case e.path && errors.Is(e.err, fs.ErrNotExist):
+	case e.boundary == boundaryPathArg && errors.Is(e.err, fs.ErrNotExist):
 		return usagetelemetry.ErrorTokensPathNotFound
 	}
 	return usagetelemetry.NoErrorCode

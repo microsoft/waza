@@ -38,7 +38,9 @@ var excludedDirs = map[string]bool{
 // findMarkdownFiles takes a user-provided path (file or directory) and
 // returns a list of markdown file paths. If paths is empty, scans rootDir.
 func findMarkdownFiles(paths []string, rootDir string) ([]string, error) {
+	statBoundary := boundaryPathArg
 	if len(paths) == 0 {
+		statBoundary = 0
 		paths = []string{rootDir}
 	}
 
@@ -50,7 +52,7 @@ func findMarkdownFiles(paths []string, rootDir string) ([]string, error) {
 
 		info, err := os.Stat(p)
 		if err != nil {
-			return nil, &tokensInputError{err: fmt.Errorf("stat %q: %w", p, err), path: true}
+			return nil, &tokensInputError{err: fmt.Errorf("stat %q: %w", p, err), boundary: statBoundary}
 		}
 
 		if !info.IsDir() {
@@ -196,9 +198,27 @@ func skillLimits(rootDir string, paths []string, workspaceRelPrefix string, errW
 	}
 	data, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
 	if err != nil {
-		return nil, &tokensInputError{err: err, path: len(paths) > 0}
+		return nil, limitsInputError(err, len(paths) > 0)
 	}
 	return data, nil
+}
+
+// limitsInputError marks a token limits check failure with the boundary it
+// belongs to: the limits load, a path argument stat, or a file read. A stat
+// of the scanned root, a walk or an unreadable limits file stays unmarked.
+func limitsInputError(err error, hasPaths bool) error {
+	var fileErr *checks.TokenLimitsFileError
+	switch {
+	case errors.Is(err, checks.ErrInvalidLimitsConfig):
+		return &tokensInputError{err: err, boundary: boundaryLimits}
+	case !errors.As(err, &fileErr):
+		return err
+	case !fileErr.Stat:
+		return &tokensInputError{err: err, boundary: boundaryFileRead}
+	case hasPaths:
+		return &tokensInputError{err: err, boundary: boundaryPathArg}
+	}
+	return err
 }
 
 // hasConfiguredTokenLimits reports whether the user declared a token limits
