@@ -133,7 +133,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	case "table":
 		output = checkTable(results)
 	default:
-		err = errors.New("invalid format: " + format)
+		err = invalidOptions(errors.New("invalid format: " + format))
 	}
 	if err != nil {
 		return err
@@ -342,7 +342,7 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 				}
 			}
 		default:
-			return errors.New("invalid format: " + format)
+			return invalidOptions(errors.New("invalid format: " + format))
 		}
 	}
 

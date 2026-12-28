@@ -146,14 +146,14 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if format != "text" && format != "json" {
-		return fmt.Errorf("invalid format %q: expected text or json", format)
+		return invalidOptions(fmt.Errorf("invalid format %q: expected text or json", format))
 	}
 	tokenizer, err := cmd.Flags().GetString("tokenizer")
 	if err != nil {
 		return err
 	}
 	if err = tokens.ValidateTokenizer(tokenizer); err != nil {
-		return err
+		return invalidOptions(err)
 	}
 
 	rootDir, err := os.Getwd()
