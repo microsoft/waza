@@ -9,6 +9,10 @@ const (
 	ErrorTokensCopilotAuthFailed          ErrorCode = "tokens_copilot_auth_failed"
 	ErrorTokensCopilotSessionCreateFailed ErrorCode = "tokens_copilot_session_create_failed"
 	ErrorTokensOutputWriteFailed          ErrorCode = "tokens_output_write_failed"
+	ErrorTokensConfigInvalid              ErrorCode = "tokens_config_invalid"
+	ErrorTokensPathNotFound               ErrorCode = "tokens_path_not_found"
+	ErrorTokensLimitsConfigInvalid        ErrorCode = "tokens_limits_config_invalid"
+	ErrorTokensInputUnreadable            ErrorCode = "tokens_input_unreadable"
 )
 
 var _ = registerErrors(
@@ -23,4 +27,9 @@ var _ = registerErrors(
 	runSpec13(ErrorTokensCopilotSessionCreateFailed, "execute", FaultExternal,
 		"Retry later, and check the GitHub Copilot service status and your rate limits."),
 	runSpec13(ErrorTokensOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
+	runSpec13(ErrorTokensConfigInvalid, "input", FaultUser, "Fix the `.waza.yaml` errors shown above."),
+	runSpec13(ErrorTokensPathNotFound, "input", FaultUser, "Check the path, which resolves relative to the current directory."),
+	runSpec13(ErrorTokensLimitsConfigInvalid, "input", FaultUser,
+		"Fix the token limits in `.waza.yaml`, or migrate `.token-limits.json` into it."),
+	runSpec13(ErrorTokensInputUnreadable, "input", FaultUser, "Check the read permissions of the skill files."),
 )

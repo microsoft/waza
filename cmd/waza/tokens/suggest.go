@@ -17,7 +17,6 @@ import (
 
 	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/execution"
-	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/spinner"
 	"github.com/microsoft/waza/internal/tokens"
 	"github.com/microsoft/waza/internal/workspace"
@@ -109,9 +108,9 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		return invalidOptions(errors.New("--model is valid only with --copilot"))
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, opts, err := tokensWorkspace()
 	if err != nil {
-		return fmt.Errorf("getting current directory: %w", err)
+		return err
 	}
 
 	var filePaths []string
@@ -122,7 +121,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		filePaths = args
 	} else if len(args) > 0 {
 		// Skill name — resolve via workspace with config options
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr != nil {
 			return fmt.Errorf("detecting workspace: %w", ctxErr)
 		}
@@ -133,7 +132,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		rootDir = si.Dir
 	} else {
 		// No args: workspace-aware mode
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr == nil {
 			switch ctx.Type {
 			case workspace.ContextMultiSkill:
@@ -201,16 +200,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 // collectFileAnalyses discovers and analyzes files in rootDir.
 // When engine is non-nil, Copilot-based analysis is used; otherwise heuristic analysis.
 func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter, engine execution.AgentEngine, cmd *cobra.Command, workspaceRelPrefix string) ([]fileAnalysis, error) {
-	cfg, usedLegacy := resolveLimitsConfig(rootDir)
-	if usedLegacy {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
-	}
-	checker := &checks.TokenLimitsChecker{
-		Config:             cfg,
-		Paths:              paths,
-		WorkspaceRelPrefix: workspaceRelPrefix,
-	}
-	limitsData, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	limitsData, err := skillLimits(rootDir, paths, workspaceRelPrefix, cmd.ErrOrStderr())
 	if err != nil {
 		return nil, err
 	}
@@ -337,6 +327,9 @@ func runSuggestBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format st
 		}
 
 		analyses, aErr := collectFileAnalyses(si.Dir, nil, counter, engine, cmd, computeWorkspaceRelPrefix(workspaceRoot, si.Dir))
+		if isConfigInvalid(aErr) {
+			return fmt.Errorf("analyzing skill %q: %w", si.Name, aErr)
+		}
 		if aErr != nil {
 			fmt.Fprintf(errOut, "  ⚠️  %s: %s\n", si.Name, aErr) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
 			continue
