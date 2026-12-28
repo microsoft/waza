@@ -75,10 +75,17 @@ func (c *client) claimSpool() {
 	if _, err := os.Lstat(spoolPath(c.policy.settingsPath)); err != nil {
 		return
 	}
+	c.mu.Lock()
+	known, ready := c.installID, c.idReady
+	c.mu.Unlock()
 	var id string
 	var claimed []spoolEvent
 	_ = withSettingsLock(c.policy.settingsPath, func() error {
 		s, err := LoadSettings(c.policy.settingsPath)
+		if err == nil && ready && s.InstallationID != "" && s.InstallationID != known {
+			// This client is stale; leave the spool for a process using the current ID.
+			return nil
+		}
 		if err == nil && s.InstallationID != "" && permitted(c.policy, s.InstallationID, c.permissionAt) {
 			id = s.InstallationID
 			claimed = loadSpool(spoolPath(c.policy.settingsPath)).replayable(id, time.Now())

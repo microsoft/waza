@@ -98,6 +98,19 @@ func TestReplayRefusedForRevokedID(t *testing.T) {
 	assert.NoFileExists(t, spoolPath(path))
 }
 
+func TestStaleClientLeavesNewerSpool(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	spoolOneEvent(t, collector, path)
+
+	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now(),
+		installID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69", idReady: true}
+	c.claimSpool()
+	assert.Empty(t, c.replay)
+	assert.FileExists(t, spoolPath(path))
+}
+
 func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
 	collector := newFakeCollector(t)
 	activate(t, collector, false)
