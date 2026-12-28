@@ -56,7 +56,7 @@ const effectiveAttempt = attempt => record(attempt, ['requested', 'model', 'fami
   modelFamily(attempt.model) === attempt.family && typeof attempt.responseId === 'string' &&
   /^[a-zA-Z0-9_-]{1,128}$/.test(attempt.responseId);
 const fallbackAttempt = (attempt, requested) => record(attempt, ['requested', 'outcome']) &&
-  attempt.requested === requested && ['unavailable', 'unconfirmed'].includes(attempt.outcome);
+  attempt.requested === requested && ['unavailable', 'unconfirmed', 'invalid'].includes(attempt.outcome);
 function validateConfirmation(verdict, authors) {
   const pool = confirmers(authors, verdict.attempts.at(-1).family), chain = verdict.confirmer;
   requireValue(Array.isArray(chain) && chain.length <= pool.length, 'Invalid confirmer attempts');
