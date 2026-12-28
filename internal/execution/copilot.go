@@ -861,8 +861,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, shutdownCode(ctx, err, CodeResume), req.SessionID)
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID,
-				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
+			return nil, e.resumeFailure(ctx, req.SessionID, err, modelID, sessionModel)
 		}
 	}
 
@@ -1271,7 +1270,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			eventMessage := eventsCollector.ErrorMessage()
 			diagnosticMessage := diagnosticEventMessage
 			eventsMu.Unlock()
-			err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
+			err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
 		}
 		if err != nil && e.diagnostics != nil {

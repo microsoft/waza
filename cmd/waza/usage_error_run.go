@@ -50,6 +50,10 @@ func discoveryEmptyError(err error) error {
 	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryEmpty, err: err}
 }
 
+func discoveryIncompleteError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryIncomplete, err: err}
+}
+
 // resultWriteError codes a results write only when every leaf cause is a
 // denied or missing location; a full disk, other I/O failures and any mix
 // with them stay unclassified.
@@ -160,4 +164,6 @@ var copilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
 	execution.CodeStart:    usagetelemetry.ErrorRunCopilotStartFailed,
 	execution.CodeAuth:     usagetelemetry.ErrorRunCopilotAuthFailed,
 	execution.CodeCreate:   usagetelemetry.ErrorRunCopilotSessionCreateFailed,
+	execution.CodeSend:     usagetelemetry.ErrorRunCopilotSendFailed,
+	execution.CodeResume:   usagetelemetry.ErrorRunCopilotResumeFailed,
 }

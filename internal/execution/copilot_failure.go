@@ -29,11 +29,15 @@ func copilotFailure(ctx context.Context, code DiagnosticCode, err error) error {
 // copilotStartFailure marks a Start failure unless it joins several causes,
 // such as a startup failure and a failed cleanup.
 func copilotStartFailure(ctx context.Context, err error) error {
-	wrapped := fmt.Errorf("copilot failed to start: %w", err)
+	return copilotSingleFailure(ctx, CodeStart, fmt.Errorf("copilot failed to start: %w", err))
+}
+
+// copilotSingleFailure marks err with code only when it has a single cause.
+func copilotSingleFailure(ctx context.Context, code DiagnosticCode, err error) error {
 	if joinsCauses(err) {
-		return wrapped
+		return err
 	}
-	return copilotFailure(ctx, CodeStart, wrapped)
+	return copilotFailure(ctx, code, err)
 }
 
 // joinsCauses reports whether err's tree has more than one leaf cause.

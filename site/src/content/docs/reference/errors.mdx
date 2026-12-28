@@ -76,6 +76,7 @@ repository, and are never sent as telemetry fields.
 | `run_duplicate_model` | user | Pass each `--model` value only once. |
 | `run_invalid_options` | user | Fix the conflicting or invalid `waza run` options shown above. |
 | `run_discovery_empty` | user | Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`. |
+| `run_discovery_incomplete` | user | Add an eval file for each skill that `--strict` listed as missing one, or run without `--strict` to skip those skills. |
 | `run_workspace_no_eval` | user | Run from a skill workspace, or pass the eval spec path. |
 | `run_output_write_failed` | user | Make the output directory writable and rerun. |
 | `run_skill_not_found` | user | Check the skill name, or pass the path to its eval spec. |
@@ -167,12 +168,14 @@ repository, and are never sent as telemetry fields.
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
-line and sends them as schema 1.4 telemetry. The twelve codes after them come
-from taxonomy 1.3. The CLI prints the fault line for `run_duplicate_model`,
-`run_invalid_options`, `run_discovery_empty`, `run_workspace_no_eval`,
+line and sends them as schema 1.4 telemetry. The thirteen codes after them come
+from taxonomy 1.3. The CLI prints the fault line for `run_copilot_send_failed`,
+`run_copilot_resume_failed`, `run_duplicate_model`, `run_invalid_options`,
+`run_discovery_empty`, `run_discovery_incomplete`, `run_workspace_no_eval`,
 `run_output_write_failed`, `run_skill_not_found` and `run_cwd_unavailable`
-now; the first five follow when `waza run`
-classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
+now; `run_copilot_first_event_timeout`, `run_task_timed_out` and
+`run_tool_policy_denied` follow when `waza run` classifies those execution
+failures. A model the account or provider does not offer stays unclassified. Taxonomy 1.3 codes are sent as schema 1.5
 telemetry once that collector is live. The five `new_eval_*` codes classify
 `waza new eval` failures: an invalid name or template, a missing skill or
 invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that

@@ -85,6 +85,28 @@ func (e *CopilotEngine) annotateModelSendFailure(ctx context.Context, err error,
 	return addModelUnavailableHint(err, eventMessage, requested, sessionModel, e.provider.enabled())
 }
 
+// sendFailure annotates a send failure and marks it CodeSend. A model the
+// account or provider lacks stays uncoded, since only its text identifies it.
+func (e *CopilotEngine) sendFailure(ctx, sendCtx context.Context, err error, eventMessage, diagnosticMessage, requested, sessionModel string) error {
+	modelUnavailable := isModelUnavailable(err, eventMessage, requested, sessionModel, e.provider.enabled())
+	err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, requested, sessionModel)
+	if modelUnavailable {
+		return err
+	}
+	return copilotSingleFailure(sendCtx, CodeSend, err)
+}
+
+// resumeFailure wraps a session resume failure and marks it CodeResume, with
+// the same model-unavailable exception as sendFailure.
+func (e *CopilotEngine) resumeFailure(ctx context.Context, sessionID string, err error, requested, sessionModel string) error {
+	wrapped := fmt.Errorf("failed to resume session (%s): %w", sessionID,
+		addModelUnavailableHint(err, "", requested, sessionModel, e.provider.enabled()))
+	if isModelUnavailable(err, "", requested, sessionModel, e.provider.enabled()) {
+		return wrapped
+	}
+	return copilotSingleFailure(ctx, CodeResume, wrapped)
+}
+
 func (e *CopilotEngine) exposedExecutionCause(err error) error {
 	if e.diagnostics == nil {
 		return err

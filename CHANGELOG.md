@@ -70,10 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 5 `new_eval_*` codes for failures after `waza new eval`
   starts, with `outcome: runtime_error` (#1635), and `run_discovery_incomplete`
   for a `waza run --discover --strict` run that rejects only some skills;
-  `run_discovery_empty` now covers discovery that finds no eval (#1636). No CLI
-  sends these codes yet. A test checks that every code source names declared
-  identifiers, allowlisted external symbols such as Cobra's flag validators, or
-  a code listed as pending (#1256).
+  `run_discovery_empty` now covers discovery that finds no eval (#1636).
+  `waza run` sends `run_discovery_incomplete` as described below. A test
+  checks that every code source names declared identifiers, allowlisted external
+  symbols such as Cobra's flag validators, or a code listed as pending (#1256).
 - Taxonomy 1.3 adds 13 codes for failures after `waza grade` starts, each tied
   to its command with `outcome: runtime_error`. No CLI sends these codes yet
   (#1635).
@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza run` classifies a skill name argument the workspace does not contain as
   `run_skill_not_found`, and an unreadable working directory as
   `run_cwd_unavailable` (#1636).
+- `waza run` classifies a Copilot send or session-resume failure as
+  `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
+  rejection where some skills have an eval as `run_discovery_incomplete`. A
+  model the account or provider does not offer stays unclassified (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
