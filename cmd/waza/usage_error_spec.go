@@ -12,6 +12,7 @@ import (
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/specverify"
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // waza spec verify failure kinds proved at their producer. Each keeps the
@@ -123,6 +124,11 @@ func specErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return specCopilotFailureCodes[node.Code], true
 	case *specverify.InputError:
 		return specInputCode(node.Err), true
+	}
+	if code, ok := workspaceNodeCode(err, map[error]usagetelemetry.ErrorCode{
+		workspace.ErrCwdUnavailable: usagetelemetry.ErrorSpecCwdUnavailable,
+	}); ok {
+		return code, true
 	}
 	if err == errSpecJudgeModelMissing { //nolint:errorlint // Exact per-node identity; see classifyErrorTree.
 		return usagetelemetry.ErrorSpecJudgeModelMissing, true

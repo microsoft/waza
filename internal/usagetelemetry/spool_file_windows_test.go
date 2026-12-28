@@ -13,7 +13,7 @@ import (
 func TestSpoolIsOwnerOnlyOnWindows(t *testing.T) {
 	path := settingsPath(t)
 	require.NoError(t, SaveSettings(path, Settings{}))
-	require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: foreignID}, time.Time{}))
+	require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: foreignID}, soon(), publishAlways))
 	sd, err := windows.GetNamedSecurityInfo(spoolPath(path), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	require.NoError(t, err)
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()

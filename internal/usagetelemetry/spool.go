@@ -109,13 +109,22 @@ func (c *client) claimSpool(ctx context.Context) {
 	}
 	c.mu.Unlock()
 	if !adopted {
-		_ = withSettingsLock(settings, func() error {
-			if !spoolOwnerCurrent(settings, id) {
-				return nil
-			}
-			return mergeSpool(spoolPath(settings), id, claimed, time.Time{})
-		})
+		_ = restoreSpool(settings, id, claimed)
 	}
+}
+
+// restoreSpool returns claimed events to id's spool when this client adopted
+// another ID meanwhile, unless id is no longer the enabled, unrevoked ID.
+func restoreSpool(settings, id string, claimed []spoolEvent) error {
+	return withSettingsLock(settings, func() error {
+		owned := func() bool { return spoolOwnerCurrent(settings, id) }
+		if !owned() {
+			return nil
+		}
+		// The deadline starts once the lock is held, keeping this writer
+		// inside the lock's lease like the shutdown writer.
+		return mergeSpool(spoolPath(settings), id, claimed, time.Now().Add(ShutdownTimeout), owned)
+	})
 }
 
 // takeSpool runs under the settings lock. It returns events only after the
@@ -150,14 +159,17 @@ func spoolOwnerCurrent(settings, id string) bool {
 	return err == nil && !revoked
 }
 
-func mergeSpool(path, id string, events []spoolEvent, deadline time.Time) error {
+// mergeSpool adds events to id's spool, replacing a spool another ID owns. Every
+// spool writer goes through it, so each publication is deadline-bound and
+// fenced by publish.
+func mergeSpool(path, id string, events []spoolEvent, deadline time.Time, publish func() bool) error {
 	spool := loadSpool(path)
 	if spool.InstallationID != id {
 		spool = eventSpool{InstallationID: id}
 	}
 	spool.Events = append(spool.Events, events...)
 	spool.trim(time.Now())
-	return writeSpool(path, spool, deadline)
+	return writeSpool(path, spool, deadline, publish)
 }
 
 func (c *client) savePending(deadline time.Time) {
@@ -179,17 +191,24 @@ func (c *client) savePending(deadline time.Time) {
 		return
 	}
 	path := spoolPath(c.policy.settingsPath)
-	// No contention wait at exit. The settings lock serializes publication with reset and opt-out.
+	publish := func() bool { return permitted(c.policy, id, since) }
+	// No contention wait at exit. The settings lock serializes this writer with
+	// reset and opt-out; the deadline keeps it inside that lock's lease, and
+	// the publish check stops a writer that a revocation already reached.
 	_ = withSettingsLockWait(c.policy.settingsPath, 0, func() error {
-		if !permitted(c.policy, id, since) {
+		if !publish() {
 			return nil
 		}
-		return mergeSpool(path, id, pending, deadline)
+		return mergeSpool(path, id, pending, deadline, publish)
 	})
 }
 
-func writeSpool(path string, spool eventSpool, deadline time.Time) error {
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+// writeSpool stages spool under a private name and renames it into place only
+// before deadline and while publish reports true. A zero deadline publishes
+// nothing. Disable and ResetID save the revocation before removeSpool, so a
+// writer checking after that removes its own staged file.
+func writeSpool(path string, spool eventSpool, deadline time.Time, publish func() bool) error {
+	if !time.Now().Before(deadline) {
 		return os.ErrDeadlineExceeded
 	}
 	data, err := json.Marshal(spool)
@@ -207,8 +226,13 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(name))
 	}
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+	// A writer past this check still holds a lock no cleaner can break: its
+	// deadline is within ShutdownTimeout, far short of staleLockAge.
+	if !time.Now().Before(deadline) {
 		return errors.Join(os.ErrDeadlineExceeded, os.Remove(name))
+	}
+	if !publish() {
+		return os.Remove(name)
 	}
 	if err := os.Rename(name, path); err != nil {
 		return errors.Join(err, os.Remove(name))
@@ -219,20 +243,22 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 // stagingInfix precedes the random suffix of a spool staging file.
 const stagingInfix = ".tmp-"
 
+// removeSpool deletes staged copies before the spool, so a writer that passed
+// its publish check just before revocation either renamed already, and its
+// spool is deleted here, or finds its staged file gone. An unlistable
+// directory is not an error: the opt-out is already saved, and any writer
+// that has not renamed yet fails its publish check.
 func removeSpool(settings string) error {
 	spool := spoolPath(settings)
-	names := []string{spool}
-	entries, err := os.ReadDir(filepath.Dir(spool))
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
-	errs := []error{err}
+	var names []string
+	entries, _ := os.ReadDir(filepath.Dir(spool))
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), filepath.Base(spool)+stagingInfix) {
 			names = append(names, filepath.Join(filepath.Dir(spool), entry.Name()))
 		}
 	}
-	for _, name := range names {
+	var errs []error
+	for _, name := range append(names, spool) {
 		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

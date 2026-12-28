@@ -18,9 +18,11 @@ const (
 	ErrorSpecTaskInvalid                ErrorCode = "spec_task_invalid"
 	ErrorSpecDatasetInvalid             ErrorCode = "spec_dataset_invalid"
 	ErrorSpecInputUnreadable            ErrorCode = "spec_input_unreadable"
+	ErrorSpecCwdUnavailable             ErrorCode = "spec_cwd_unavailable"
 )
 
 var _ = registerErrors(
+	runSpec13(ErrorSpecCwdUnavailable, "input", FaultUser, hintCwdUnavailable),
 	runSpec13(ErrorSpecInvalidOptions, "input", FaultUser,
 		"Use `--format human`, `json` or `github-actions`, and a `--threshold` of at least 1."),
 	runSpec13(ErrorSpecJudgeModelMissing, "input", FaultUser,

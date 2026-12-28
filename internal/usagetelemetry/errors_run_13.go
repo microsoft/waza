@@ -12,6 +12,8 @@ const (
 	ErrorRunDiscoveryEmpty           ErrorCode = "run_discovery_empty"
 	ErrorRunWorkspaceNoEval          ErrorCode = "run_workspace_no_eval"
 	ErrorRunOutputWriteFailed        ErrorCode = "run_output_write_failed"
+	ErrorRunSkillNotFound            ErrorCode = "run_skill_not_found"
+	ErrorRunCwdUnavailable           ErrorCode = "run_cwd_unavailable"
 )
 
 func runSpec13(code ErrorCode, stage string, fault Fault, hint string) ErrorSpec {
@@ -39,4 +41,6 @@ var _ = registerErrors(
 		"Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."),
 	runSpec13(ErrorRunWorkspaceNoEval, "input", FaultUser, "Run from a skill workspace, or pass the eval spec path."),
 	runSpec13(ErrorRunOutputWriteFailed, "execute", FaultUser, "Make the output directory writable and rerun."),
+	runSpec13(ErrorRunSkillNotFound, "input", FaultUser, "Check the skill name, or pass the path to its eval spec."),
+	runSpec13(ErrorRunCwdUnavailable, "input", FaultUser, hintCwdUnavailable),
 )

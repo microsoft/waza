@@ -30,6 +30,10 @@ const (
 	staleLockAge          = 10 * time.Second
 )
 
+// A spool writer's deadline must expire well inside the stale-lock age, so its
+// lock cannot be broken while it may still publish. Fails to compile otherwise.
+const _ = uint64(staleLockAge/2 - ShutdownTimeout)
+
 var errSettingsLocked = errors.New("telemetry settings are locked by another process")
 var errSettingsLockDeleting = errors.New("telemetry settings lock deletion is pending")
 
@@ -292,12 +296,14 @@ func ResetID(path string) error {
 			return err
 		}
 		markErr := markRevoked(path, s.InstallationID)
-		removeErr := removeSpool(path)
 		if s.InstallationID == "" {
-			return errors.Join(markErr, removeErr)
+			return errors.Join(markErr, removeSpool(path))
 		}
 		s.InstallationID = ""
-		return errors.Join(markErr, removeErr, SaveSettings(path, s))
+		// Save before removing the spool, as Disable does, so any writer whose
+		// staged copy the removal misses sees the cleared ID at its publish check.
+		saveErr := SaveSettings(path, s)
+		return errors.Join(markErr, saveErr, removeSpool(path))
 	})
 }
 

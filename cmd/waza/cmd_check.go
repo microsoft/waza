@@ -224,9 +224,15 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return runCheckPath(cmd, format, strict, args[0])
 	}
 
+	// An unreadable working directory would otherwise surface as a config
+	// load failure below.
+	wd, err := workspace.Getwd()
+	if err != nil {
+		return fmt.Errorf("getting working directory: %w", err)
+	}
 	// Config comes first: discovery silently ignores an invalid one, which
 	// would turn a config error into "skill not found".
-	if _, err := loadProjectConfig("."); err != nil {
+	if _, err := loadProjectConfig(wd); err != nil {
 		return err
 	}
 	wsCtx, err := resolveWorkspace(args)
@@ -239,16 +245,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	}
 
 	// Fallback: current directory
-	skillDir := "."
-	if !filepath.IsAbs(skillDir) {
-		wd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("getting working directory: %w", err)
-		}
-		skillDir = filepath.Join(wd, skillDir)
-	}
-
-	report, err := checkReadiness(skillDir, nil)
+	report, err := checkReadiness(wd, nil)
 	if err != nil {
 		return err
 	}
@@ -259,7 +256,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 func runCheckPath(cmd *cobra.Command, format string, strict bool, skillDir string) error {
 	if !filepath.IsAbs(skillDir) {
-		wd, err := os.Getwd()
+		wd, err := workspace.Getwd()
 		if err != nil {
 			return fmt.Errorf("getting working directory: %w", err)
 		}
@@ -438,7 +435,7 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 	skillPath := filepath.Join(skillDir, "SKILL.md")
 	data, err := os.ReadFile(skillPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
+		return nil, &checkSkillMissingError{dir: skillDir}
 	}
 	if err != nil {
 		return nil, checkInputError(fmt.Errorf("reading SKILL.md: %w", err))

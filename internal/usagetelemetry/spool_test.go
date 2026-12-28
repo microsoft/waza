@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -96,7 +97,7 @@ func TestSavePendingMergesOnlySameInstallation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: tc.owner,
-				Events: []spoolEvent{{At: earlier, Body: []byte("earlier")}}}, time.Time{}))
+				Events: []spoolEvent{{At: earlier, Body: []byte("earlier")}}}, soon(), publishAlways))
 			c := &client{policy: Policy{settingsPath: path}, installID: id, permissionAt: earlier,
 				queue: [][]byte{[]byte("queued")}}
 			c.savePending(time.Now().Add(time.Second))
@@ -115,10 +116,13 @@ func TestWriteSpoolHonorsDeadlineAndOwnership(t *testing.T) {
 	path := spoolPath(settingsPath(t))
 	other := path + stagingInfix + "successor"
 	writeFile(t, other, "successor")
-	err := writeSpool(path, eventSpool{InstallationID: foreignID}, time.Now().Add(-time.Millisecond))
+	err := writeSpool(path, eventSpool{InstallationID: foreignID}, time.Now().Add(-time.Millisecond), publishAlways)
 	assert.True(t, errors.Is(err, os.ErrDeadlineExceeded))
 	assert.NoFileExists(t, path)
-	require.NoError(t, writeSpool(path, eventSpool{InstallationID: foreignID}, time.Time{}))
+	assert.True(t, errors.Is(writeSpool(path, eventSpool{InstallationID: foreignID}, time.Time{}, publishAlways), os.ErrDeadlineExceeded),
+		"a zero deadline publishes nothing")
+	assert.NoFileExists(t, path)
+	require.NoError(t, writeSpool(path, eventSpool{InstallationID: foreignID}, soon(), publishAlways))
 	assert.FileExists(t, path)
 	assert.FileExists(t, other, "a writer never removes another writer's staging file")
 }
@@ -213,7 +217,7 @@ func ownedSpool(t *testing.T, path string) {
 	producer.enqueue(map[string]any{"event": "feature_used", "feature": FeatureDashboard})
 	require.Len(t, producer.queue, 1)
 	require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: producer.installID,
-		Events: []spoolEvent{{At: time.Now(), Body: producer.queue[0]}}}, time.Time{}))
+		Events: []spoolEvent{{At: time.Now(), Body: producer.queue[0]}}}, soon(), publishAlways))
 }
 
 func TestUnclaimableClientLeavesUsableSpool(t *testing.T) {
@@ -270,6 +274,18 @@ func TestClaimCancelledDuringLockWaitLeavesSpool(t *testing.T) {
 	assert.FileExists(t, spoolPath(path))
 }
 
+func TestRestoreSpoolOnlyForCurrentOwner(t *testing.T) {
+	path := settingsPath(t)
+	id, err := loadInstallID(path, time.Now())
+	require.NoError(t, err)
+	claimed := []spoolEvent{{At: time.Now(), Body: []byte("claimed")}}
+	require.NoError(t, restoreSpool(path, foreignID, claimed))
+	assert.NoFileExists(t, spoolPath(path), "a foreign ID is never restored")
+	require.NoError(t, restoreSpool(path, id, claimed))
+	assert.Equal(t, id, loadSpool(spoolPath(path)).InstallationID)
+	require.Len(t, loadSpool(spoolPath(path)).Events, 1)
+}
+
 func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
 	collector := newFakeCollector(t)
 	activate(t, collector, false)
@@ -305,6 +321,46 @@ func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
 	assert.Equal(t, spooled, kept[0].Body)
 	assert.Empty(t, spool.replayable(foreignID, now))
 }
+
+// A writer whose settings lock was taken over must not publish after the
+// revocation it raced is durable.
+func TestRevokedWriterDoesNotPublish(t *testing.T) {
+	for name, optOut := range map[string]func(string) error{"disable": Disable, "reset": ResetID} {
+		t.Run(name, func(t *testing.T) {
+			path := settingsPath(t)
+			since := time.Now().Add(-time.Second)
+			id, err := loadInstallID(path, since)
+			require.NoError(t, err)
+			p := Policy{settingsPath: path}
+			require.NoError(t, optOut(path))
+			publish := func() bool { return permitted(p, id, since) }
+			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: id}, soon(), publish))
+			assert.NoFileExists(t, spoolPath(path))
+			assertNoStagedSpool(t, path)
+		})
+	}
+}
+
+func TestOptOutToleratesUnlistableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix directory permissions and a non-root user")
+	}
+	path := settingsPath(t)
+	_, err := loadInstallID(path, time.Now())
+	require.NoError(t, err)
+	writeFile(t, spoolPath(path), "{}")
+	dir := filepath.Dir(path)
+	require.NoError(t, os.Chmod(dir, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err = os.ReadDir(dir)
+	require.Error(t, err, "the directory must be unlistable")
+	require.NoError(t, Disable(path))
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func publishAlways() bool { return true }
+
+func soon() time.Time { return time.Now().Add(time.Minute) }
 
 func assertNoStagedSpool(t *testing.T, settings string) {
 	t.Helper()

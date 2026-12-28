@@ -92,7 +92,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting current directory: %w", err)
 	}
@@ -123,7 +123,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 	for _, f := range files {
 		content, err := os.ReadFile(f)
 		if err != nil {
-			return fmt.Errorf("⚠️  Error reading %s: %w", f, err)
+			return &tokensInputError{err: fmt.Errorf("⚠️  Error reading %s: %w", f, err), boundary: boundaryFileRead}
 		}
 		rel, err := filepath.Rel(rootDir, f)
 		if err != nil {

@@ -2,11 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 
 	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // errCheckInvalidOptions marks an invalid waza check option without changing
@@ -15,6 +17,11 @@ var errCheckInvalidOptions = errors.New("check options invalid")
 
 var checkSentinelCodes = map[error]usagetelemetry.ErrorCode{
 	errCheckInvalidOptions: usagetelemetry.ErrorCheckInvalidOptions,
+}
+
+var checkWorkspaceCodes = map[error]usagetelemetry.ErrorCode{
+	workspace.ErrSkillNotFound:  usagetelemetry.ErrorCheckSkillNotFound,
+	workspace.ErrCwdUnavailable: usagetelemetry.ErrorCheckCwdUnavailable,
 }
 
 func checkInvalidOptionsError(err error) error {
@@ -29,6 +36,11 @@ func checkInputError(err error) error {
 	}
 	return err
 }
+
+// checkSkillMissingError reports a skill directory without SKILL.md.
+type checkSkillMissingError struct{ dir string }
+
+func (e *checkSkillMissingError) Error() string { return fmt.Sprintf("no SKILL.md found in %s", e.dir) }
 
 // checkOutputError marks a failed or short write of the encoded report.
 // Encoding failures are not wrapped and stay unclassified.
@@ -55,6 +67,11 @@ func checkErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return checkSentinelCodes[node.sentinel], true
 	case *checkOutputError:
 		return usagetelemetry.ErrorCheckOutputWriteFailed, true
+	case *checkSkillMissingError:
+		return usagetelemetry.ErrorCheckSkillNotFound, true
+	}
+	if code, ok := workspaceNodeCode(err, checkWorkspaceCodes); ok {
+		return code, true
 	}
 	if marker, ok := err.(interface{ Is(error) bool }); ok && marker.Is(skill.ErrInvalidSkill) {
 		return usagetelemetry.ErrorCheckSkillInvalid, true
