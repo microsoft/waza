@@ -211,6 +211,22 @@ func TestTokensCheckBatchHeaderWriteFailureIsCoded(t *testing.T) {
 
 // A malformed .waza.yaml stops each subcommand that reads it as
 // tokens_config_invalid, emitted as runtime_error because RunE loads it (#1696).
+// A malformed per-skill .waza.yaml stops a batch run instead of becoming a
+// per-skill warning, whether or not --strict or another skill is over budget.
+func TestTokensBatchNestedMalformedConfigIsCoded(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"alpha", "beta"} {
+		writeCheckSkill(t, filepath.Join(root, "skills", name), "---\nname: "+name+"\ndescription: d\n---\n# Body\n")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "skills", "alpha", ".waza.yaml"), []byte("paths:\n  unknown: x\n"), 0o644))
+	t.Chdir(root)
+	for _, args := range [][]string{{"check"}, {"check", "--strict"}, {"check", "--format", "json"}, {"suggest"}, {"suggest", "--format", "json"}} {
+		err := runTokensForTest(t, nil, args...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), `.waza.yaml line 2: unknown key "unknown"`, args)
+		requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensConfigInvalid, "Fix the `.waza.yaml` errors shown above.")
+	}
+}
 func TestTokensMalformedProjectConfigIsCoded(t *testing.T) {
 	isolateUsageTelemetry(t)
 	collector := newUsageCollector(t)
@@ -279,7 +295,7 @@ func TestTokensUnreadableSkillFileIsCoded(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0))
 	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 	t.Chdir(dir)
-	for _, sub := range []string{"count", "profile"} {
+	for _, sub := range []string{"count", "profile", "check", "suggest"} {
 		err := runTokensForTest(t, nil, sub, "SKILL.md")
 		requireTokensCode(t, "tokens "+sub, err, usagetelemetry.ErrorTokensInputUnreadable, "Check the read permissions of the skill files.")
 	}
