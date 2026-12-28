@@ -96,6 +96,7 @@ func TestShippedPolicy(t *testing.T) {
 	assert.True(t, shippedDefaultOn, "collection is on by default for developers")
 	assert.False(t, shippedCIOn, "CI is never collected")
 	assert.False(t, shippedDevOn, "development builds are never collected")
+	assert.False(t, shippedSpoolOn, "the shutdown spool stays off until replay ships")
 }
 
 func TestLocalBuildDefaultsAreNotReleases(t *testing.T) {
@@ -392,6 +393,19 @@ func TestShutdownSpoolsInFlightAndQueuedBodies(t *testing.T) {
 	assert.Equal(t, sent, spool.Events[0].Body)
 	assert.Equal(t, pending[0], spool.Events[1].Body)
 	require.NoError(t, Disable(path))
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestShutdownSpoolIsOffByDefault(t *testing.T) {
+	spoolOnShutdown = false
+	t.Cleanup(func() { spoolOnShutdown = true })
+	collector := newFakeCollector(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(ShutdownTimeout)
+	assert.Len(t, collector.events(t), maxAttempts, "both attempts failed, so the event was undelivered")
 	assert.NoFileExists(t, spoolPath(path))
 }
 

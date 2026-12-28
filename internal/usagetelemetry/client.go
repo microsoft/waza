@@ -367,7 +367,7 @@ func Shutdown(timeout time.Duration) {
 func (c *client) finishShutdown(deadline time.Time) {
 	c.stopping.Store(true)
 	c.cancel()
-	if c.policy.CI || !time.Now().Before(deadline) {
+	if c.policy.CI || !spoolOnShutdown || !time.Now().Before(deadline) {
 		return
 	}
 	done := make(chan struct{})
