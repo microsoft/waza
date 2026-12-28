@@ -142,7 +142,6 @@ func TestReplaySendsSpooledBytesBeforeNewEvents(t *testing.T) {
 	activate(t, collector, false)
 	path := settingsPath(t)
 	spooled := spoolOneEvent(t, collector, path)
-
 	startClient(t, nil, path)
 	RecordFeature(FeatureHTTPAPI)
 	Shutdown(ShutdownTimeout)
@@ -277,7 +276,6 @@ func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
 	path := settingsPath(t)
 	require.NoError(t, SaveSettings(path, Settings{InstallationID: foreignID}))
 	writeFile(t, spoolPath(path), "{not json")
-
 	startClient(t, nil, path)
 	Shutdown(ShutdownTimeout)
 	assert.Empty(t, collector.events(t))
@@ -291,13 +289,14 @@ func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
 	spooled := spoolOneEvent(t, collector, path)
 	s, err := LoadSettings(path)
 	require.NoError(t, err)
-	foreign := json.RawMessage(spooled)
 	var fields map[string]any
-	require.NoError(t, json.Unmarshal(foreign, &fields))
+	require.NoError(t, json.Unmarshal(spooled, &fields))
 	fields["installation_id"] = foreignID
+	foreign, err := json.Marshal(fields)
+	require.NoError(t, err)
 	now := time.Now()
 	spool := eventSpool{InstallationID: s.InstallationID, Events: []spoolEvent{
-		{At: now, Body: []byte(mustJSON(t, fields))},
+		{At: now, Body: foreign},
 		{At: now, Body: []byte(`{"event":"feature_used"}`)},
 		{At: now, Body: spooled},
 	}}
@@ -305,13 +304,6 @@ func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
 	require.Len(t, kept, 1)
 	assert.Equal(t, spooled, kept[0].Body)
 	assert.Empty(t, spool.replayable(foreignID, now))
-}
-
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	data, err := json.Marshal(v)
-	require.NoError(t, err)
-	return string(data)
 }
 
 func assertNoStagedSpool(t *testing.T, settings string) {
