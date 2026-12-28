@@ -149,7 +149,6 @@ func TestReplaySendsSpooledBytesBeforeNewEvents(t *testing.T) {
 	startClient(t, nil, path)
 	RecordFeature(FeatureHTTPAPI)
 	Shutdown(ShutdownTimeout)
-
 	collector.mu.Lock()
 	bodies := append([][]byte(nil), collector.bodies...)
 	collector.mu.Unlock()
@@ -181,7 +180,6 @@ func TestReplayRefusedAfterConsentOrIDChange(t *testing.T) {
 			change(t, path)
 			// Restore the spool so only the replay-side check can refuse it.
 			writeFile(t, spoolPath(path), string(raw))
-
 			startClient(t, nil, path)
 			Shutdown(ShutdownTimeout)
 			assert.Empty(t, collector.events(t))
@@ -202,7 +200,6 @@ func TestReplayRefusedForRevokedID(t *testing.T) {
 	require.NoError(t, ResetID(path))
 	require.NoError(t, SaveSettings(path, s))
 	writeFile(t, spoolPath(path), string(raw))
-
 	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
 	c.claimSpool(context.Background())
 	assert.Empty(t, c.replay)
@@ -299,24 +296,22 @@ func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
 }
 
 func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
-	collector := newFakeCollector(t)
-	activate(t, collector, false)
 	path := settingsPath(t)
-	spooled := spoolOneEvent(t, collector, path)
-	s, err := LoadSettings(path)
-	require.NoError(t, err)
+	ownedSpool(t, path)
+	owned := loadSpool(spoolPath(path))
+	spooled, id := owned.Events[0].Body, owned.InstallationID
 	var fields map[string]any
 	require.NoError(t, json.Unmarshal(spooled, &fields))
 	fields["installation_id"] = foreignID
 	foreign, err := json.Marshal(fields)
 	require.NoError(t, err)
 	now := time.Now()
-	spool := eventSpool{InstallationID: s.InstallationID, Events: []spoolEvent{
+	spool := eventSpool{InstallationID: id, Events: []spoolEvent{
 		{At: now, Body: foreign},
 		{At: now, Body: []byte(`{"event":"feature_used"}`)},
 		{At: now, Body: spooled},
 	}}
-	kept := spool.replayable(s.InstallationID, now)
+	kept := spool.replayable(id, now)
 	require.Len(t, kept, 1)
 	assert.Equal(t, spooled, kept[0].Body)
 	assert.Empty(t, spool.replayable(foreignID, now))

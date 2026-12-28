@@ -30,8 +30,7 @@ type eventSpool struct {
 
 func spoolPath(settings string) string { return settings + ".spool" }
 
-// spoolOnShutdown gates writing the spool at shutdown. It is on now that the
-// next run replays the spool (claimSpool).
+// spoolOnShutdown gates writing the spool at shutdown; claimSpool replays it.
 var spoolOnShutdown = true
 
 func loadSpool(path string) eventSpool {
@@ -79,10 +78,7 @@ func (s eventSpool) replayable(id string, now time.Time) []spoolEvent {
 // usable spool is left for another process when this client cannot claim it.
 func (c *client) claimSpool(ctx context.Context) {
 	settings := c.policy.settingsPath
-	if c.policy.CI {
-		return
-	}
-	if _, err := os.Lstat(spoolPath(settings)); err != nil {
+	if _, err := os.Lstat(spoolPath(settings)); c.policy.CI || err != nil {
 		return
 	}
 	// claimMu orders the claim with the shutdown snapshot in savePending.
@@ -91,8 +87,7 @@ func (c *client) claimSpool(ctx context.Context) {
 	c.mu.Lock()
 	known, ready, since := c.installID, c.idReady, c.permissionAt
 	c.mu.Unlock()
-	var id string
-	var claimed []spoolEvent
+	id, claimed := "", []spoolEvent(nil)
 	_ = withSettingsLock(settings, func() error {
 		var err error
 		id, claimed, err = c.takeSpool(ctx, known, ready, since)
@@ -121,8 +116,7 @@ func restoreSpool(settings, id string, claimed []spoolEvent) error {
 		if !owned() {
 			return nil
 		}
-		// The deadline starts once the lock is held, keeping this writer
-		// inside the lock's lease like the shutdown writer.
+		// A deadline from lock acquisition keeps this writer inside the lease.
 		return mergeSpool(spoolPath(settings), id, claimed, time.Now().Add(ShutdownTimeout), owned)
 	})
 }
@@ -159,9 +153,7 @@ func spoolOwnerCurrent(settings, id string) bool {
 	return err == nil && !revoked
 }
 
-// mergeSpool adds events to id's spool, replacing a spool another ID owns. Every
-// spool writer goes through it, so each publication is deadline-bound and
-// fenced by publish.
+// mergeSpool is the one spool writer: deadline-bound and fenced by publish.
 func mergeSpool(path, id string, events []spoolEvent, deadline time.Time, publish func() bool) error {
 	spool := loadSpool(path)
 	if spool.InstallationID != id {

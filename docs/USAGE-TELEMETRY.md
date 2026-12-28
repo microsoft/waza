@@ -406,19 +406,15 @@ apply the labels also need code-owner review.
 
 Events are kept in memory, capped per process, and sent best-effort over
 HTTPS periodically while running and when the process exits. Delivery is bounded by a short shutdown deadline
-of about one second, with one retry. Events still queued, in flight, or awaiting
-a retry when that deadline expires are written to a spool file,
-`telemetry.json.spool`, beside the settings, with user-only permissions. The
-spool holds at most 32 already-validated event bodies, drops the oldest first,
-and discards entries older than seven days. The next Waza process that may
-collect removes the file and sends the spooled bodies, byte for byte, before
-its own events; bodies still undelivered at its exit are spooled again. The collector deduplicates the repeated `event_id`. Replay
-never creates an installation ID, and the spool is deleted silently without
-replay when it is corrupt, collection is disabled, or its installation ID was
-reset, revoked, or no longer matches. `waza telemetry disable` and
-`waza telemetry reset-id` delete it immediately; a process opted out by
-environment or flag skips replay and leaves the spool for a later eligible run. CI runs never spool. Otherwise, slow, failing, or
-offline collectors drop events silently. Telemetry never changes results, output, exit status, or
+of about one second, with one retry. Events undelivered at that deadline are
+written, user-only, to `telemetry.json.spool` beside the settings (at most 32
+bodies, oldest dropped first, none older than seven days). The next process that
+may collect sends them byte for byte before its own events, and the collector
+deduplicates by `event_id`. Replay never creates an installation ID. A spool
+that is corrupt, or whose ID was disabled, reset, revoked, or replaced, is
+deleted unsent, as it is by `waza telemetry disable` and `reset-id`; an environment or
+flag opt-out leaves it for later. CI runs never spool. Otherwise, slow, failing, or offline collectors drop
+events silently. Telemetry never changes results, output, exit status, or
 diagnostic tracing.
 
 Known limitation: a CI system that Waza does not detect is treated as a
