@@ -73,9 +73,8 @@ func (c *client) savePending(deadline time.Time) {
 	path := spoolPath(c.policy.settingsPath)
 	publish := func() bool { return permitted(c.policy, id, since) }
 	// No contention wait at exit. The settings lock serializes this writer with
-	// reset and opt-out while it holds the lock; the publish check fences a
-	// writer whose lock was taken over as stale, so a revocation made durable
-	// first is never undone by a late rename.
+	// reset and opt-out; the deadline keeps it inside that lock's lease, and
+	// the publish check stops a writer that a revocation already reached.
 	_ = withSettingsLockWait(c.policy.settingsPath, 0, func() error {
 		if !publish() {
 			return nil
@@ -91,12 +90,11 @@ func (c *client) savePending(deadline time.Time) {
 }
 
 // writeSpool stages spool under a private name and renames it into place only
-// if publish still reports true once the staged file is closed. Disable and
-// ResetID save the revocation before removeSpool, so a writer checking after
-// that removes its own staged file, and one that checked before it has its
-// staged copy or published spool removed.
+// before deadline and while publish reports true. A zero deadline publishes
+// nothing. Disable and ResetID save the revocation before removeSpool, so a
+// writer checking after that removes its own staged file.
 func writeSpool(path string, spool eventSpool, deadline time.Time, publish func() bool) error {
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+	if !time.Now().Before(deadline) {
 		return os.ErrDeadlineExceeded
 	}
 	data, err := json.Marshal(spool)
@@ -114,7 +112,9 @@ func writeSpool(path string, spool eventSpool, deadline time.Time, publish func(
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(name))
 	}
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+	// A writer past this check still holds a lock no cleaner can break: its
+	// deadline is within ShutdownTimeout, far short of staleLockAge.
+	if !time.Now().Before(deadline) {
 		return errors.Join(os.ErrDeadlineExceeded, os.Remove(name))
 	}
 	if !publish() {

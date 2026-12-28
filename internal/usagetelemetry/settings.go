@@ -30,6 +30,10 @@ const (
 	staleLockAge          = 10 * time.Second
 )
 
+// A spool writer's deadline must expire well inside the stale-lock age, so its
+// lock cannot be broken while it may still publish. Fails to compile otherwise.
+const _ = uint64(staleLockAge/2 - ShutdownTimeout)
+
 var errSettingsLocked = errors.New("telemetry settings are locked by another process")
 var errSettingsLockDeleting = errors.New("telemetry settings lock deletion is pending")
 

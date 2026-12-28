@@ -95,7 +95,7 @@ func TestSavePendingMergesOnlySameInstallation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: tc.owner,
-				Events: []spoolEvent{{At: earlier, Body: []byte("earlier")}}}, time.Time{}, publishAlways))
+				Events: []spoolEvent{{At: earlier, Body: []byte("earlier")}}}, soon(), publishAlways))
 			c := &client{policy: Policy{settingsPath: path}, installID: id, permissionAt: earlier,
 				queue: [][]byte{[]byte("queued")}}
 			c.savePending(time.Now().Add(time.Second))
@@ -117,7 +117,10 @@ func TestWriteSpoolHonorsDeadlineAndOwnership(t *testing.T) {
 	err := writeSpool(path, eventSpool{InstallationID: foreignID}, time.Now().Add(-time.Millisecond), publishAlways)
 	assert.True(t, errors.Is(err, os.ErrDeadlineExceeded))
 	assert.NoFileExists(t, path)
-	require.NoError(t, writeSpool(path, eventSpool{InstallationID: foreignID}, time.Time{}, publishAlways))
+	assert.True(t, errors.Is(writeSpool(path, eventSpool{InstallationID: foreignID}, time.Time{}, publishAlways), os.ErrDeadlineExceeded),
+		"a zero deadline publishes nothing")
+	assert.NoFileExists(t, path)
+	require.NoError(t, writeSpool(path, eventSpool{InstallationID: foreignID}, soon(), publishAlways))
 	assert.FileExists(t, path)
 	assert.FileExists(t, other, "a writer never removes another writer's staging file")
 }
@@ -148,7 +151,7 @@ func TestRevokedWriterDoesNotPublish(t *testing.T) {
 			p := Policy{settingsPath: path}
 			require.NoError(t, optOut(path))
 			publish := func() bool { return permitted(p, id, since) }
-			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: id}, time.Time{}, publish))
+			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: id}, soon(), publish))
 			assert.NoFileExists(t, spoolPath(path))
 			assertNoStagedSpool(t, path)
 		})
@@ -173,6 +176,8 @@ func TestOptOutToleratesUnlistableDirectory(t *testing.T) {
 }
 
 func publishAlways() bool { return true }
+
+func soon() time.Time { return time.Now().Add(time.Minute) }
 
 func assertNoStagedSpool(t *testing.T, settings string) {
 	t.Helper()
