@@ -295,7 +295,7 @@ func TestTokensUnreadableSkillFileIsCoded(t *testing.T) {
 	require.NoError(t, os.Chmod(path, 0))
 	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
 	t.Chdir(dir)
-	for _, sub := range []string{"count", "profile"} {
+	for _, sub := range []string{"count", "profile", "check", "suggest"} {
 		err := runTokensForTest(t, nil, sub, "SKILL.md")
 		requireTokensCode(t, "tokens "+sub, err, usagetelemetry.ErrorTokensInputUnreadable, "Check the read permissions of the skill files.")
 	}
