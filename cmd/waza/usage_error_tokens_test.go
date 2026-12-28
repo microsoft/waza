@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -100,6 +101,38 @@ func TestTokensErrorCodesCarryHints(t *testing.T) {
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", err, true), "a compare code never classifies count")
 }
 
+func TestTokensOutputWriteFailuresAreCoded(t *testing.T) {
+	single := t.TempDir()
+	writeCheckSkill(t, single, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	for _, tc := range []struct {
+		dir  string
+		args []string
+	}{
+		{single, []string{"count", "--format", "json"}},
+		{single, []string{"count", "--format", "table"}},
+		{single, []string{"check", "--format", "json"}},
+		{single, []string{"check", "--format", "table"}},
+		{single, []string{"profile", "--format", "json"}},
+		{single, []string{"profile", "--format", "text"}},
+		{t.TempDir(), []string{"profile", "--format", "text"}},
+	} {
+		args := tc.args
+		for name, writer := range map[string]io.Writer{"failed": failingWriter{}, "short": shortWriter{}} {
+			t.Run(args[0]+" "+args[2]+" "+name, func(t *testing.T) {
+				t.Chdir(tc.dir)
+				root := newRootCommand()
+				root.SetOut(writer)
+				root.SetErr(new(bytes.Buffer))
+				root.SetArgs(append([]string{"tokens"}, args...))
+				err := root.Execute()
+				assert.ErrorContains(t, err, map[string]string{"failed": "pipe closed", "short": io.ErrShortWrite.Error()}[name])
+				requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensOutputWriteFailed,
+					"Check that the output pipe or redirect target is still open and writable.")
+			})
+		}
+	}
+}
+
 func TestTokensCopilotFailuresAreCodedOnlyForSuggest(t *testing.T) {
 	for code, want := range map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
 		execution.CodeProvider: usagetelemetry.ErrorTokensCopilotProviderFailed,
@@ -128,4 +161,46 @@ func TestTokensErrorCodesRejectMixedAndTextualCauses(t *testing.T) {
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("tokens count", withErrorCode(usagetelemetry.ErrorCheckInvalidOptions, errors.New("x")), true))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte("# a"), 0o644))
 	require.NoError(t, runTokensForTest(t, nil, "count", "a.md"))
+}
+
+// firstWriteFails fails or shortens only the first write, so a later write
+// cannot hide an ignored error from an earlier one.
+type firstWriteFails struct {
+	calls *int
+	short bool
+}
+
+func (w firstWriteFails) Write(p []byte) (int, error) {
+	*w.calls++
+	if *w.calls > 1 {
+		return len(p), nil
+	}
+	if w.short {
+		return len(p) / 2, nil
+	}
+	return 0, errors.New("pipe closed")
+}
+
+func TestTokensCheckBatchHeaderWriteFailureIsCoded(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"alpha", "beta"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "skills", name), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "skills", name, "SKILL.md"),
+			[]byte("---\nname: "+name+"\ndescription: d\n---\n# Body\n"), 0o644))
+	}
+	t.Chdir(dir)
+	for name, short := range map[string]bool{"failed": false, "short": true} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			root := newRootCommand()
+			root.SetOut(firstWriteFails{calls: &calls, short: short})
+			root.SetErr(new(bytes.Buffer))
+			root.SetArgs([]string{"tokens", "check", "--format", "table"})
+			err := root.Execute()
+			assert.ErrorContains(t, err, map[bool]string{false: "pipe closed", true: io.ErrShortWrite.Error()}[short])
+			assert.Equal(t, 1, calls, "the failed header stops the report")
+			requireTokensCode(t, "tokens check", err, usagetelemetry.ErrorTokensOutputWriteFailed,
+				"Check that the output pipe or redirect target is still open and writable.")
+		})
+	}
 }

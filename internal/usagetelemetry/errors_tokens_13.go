@@ -8,6 +8,7 @@ const (
 	ErrorTokensCopilotStartFailed         ErrorCode = "tokens_copilot_start_failed"
 	ErrorTokensCopilotAuthFailed          ErrorCode = "tokens_copilot_auth_failed"
 	ErrorTokensCopilotSessionCreateFailed ErrorCode = "tokens_copilot_session_create_failed"
+	ErrorTokensOutputWriteFailed          ErrorCode = "tokens_output_write_failed"
 )
 
 var _ = registerErrors(
@@ -21,4 +22,5 @@ var _ = registerErrors(
 		"Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."),
 	runSpec13(ErrorTokensCopilotSessionCreateFailed, "execute", FaultExternal,
 		"Retry later, and check the GitHub Copilot service status and your rate limits."),
+	runSpec13(ErrorTokensOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
 )

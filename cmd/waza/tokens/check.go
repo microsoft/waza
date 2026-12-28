@@ -149,8 +149,8 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	}
 
 	if !quiet {
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), output); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(cmd.OutOrStdout(), output); err != nil {
+			return err
 		}
 	}
 
@@ -291,6 +291,15 @@ type skillCheckReport struct {
 	Error         string        `json:"error,omitempty"`
 }
 
+// batchHeader returns a skill's section header, separated from the previous one.
+func batchHeader(i int, name string) string {
+	header := fmt.Sprintf("─── %s ───\n", name)
+	if i > 0 {
+		return "\n" + header
+	}
+	return header
+}
+
 // runCheckBatch runs token limit checks for each skill in a multi-skill workspace.
 func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format string, strict bool, quiet bool, workspaceRoot string) error {
 	out := cmd.OutOrStdout()
@@ -300,12 +309,9 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 	var checkErrors []error
 
 	for i, si := range skills {
-		if format == "table" {
-			if i > 0 && !quiet {
-				fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
-			}
-			if !quiet {
-				fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		if format == "table" && !quiet {
+			if wErr := writeReport(out, batchHeader(i, si.Name)); wErr != nil {
+				return wErr
 			}
 		}
 
@@ -337,8 +343,8 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			})
 		case "table":
 			if !quiet {
-				if _, wErr := fmt.Fprint(out, checkTable(results)); wErr != nil {
-					return fmt.Errorf("writing output: %w", wErr)
+				if wErr := writeReport(out, checkTable(results)); wErr != nil {
+					return wErr
 				}
 			}
 		default:
@@ -357,8 +363,8 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 		if err := enc.Encode(report); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, buf.String()); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(out, buf.String()); err != nil {
+			return err
 		}
 	}
 
