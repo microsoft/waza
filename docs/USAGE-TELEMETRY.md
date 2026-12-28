@@ -408,13 +408,13 @@ a retry when that deadline expires are written to a spool file,
 `telemetry.json.spool`, beside the settings, with user-only permissions. The
 spool holds at most 32 already-validated event bodies, drops the oldest first,
 and discards entries older than seven days. The next Waza process that may
-collect sends the spooled bodies, byte for byte, before its own events, then
-deletes the file; the collector deduplicates the repeated `event_id`. Replay
+collect removes the file and sends the spooled bodies, byte for byte, before
+its own events; bodies still undelivered at its exit are spooled again. The collector deduplicates the repeated `event_id`. Replay
 never creates an installation ID, and the spool is deleted silently without
 replay when it is corrupt, collection is disabled, or its installation ID was
 reset, revoked, or no longer matches. `waza telemetry disable` and
-`waza telemetry reset-id` delete it immediately; process-level opt-outs leave
-it unsent until it expires. CI runs never spool. Otherwise, slow, failing, or
+`waza telemetry reset-id` delete it immediately; a process opted out by
+environment or flag skips replay and leaves the spool for a later eligible run. CI runs never spool. Otherwise, slow, failing, or
 offline collectors drop events silently. Telemetry never changes results, output, exit status, or
 diagnostic tracing.
 

@@ -125,9 +125,10 @@ func (c *client) takeSpool(ctx context.Context, known string, ready bool, since 
 	if (ready && known != id) || !permitted(c.policy, id, since) {
 		return "", nil, nil
 	}
-	if err := removeSpool(settings); err != nil {
+	if err := os.Remove(spoolPath(settings)); err != nil {
 		return "", nil, err
 	}
+	_ = removeSpool(settings) // only the staging file can remain
 	return id, spool.replayable(id, time.Now()), nil
 }
 
