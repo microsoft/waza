@@ -252,6 +252,8 @@ func testFirstEventTimeoutBlockedCleanup(t *testing.T, abandon bool) {
 	require.False(t, resp.Success)
 	require.Contains(t, resp.ErrorMsg, "session start timeout")
 	require.Contains(t, resp.ErrorMsg, "session teardown failed: context canceled")
+	_, marked := errors.AsType[*FirstEventTimeoutError](resp.ExecutionCause)
+	require.Equal(t, !abandon, marked, "only an abandoned teardown makes the timeout a mixed failure")
 	require.Less(t, time.Since(start), 250*time.Millisecond)
 	select {
 	case <-disconnectStarted:

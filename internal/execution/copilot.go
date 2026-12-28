@@ -902,6 +902,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	cancelSendCtx := func(error) {}
 	cancelSkillCtx := func() {}
 	var canceledForSkill atomic.Bool
+	var turnMark turnFailureMark
+	// Registered before the teardown defer so it runs after it on every path.
+	defer func() { turnMark.apply(resp) }()
 	defer func() {
 		defer cancelSkillCtx()
 		defer cancelSendCtx(nil)
@@ -918,6 +921,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}()
 		if sessionAbandoned {
+			turnMark.sibling = true
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
 		}
@@ -964,6 +968,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				cleanupErr = errors.New("session cleanup abandoned after cancellation grace")
 			}
 			resp.Success = false
+			turnMark.noteTeardown(err, abandoned)
 			cleanupMsg := fmt.Sprintf("session teardown failed: %v", cleanupErr)
 			if resp.ErrorMsg == "" {
 				resp.ErrorMsg = cleanupMsg
@@ -1255,7 +1260,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
-			err = firstEventTimeoutFailure(ctx, req.FirstEventTimeout)
+			turnMark.mark, err = firstEventTimeoutFailure(ctx, req.FirstEventTimeout)
 			errMsg = err.Error()
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
@@ -1270,7 +1275,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			eventMessage := eventsCollector.ErrorMessage()
 			diagnosticMessage := diagnosticEventMessage
 			eventsMu.Unlock()
-			err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
+			turnMark.mark, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
 		}
 		if err != nil && e.diagnostics != nil {
@@ -1357,6 +1362,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 	if rejected := req.UserInput.rejectionsSince(userInputRejectionMark); rejected != nil {
 		resp.ExecutionSucceeded = false
+		turnMark.sibling = true
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = rejected.Error()
@@ -1368,6 +1374,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	if denials := policyRecorder.snapshot(); len(denials) > 0 {
 		resp.ExecutionSucceeded = false
+		turnMark.sibling = true
 		resp.ToolPolicyDenials = denials
 		for _, d := range denials {
 			if e.diagnostics != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -112,7 +113,7 @@ func TestCopilotExecuteMarksSessionCreateFailure(t *testing.T) {
 	assert.Equal(t, CodeCreate, failure.Code)
 }
 
-func sendFailureEngine(t *testing.T, sendErr error) *CopilotEngine {
+func sendFailureEngine(t *testing.T, sendErr, disconnectErr error) *CopilotEngine {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)
@@ -124,7 +125,7 @@ func sendFailureEngine(t *testing.T, sendErr error) *CopilotEngine {
 	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(nil, sendErr)
 	session.EXPECT().UsageMetrics(gomock.Any()).Return(nil, errors.New("old runtime")).AnyTimes()
 	session.EXPECT().ShutdownUsage(gomock.Any()).AnyTimes()
-	session.EXPECT().Disconnect().AnyTimes()
+	session.EXPECT().Disconnect().Return(disconnectErr).AnyTimes()
 	engine := NewCopilotEngineBuilder("test", &CopilotEngineBuilderOptions{
 		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return clientMock },
 	}).Build()
@@ -137,18 +138,23 @@ func sendFailureEngine(t *testing.T, sendErr error) *CopilotEngine {
 // model the account lacks or a failure joining several causes.
 func TestCopilotExecuteMarksSendFailure(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err    error
-		marked bool
+		err        error
+		disconnect error
+		marked     bool
 	}{
-		"send failed":       {errors.New("boom"), true},
-		"model unavailable": {&copilot.RPCError{Code: -32603, Message: `Execution failed: Model "test" is not available.`}, false},
-		"joined causes":     {errors.Join(errors.New("boom"), errors.New("cleanup")), false},
+		"send failed":        {errors.New("boom"), nil, true},
+		"model unavailable":  {&copilot.RPCError{Code: -32603, Message: `Execution failed: Model "test" is not available.`}, nil, false},
+		"joined causes":      {errors.Join(errors.New("boom"), errors.New("cleanup")), nil, false},
+		"send then teardown": {errors.New("boom"), errors.New("disconnect failed"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, err := sendFailureEngine(t, tc.err).Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true})
+			resp, err := sendFailureEngine(t, tc.err, tc.disconnect).Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true})
 			require.NoError(t, err)
 			require.Error(t, resp.ExecutionCause)
-			assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
+			assert.True(t, strings.HasPrefix(resp.ErrorMsg, resp.ExecutionCause.Error()))
+			if tc.disconnect == nil {
+				assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
+			}
 			failure, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
 			require.Equal(t, tc.marked, marked)
 			if marked {
@@ -186,4 +192,45 @@ func TestCopilotExecuteMarksResumeFailure(t *testing.T) {
 	require.Error(t, err)
 	_, ok = errors.AsType[*CopilotFailure](err)
 	assert.False(t, ok, "a canceled resume is never coded")
+}
+
+// A send failure after a tool-policy denial is a mixed failure and stays
+// unmarked.
+func TestCopilotExecuteWithholdsSendMarkerAfterDenial(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	clientMock := newClientMock(ctrl)
+	session := NewMockCopilotSession(ctrl)
+	declared := []string{"read"}
+	var created *copilot.CreateSessionOptions
+	clientMock.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
+			created = cfg
+			return session, nil
+		})
+	clientMock.EXPECT().DeleteSession(gomock.Any(), gomock.Any()).AnyTimes()
+	session.EXPECT().SessionID().Return("s").AnyTimes()
+	session.EXPECT().On(gomock.Any()).Return(func() {}).AnyTimes()
+	session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
+			_, err := created.Permissions.OnRequest(&copilot.PermissionRequestShell{FullCommandText: "curl example.com"}, copilot.PermissionInvocation{})
+			require.NoError(t, err)
+			return nil, errors.New("boom")
+		})
+	session.EXPECT().UsageMetrics(gomock.Any()).Return(nil, errors.New("old runtime")).AnyTimes()
+	session.EXPECT().ShutdownUsage(gomock.Any()).AnyTimes()
+	session.EXPECT().Disconnect().AnyTimes()
+	engine := NewCopilotEngineBuilder("test", &CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return clientMock },
+	}).Build()
+	require.NoError(t, engine.Initialize(t.Context()))
+	t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+
+	resp, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true, ToolPolicy: NewToolPolicy(&declared)})
+	require.NoError(t, err)
+	require.Len(t, resp.ToolPolicyDenials, 1)
+	require.ErrorContains(t, resp.ExecutionCause, "boom")
+	_, denied := errors.AsType[*ToolPolicyViolationError](resp.ExecutionCause)
+	require.True(t, denied)
+	_, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
+	assert.False(t, marked)
 }
