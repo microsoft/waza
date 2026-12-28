@@ -29,6 +29,10 @@ type eventSpool struct {
 
 func spoolPath(settings string) string { return settings + ".spool" }
 
+// spoolOnShutdown gates writing the spool at shutdown. It stays off until the
+// next run can replay the spool, so no release writes events that nothing reads.
+var spoolOnShutdown bool
+
 func loadSpool(path string) eventSpool {
 	data, err := readRegularFile(path, spoolMaxBytes)
 	var spool eventSpool
