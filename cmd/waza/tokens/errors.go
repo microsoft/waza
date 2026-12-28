@@ -36,6 +36,18 @@ type tokensOutputError struct{ err error }
 func (e *tokensOutputError) Error() string { return e.err.Error() }
 func (e *tokensOutputError) Unwrap() error { return e.err }
 
+// configInvalidError marks a .waza.yaml that cannot be parsed or validated.
+type configInvalidError struct{ err error }
+
+func (e *configInvalidError) Error() string { return e.err.Error() }
+func (e *configInvalidError) Unwrap() error { return e.err }
+
+// isConfigInvalid reports whether err stops a batch run at a malformed .waza.yaml.
+func isConfigInvalid(err error) bool {
+	var cfgErr *configInvalidError
+	return errors.As(err, &cfgErr)
+}
+
 // ErrorNodeCode classifies one tokens error node by type, never by text.
 func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; the caller walks the tree.
@@ -43,6 +55,8 @@ func ErrorNodeCode(err error) (code usagetelemetry.ErrorCode, terminal bool) {
 		return tokensSentinelCodes[node.sentinel], true
 	case *tokensOutputError:
 		return usagetelemetry.ErrorTokensOutputWriteFailed, true
+	case *configInvalidError:
+		return usagetelemetry.ErrorTokensConfigInvalid, true
 	}
 	return usagetelemetry.NoErrorCode, false
 }

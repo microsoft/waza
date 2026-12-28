@@ -9,6 +9,7 @@ const (
 	ErrorTokensCopilotAuthFailed          ErrorCode = "tokens_copilot_auth_failed"
 	ErrorTokensCopilotSessionCreateFailed ErrorCode = "tokens_copilot_session_create_failed"
 	ErrorTokensOutputWriteFailed          ErrorCode = "tokens_output_write_failed"
+	ErrorTokensConfigInvalid              ErrorCode = "tokens_config_invalid"
 )
 
 var _ = registerErrors(
@@ -23,4 +24,5 @@ var _ = registerErrors(
 	runSpec13(ErrorTokensCopilotSessionCreateFailed, "execute", FaultExternal,
 		"Retry later, and check the GitHub Copilot service status and your rate limits."),
 	runSpec13(ErrorTokensOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
+	runSpec13(ErrorTokensConfigInvalid, "input", FaultUser, "Fix the `.waza.yaml` errors shown above."),
 )

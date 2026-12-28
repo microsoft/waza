@@ -3,6 +3,7 @@ package tokens
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/workspace"
 )
 
@@ -102,22 +104,39 @@ func resolveSkillArg(rootDir, arg string, opts ...workspace.DetectOption) (skill
 	return "", true, nil
 }
 
-// ConfigDetectOptions loads .waza.yaml project config and returns workspace
-// DetectOptions derived from the configured paths.
-func ConfigDetectOptions() []workspace.DetectOption {
-	wd, err := os.Getwd()
-	if err != nil {
-		return nil
+// loadProjectConfig loads .waza.yaml from dir upward. A file that cannot be
+// parsed or validated is marked as tokens_config_invalid, never skipped.
+func loadProjectConfig(dir string) (*projectconfig.ProjectConfig, error) {
+	cfg, err := projectconfig.Load(dir)
+	if loadErr := new(projectconfig.LoadError); errors.As(err, &loadErr) {
+		return nil, &configInvalidError{err: err}
 	}
-	cfg, err := projectconfig.Load(wd)
+	return cfg, err
+}
+
+// tokensWorkspace returns the working directory and the workspace
+// DetectOptions from its .waza.yaml.
+func tokensWorkspace() (string, []workspace.DetectOption, error) {
+	rootDir, err := os.Getwd()
 	if err != nil {
-		return nil
+		return "", nil, fmt.Errorf("getting current directory: %w", err)
+	}
+	opts, err := ConfigDetectOptions(rootDir)
+	return rootDir, opts, err
+}
+
+// ConfigDetectOptions loads .waza.yaml from dir upward and returns workspace
+// DetectOptions derived from the configured paths, or the load error.
+func ConfigDetectOptions(dir string) ([]workspace.DetectOption, error) {
+	cfg, err := loadProjectConfig(dir)
+	if err != nil {
+		return nil, err
 	}
 	return []workspace.DetectOption{
 		workspace.WithSkillsDir(cfg.Paths.Skills),
 		workspace.WithEvalsDir(cfg.Paths.Evals),
 		workspace.WithEvalFile(cfg.Files.EvalFile),
-	}
+	}, nil
 }
 
 // resolveLimitsConfig returns a TokenLimitsConfig using .waza.yaml as the
@@ -130,10 +149,13 @@ func ConfigDetectOptions() []workspace.DetectOption {
 //  1. .waza.yaml tokens.limits (primary)
 //  2. .token-limits.json (deprecated; migrate to .waza.yaml)
 //  3. Built-in defaults
-func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLegacy bool) {
+func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLegacy bool, err error) {
 	// Primary: .waza.yaml tokens.limits
-	pcfg, err := projectconfig.Load(skillDir)
-	if err == nil && hasConfiguredTokenLimits(pcfg.Tokens.Limits) {
+	pcfg, err := loadProjectConfig(skillDir)
+	if err != nil {
+		return checks.TokenLimitsConfig{}, false, err
+	}
+	if hasConfiguredTokenLimits(pcfg.Tokens.Limits) {
 		defaults := pcfg.Tokens.Limits.Defaults
 		if defaults == nil {
 			defaults = make(map[string]int)
@@ -145,16 +167,34 @@ func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLeg
 		return checks.TokenLimitsConfig{
 			Defaults:  defaults,
 			Overrides: overrides,
-		}, false
+		}, false, nil
 	}
 
 	// Legacy fallback: .token-limits.json — let Check() load it.
 	if _, statErr := os.Stat(filepath.Join(skillDir, ".token-limits.json")); statErr == nil {
-		return checks.TokenLimitsConfig{}, true
+		return checks.TokenLimitsConfig{}, true, nil
 	}
 
 	// Neither source has limits — Check() will apply built-in defaults.
-	return checks.TokenLimitsConfig{}, false
+	return checks.TokenLimitsConfig{}, false, nil
+}
+
+// skillLimits resolves the token limits for rootDir and checks its files,
+// warning on errW when the deprecated .token-limits.json supplies the limits.
+func skillLimits(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) (*checks.TokenLimitsData, error) {
+	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if usedLegacy {
+		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
+	}
+	checker := &checks.TokenLimitsChecker{
+		Config:             cfg,
+		Paths:              paths,
+		WorkspaceRelPrefix: workspaceRelPrefix,
+	}
+	return checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
 }
 
 // hasConfiguredTokenLimits reports whether the user declared a token limits
