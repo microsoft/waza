@@ -119,7 +119,10 @@ func (c *client) takeSpool(ctx context.Context, known string, ready bool, since 
 	if !spoolOwnerCurrent(settings, id) {
 		return "", nil, removeSpool(settings)
 	}
-	if ctx.Err() != nil || (ready && known != id) || !permitted(c.policy, id, since) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	if (ready && known != id) || !permitted(c.policy, id, since) {
 		return "", nil, nil
 	}
 	if err := removeSpool(settings); err != nil {
