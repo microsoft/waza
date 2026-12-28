@@ -2,12 +2,16 @@ package tokens
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"testing"
 
+	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -165,5 +169,31 @@ func TestHasConfiguredTokenLimits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, hasConfiguredTokenLimits(tt.limits))
 		})
+	}
+}
+
+func TestLimitsInputErrorCodesOnlyItsBoundary(t *testing.T) {
+	limits := fmt.Errorf("loading token limits config: %w", checks.ErrInvalidLimitsConfig)
+	stat := &checks.TokenLimitsFileError{Err: fmt.Errorf("stat: %w", fs.ErrNotExist), Stat: true}
+	readMissing := &checks.TokenLimitsFileError{Err: fmt.Errorf("reading: %w", fs.ErrNotExist)}
+	readDenied := &checks.TokenLimitsFileError{Err: fmt.Errorf("reading: %w", fs.ErrPermission)}
+	cases := []struct {
+		name     string
+		err      error
+		hasPaths bool
+		want     usagetelemetry.ErrorCode
+	}{
+		{"invalid limits", limits, false, usagetelemetry.ErrorTokensLimitsConfigInvalid},
+		{"unreadable limits file", fmt.Errorf("loading token limits config: %w", fs.ErrPermission), true, usagetelemetry.NoErrorCode},
+		{"path argument stat", stat, true, usagetelemetry.ErrorTokensPathNotFound},
+		{"scanned root stat", stat, false, usagetelemetry.NoErrorCode},
+		{"stat denied", &checks.TokenLimitsFileError{Err: fs.ErrPermission, Stat: true}, true, usagetelemetry.NoErrorCode},
+		{"file read denied", readDenied, true, usagetelemetry.ErrorTokensInputUnreadable},
+		{"file read missing", readMissing, true, usagetelemetry.NoErrorCode},
+		{"walk denied", fmt.Errorf("walking: %w", fs.ErrPermission), true, usagetelemetry.NoErrorCode},
+	}
+	for _, tc := range cases {
+		code, _ := ErrorNodeCode(limitsInputError(tc.err, tc.hasPaths))
+		require.Equal(t, tc.want, code, tc.name)
 	}
 }
