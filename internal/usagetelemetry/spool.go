@@ -1,10 +1,10 @@
 package usagetelemetry
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 )
@@ -66,45 +66,91 @@ func (s eventSpool) replayable(id string, now time.Time) []spoolEvent {
 }
 
 // claimSpool moves replayable events into the worker, ahead of new events,
-// and deletes the spool. It never mints an installation ID; anything not
-// permitted for the current ID, including a corrupt spool, is removed silently.
-func (c *client) claimSpool() {
+// and deletes the spool. It never mints an installation ID. A spool no current
+// installation may replay, including a corrupt one, is removed silently; a
+// usable spool is left for another process when this client cannot claim it.
+func (c *client) claimSpool(ctx context.Context) {
+	settings := c.policy.settingsPath
 	if c.policy.CI {
 		return
 	}
-	if _, err := os.Lstat(spoolPath(c.policy.settingsPath)); err != nil {
+	if _, err := os.Lstat(spoolPath(settings)); err != nil {
 		return
 	}
+	// claimMu orders the claim with the shutdown snapshot in savePending.
+	c.claimMu.Lock()
+	defer c.claimMu.Unlock()
 	c.mu.Lock()
-	known, ready := c.installID, c.idReady
+	known, ready, since := c.installID, c.idReady, c.permissionAt
 	c.mu.Unlock()
 	var id string
 	var claimed []spoolEvent
-	_ = withSettingsLock(c.policy.settingsPath, func() error {
-		s, err := LoadSettings(c.policy.settingsPath)
-		if err == nil && ready && s.InstallationID != "" && s.InstallationID != known {
-			// This client is stale; leave the spool for a process using the current ID.
-			return nil
-		}
-		if err == nil && s.InstallationID != "" && permitted(c.policy, s.InstallationID, c.permissionAt) {
-			id = s.InstallationID
-			claimed = loadSpool(spoolPath(c.policy.settingsPath)).replayable(id, time.Now())
-		}
-		return removeSpool(c.policy.settingsPath)
+	_ = withSettingsLock(settings, func() error {
+		var err error
+		id, claimed, err = c.takeSpool(ctx, known, ready, since)
+		return err
 	})
 	if len(claimed) == 0 {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.idReady && c.installID != id {
-		return
+	adopted := !c.idReady || c.installID == id
+	if adopted {
+		c.installID, c.idReady = id, true
+		c.replay = append(claimed, c.replay...)
 	}
-	c.installID, c.idReady = id, true
-	c.replay = append(claimed, c.replay...)
+	c.mu.Unlock()
+	if !adopted {
+		_ = withSettingsLock(settings, func() error {
+			if !spoolOwnerCurrent(settings, id) {
+				return nil
+			}
+			return mergeSpool(spoolPath(settings), id, claimed, time.Time{})
+		})
+	}
+}
+
+// takeSpool runs under the settings lock. It returns events only after the
+// spool file was actually removed.
+func (c *client) takeSpool(ctx context.Context, known string, ready bool, since time.Time) (string, []spoolEvent, error) {
+	settings := c.policy.settingsPath
+	spool := loadSpool(spoolPath(settings))
+	id := spool.InstallationID
+	if !spoolOwnerCurrent(settings, id) {
+		return "", nil, removeSpool(settings)
+	}
+	if ctx.Err() != nil || (ready && known != id) || !permitted(c.policy, id, since) {
+		return "", nil, nil
+	}
+	if err := removeSpool(settings); err != nil {
+		return "", nil, err
+	}
+	return id, spool.replayable(id, time.Now()), nil
+}
+
+// spoolOwnerCurrent reports whether id is the enabled, unrevoked installation ID.
+func spoolOwnerCurrent(settings, id string) bool {
+	s, err := LoadSettings(settings)
+	if err != nil || id == "" || s.Collection == CollectionDisabled || s.InstallationID != id {
+		return false
+	}
+	revoked, err := installationIDRevoked(settings, id)
+	return err == nil && !revoked
+}
+
+func mergeSpool(path, id string, events []spoolEvent, deadline time.Time) error {
+	spool := loadSpool(path)
+	if spool.InstallationID != id {
+		spool = eventSpool{InstallationID: id}
+	}
+	spool.Events = append(spool.Events, events...)
+	spool.trim(time.Now())
+	return writeSpool(path, spool, deadline)
 }
 
 func (c *client) savePending(deadline time.Time) {
+	c.claimMu.Lock()
+	defer c.claimMu.Unlock()
 	c.mu.Lock()
 	pending := append(append([]spoolEvent(nil), c.replay...), c.retry...)
 	now := time.Now()
@@ -126,13 +172,7 @@ func (c *client) savePending(deadline time.Time) {
 		if !permitted(c.policy, id, since) {
 			return nil
 		}
-		spool := loadSpool(path)
-		if spool.InstallationID != id {
-			spool = eventSpool{InstallationID: id}
-		}
-		spool.Events = append(spool.Events, pending...)
-		spool.trim(time.Now())
-		return writeSpool(path, spool, deadline)
+		return mergeSpool(path, id, pending, deadline)
 	})
 }
 
@@ -144,11 +184,16 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".telemetry-spool-*")
+	// A fixed staging name, created exclusively under the settings lock, lets
+	// disable and reset remove a copy left by a process that exited mid-write.
+	name := path + ".tmp"
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := createSpoolFile(name)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
 	_, writeErr := tmp.Write(data)
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(name))
@@ -163,9 +208,11 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 }
 
 func removeSpool(settings string) error {
-	err := os.Remove(spoolPath(settings))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	var errs []error
+	for _, name := range []string{spoolPath(settings), spoolPath(settings) + ".tmp"} {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }

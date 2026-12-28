@@ -1,15 +1,20 @@
 package usagetelemetry
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+const foreignID = "c672ae24-95c1-4820-aaa7-4bf7db5dea69"
 
 // spoolOneEvent runs a client whose collector fails every attempt, so the
 // event is spooled at shutdown. It returns the spooled body.
@@ -24,9 +29,109 @@ func spoolOneEvent(t *testing.T, collector *fakeCollector, path string) []byte {
 	spool := loadSpool(spoolPath(path))
 	require.Len(t, spool.Events, 1)
 	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	require.Len(t, collector.bodies, maxAttempts)
+	assert.Equal(t, collector.bodies[0], spool.Events[0].Body, "the spool keeps the identical bytes")
 	collector.bodies = nil
-	collector.mu.Unlock()
 	return spool.Events[0].Body
+}
+
+func TestShutdownSpoolsExhaustedRetries(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	spoolOneEvent(t, collector, path)
+	s, err := LoadSettings(path)
+	require.NoError(t, err)
+	assert.Equal(t, s.InstallationID, loadSpool(spoolPath(path)).InstallationID)
+	assert.NoFileExists(t, spoolPath(path)+".tmp")
+}
+
+func TestCIShutdownDoesNotSpool(t *testing.T) {
+	collector := newFakeCollector(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable)
+	activate(t, collector, true)
+	path := settingsPath(t)
+	startClient(t, map[string]string{"GITHUB_ACTIONS": "true"}, path)
+	RecordCommand("run", CommandSuccess, time.Second)
+	Shutdown(ShutdownTimeout)
+	assert.Len(t, collector.events(t), maxAttempts)
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestSpoolCapsDropOldestFirst(t *testing.T) {
+	now := time.Now()
+	spool := eventSpool{Events: []spoolEvent{
+		{At: now.Add(-spoolMaxAge - time.Nanosecond), Body: []byte("expired")},
+		{At: now.Add(time.Nanosecond), Body: []byte("future")},
+		{At: now, Body: make([]byte, MaxEventBytes+1)},
+		{At: now.Add(-spoolMaxAge), Body: []byte("at cutoff")},
+	}}
+	for i := maxQueuedEvents - 2; i > 0; i-- {
+		spool.Events = append(spool.Events, spoolEvent{At: now.Add(-time.Duration(i) * time.Minute), Body: []byte{byte(i)}})
+	}
+	spool.Events = append(spool.Events, spoolEvent{At: now, Body: []byte("now")})
+	spool.trim(now)
+	require.Len(t, spool.Events, maxQueuedEvents)
+	assert.Equal(t, "at cutoff", string(spool.Events[0].Body))
+	assert.Equal(t, "now", string(spool.Events[maxQueuedEvents-1].Body))
+
+	spool.Events = append(spool.Events, spoolEvent{At: now, Body: []byte("newest")})
+	spool.trim(now)
+	require.Len(t, spool.Events, maxQueuedEvents)
+	assert.Equal(t, []byte{byte(maxQueuedEvents - 2)}, spool.Events[0].Body, "the oldest entry is evicted")
+	assert.Equal(t, "newest", string(spool.Events[maxQueuedEvents-1].Body))
+}
+
+func TestSavePendingMergesOnlySameInstallation(t *testing.T) {
+	path := settingsPath(t)
+	id, err := loadInstallID(path, time.Now())
+	require.NoError(t, err)
+	earlier := time.Now().Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		owner string
+		want  []string
+	}{
+		"same ID":    {owner: id, want: []string{"earlier", "queued"}},
+		"foreign ID": {owner: foreignID, want: []string{"queued"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: tc.owner,
+				Events: []spoolEvent{{At: earlier, Body: []byte("earlier")}}}, time.Time{}))
+			c := &client{policy: Policy{settingsPath: path}, installID: id, permissionAt: earlier,
+				queue: [][]byte{[]byte("queued")}}
+			c.savePending(time.Now().Add(time.Second))
+			spool := loadSpool(spoolPath(path))
+			assert.Equal(t, id, spool.InstallationID)
+			var got []string
+			for _, event := range spool.Events {
+				got = append(got, string(event.Body))
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestWriteSpoolHonorsDeadline(t *testing.T) {
+	path := spoolPath(settingsPath(t))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	err := writeSpool(path, eventSpool{InstallationID: foreignID}, time.Now().Add(-time.Millisecond))
+	assert.True(t, errors.Is(err, os.ErrDeadlineExceeded))
+	assert.NoFileExists(t, path)
+	assert.NoFileExists(t, path+".tmp")
+}
+
+func TestOptOutRemovesStagedSpool(t *testing.T) {
+	for name, optOut := range map[string]func(string) error{"disable": Disable, "reset": ResetID} {
+		t.Run(name, func(t *testing.T) {
+			path := settingsPath(t)
+			require.NoError(t, SaveSettings(path, Settings{}))
+			writeFile(t, spoolPath(path), "{}")
+			writeFile(t, spoolPath(path)+".tmp", "interrupted")
+			require.NoError(t, optOut(path))
+			assert.NoFileExists(t, spoolPath(path))
+			assert.NoFileExists(t, spoolPath(path)+".tmp")
+		})
+	}
 }
 
 func TestReplaySendsSpooledBytesBeforeNewEvents(t *testing.T) {
@@ -53,7 +158,7 @@ func TestReplaySendsSpooledBytesBeforeNewEvents(t *testing.T) {
 func TestReplayRefusedAfterConsentOrIDChange(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, path string){
 		"changed ID": func(t *testing.T, path string) {
-			require.NoError(t, SaveSettings(path, Settings{InstallationID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69"}))
+			require.NoError(t, SaveSettings(path, Settings{InstallationID: foreignID}))
 		},
 		"disabled then enabled": func(t *testing.T, path string) {
 			require.NoError(t, Disable(path))
@@ -93,20 +198,72 @@ func TestReplayRefusedForRevokedID(t *testing.T) {
 	writeFile(t, spoolPath(path), string(raw))
 
 	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
-	c.claimSpool()
+	c.claimSpool(context.Background())
 	assert.Empty(t, c.replay)
 	assert.NoFileExists(t, spoolPath(path))
 }
 
-func TestStaleClientLeavesNewerSpool(t *testing.T) {
-	collector := newFakeCollector(t)
-	activate(t, collector, false)
-	path := settingsPath(t)
-	spoolOneEvent(t, collector, path)
+// ownedSpool writes a spool owned by the current installation ID, holding one
+// valid event produced by the client's own enqueue path.
+func ownedSpool(t *testing.T, path string) {
+	t.Helper()
+	producer := &client{policy: Policy{settingsPath: path, distribution: "standalone"}, version: "1.2.3"}
+	producer.enqueue(map[string]any{"event": "feature_used", "feature": FeatureDashboard})
+	require.Len(t, producer.queue, 1)
+	require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: producer.installID,
+		Events: []spoolEvent{{At: time.Now(), Body: producer.queue[0]}}}, time.Time{}))
+}
 
-	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now(),
-		installID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69", idReady: true}
-	c.claimSpool()
+func TestUnclaimableClientLeavesUsableSpool(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, path string) *client{
+		"other ID": func(t *testing.T, path string) *client {
+			ownedSpool(t, path)
+			return &client{policy: Policy{settingsPath: path}, permissionAt: time.Now(), installID: foreignID, idReady: true}
+		},
+		"started before reset": func(t *testing.T, path string) *client {
+			c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+			require.NoError(t, ResetID(path))
+			ownedSpool(t, path)
+			return c
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := settingsPath(t)
+			c := setup(t, path)
+			c.claimSpool(context.Background())
+			assert.Empty(t, c.replay)
+			assert.FileExists(t, spoolPath(path))
+		})
+	}
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	control := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	control.claimSpool(context.Background())
+	assert.Len(t, control.replay, 1, "a current client claims the spool")
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestClaimCancelledDuringLockWaitLeavesSpool(t *testing.T) {
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	held, release, claimed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = withSettingsLock(path, func() error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		defer close(claimed)
+		c.claimSpool(ctx)
+	}()
+	cancel()
+	close(release)
+	<-claimed
 	assert.Empty(t, c.replay)
 	assert.FileExists(t, spoolPath(path))
 }
@@ -115,28 +272,13 @@ func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
 	collector := newFakeCollector(t)
 	activate(t, collector, false)
 	path := settingsPath(t)
-	require.NoError(t, SaveSettings(path, Settings{InstallationID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69"}))
+	require.NoError(t, SaveSettings(path, Settings{InstallationID: foreignID}))
 	writeFile(t, spoolPath(path), "{not json")
 
 	startClient(t, nil, path)
 	Shutdown(ShutdownTimeout)
 	assert.Empty(t, collector.events(t))
 	assert.NoFileExists(t, spoolPath(path))
-}
-
-func TestSpoolCapsDropOldestFirst(t *testing.T) {
-	now := time.Now()
-	spool := eventSpool{Events: []spoolEvent{
-		{At: now.Add(-spoolMaxAge - time.Minute), Body: []byte("expired")},
-		{At: now.Add(time.Hour), Body: []byte("future")},
-	}}
-	for i := maxQueuedEvents + 5; i > 0; i-- {
-		spool.Events = append(spool.Events, spoolEvent{At: now.Add(-time.Duration(i) * time.Minute), Body: []byte{byte(i)}})
-	}
-	spool.trim(now)
-	require.Len(t, spool.Events, maxQueuedEvents)
-	assert.Equal(t, []byte{byte(maxQueuedEvents)}, spool.Events[0].Body, "the oldest entries are dropped")
-	assert.Equal(t, []byte{1}, spool.Events[maxQueuedEvents-1].Body)
 }
 
 func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
@@ -149,7 +291,7 @@ func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
 	foreign := json.RawMessage(spooled)
 	var fields map[string]any
 	require.NoError(t, json.Unmarshal(foreign, &fields))
-	fields["installation_id"] = "c672ae24-95c1-4820-aaa7-4bf7db5dea69"
+	fields["installation_id"] = foreignID
 	now := time.Now()
 	spool := eventSpool{InstallationID: s.InstallationID, Events: []spoolEvent{
 		{At: now, Body: []byte(mustJSON(t, fields))},
@@ -159,7 +301,7 @@ func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
 	kept := spool.replayable(s.InstallationID, now)
 	require.Len(t, kept, 1)
 	assert.Equal(t, spooled, kept[0].Body)
-	assert.Empty(t, spool.replayable("c672ae24-95c1-4820-aaa7-4bf7db5dea69", now))
+	assert.Empty(t, spool.replayable(foreignID, now))
 }
 
 func mustJSON(t *testing.T, v any) string {

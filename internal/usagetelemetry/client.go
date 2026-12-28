@@ -80,6 +80,7 @@ type client struct {
 	retry        []spoolEvent
 	features     map[string]bool
 	stopping     atomic.Bool
+	claimMu      sync.Mutex
 
 	// modelMu guards model presence state only and is never held during I/O,
 	// so SDK callbacks never wait on installation-ID initialization.
@@ -385,7 +386,7 @@ func (c *client) finishShutdown(deadline time.Time) {
 func (c *client) run(ctx context.Context) {
 	defer close(c.done)
 	defer c.cancel()
-	c.claimSpool()
+	c.claimSpool(ctx)
 	ticker := time.NewTicker(flushInterval)
 	defer ticker.Stop()
 	for {
