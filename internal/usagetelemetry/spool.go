@@ -42,8 +42,8 @@ func (s *eventSpool) trim(now time.Time) {
 		if !event.At.Before(cutoff) && !event.At.After(now) && len(event.Body) <= MaxEventBytes {
 			kept = append(kept, event)
 		}
-		slices.SortStableFunc(kept, func(a, b spoolEvent) int { return a.At.Compare(b.At) })
 	}
+	slices.SortStableFunc(kept, func(a, b spoolEvent) int { return a.At.Compare(b.At) })
 	s.Events = kept[max(0, len(kept)-maxQueuedEvents):]
 }
 

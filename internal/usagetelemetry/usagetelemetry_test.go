@@ -396,23 +396,40 @@ func TestShutdownSpoolsInFlightAndQueuedBodies(t *testing.T) {
 }
 
 func TestShutdownSpoolRespectsSettingsChanges(t *testing.T) {
+	const otherID = "c672ae24-95c1-4820-aaa7-4bf7db5dea69"
 	for name, change := range map[string]func(string) error{
-		"disable": Disable,
-		"reset":   ResetID,
-		"change ID": func(path string) error {
-			return SaveSettings(path, Settings{InstallationID: "c672ae24-95c1-4820-aaa7-4bf7db5dea69"})
+		"disabled": func(path string) error {
+			return SaveSettings(path, Settings{Collection: CollectionDisabled})
 		},
+		"reset":     ResetID,
+		"change ID": func(path string) error { return SaveSettings(path, Settings{InstallationID: otherID}) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			collector := newFakeCollector(t)
-			activate(t, collector, false)
+			entered := make(chan struct{}, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				// Draining the body lets the server observe the client's cancellation.
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
 			path := settingsPath(t)
 			startClient(t, nil, path)
 			RecordFeature(FeatureDashboard)
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("periodic request did not start")
+			}
+			// The client stays attached, so only the spool-time recheck refuses.
 			require.NoError(t, change(path))
+			require.NotNil(t, current())
 			Shutdown(ShutdownTimeout)
 			assert.NoFileExists(t, spoolPath(path))
-			assert.Empty(t, collector.events(t))
 		})
 	}
 }
