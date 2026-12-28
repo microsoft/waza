@@ -181,8 +181,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(files) == 0 {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No SKILL.md files found.")
-		return nil
+		return writeReport(cmd.OutOrStdout(), "No SKILL.md files found.\n")
 	}
 
 	counter, err := tokens.NewCounter(tokens.Tokenizer(tokenizer))
@@ -208,8 +207,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	if format == "json" {
 		return outputProfileJSON(outputWriter{w: out}, profiles)
 	}
-	outputProfileText(out, profiles)
-	return nil
+	return writeReport(out, profileText(profiles))
 }
 
 // findSkillFiles finds SKILL.md files in the given paths or rootDir.
@@ -228,18 +226,20 @@ func findSkillFiles(paths []string, rootDir string) ([]string, error) {
 	return result, nil
 }
 
-func outputProfileText(w io.Writer, profiles []*SkillProfile) {
+func profileText(profiles []*SkillProfile) string {
+	var w strings.Builder
 	for _, p := range profiles {
 		detailMark := "✗"
 		if p.DetailLevel == "detailed" {
 			detailMark = "✓"
 		}
-		_, _ = fmt.Fprintf(w, "📊 %s: %s tokens (%s %s), %d sections, %d code blocks\n",
+		_, _ = fmt.Fprintf(&w, "📊 %s: %s tokens (%s %s), %d sections, %d code blocks\n",
 			p.Name, formatNumber(p.Tokens), p.DetailLevel, detailMark, p.Sections, p.CodeBlocks)
 		for _, warn := range p.Warnings {
-			_, _ = fmt.Fprintf(w, "   ⚠️  %s\n", warn)
+			_, _ = fmt.Fprintf(&w, "   ⚠️  %s\n", warn)
 		}
 	}
+	return w.String()
 }
 
 func outputProfileJSON(w io.Writer, profiles []*SkillProfile) error {
