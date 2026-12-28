@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 )
@@ -87,11 +86,16 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".telemetry-spool-*")
+	// A fixed staging name, created exclusively under the settings lock, lets
+	// disable and reset remove a copy left by a process that exited mid-write.
+	name := path + ".tmp"
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp, err := createSpoolFile(name)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
 	_, writeErr := tmp.Write(data)
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(name))
@@ -106,9 +110,11 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 }
 
 func removeSpool(settings string) error {
-	err := os.Remove(spoolPath(settings))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	var errs []error
+	for _, name := range []string{spoolPath(settings), spoolPath(settings) + ".tmp"} {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
