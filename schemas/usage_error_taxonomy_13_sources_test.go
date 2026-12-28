@@ -26,16 +26,8 @@ var taxonomy13PendingSources = map[string]string{
 	"run_task_timed_out":                  "#1636",
 	"run_tool_policy_denied":              "#1636",
 	"run_discovery_incomplete":            "#1636",
-	"run_skill_not_found":                 "#1636",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
-	"run_cwd_unavailable":                 "#1636",
-	"check_cwd_unavailable":               "#1634",
-	"check_skill_not_found":               "#1634",
-	"coverage_cwd_unavailable":            "#1634",
-	"spec_cwd_unavailable":                "#1634",
-	"tokens_cwd_unavailable":              "#1634",
-	"tokens_skill_not_found":              "#1634",
 }
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism

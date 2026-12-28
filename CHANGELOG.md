@@ -110,6 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults, as does `tokens compare` when it reads skill paths or limits from
   the working tree. Pipelines with a broken `.waza.yaml` that passed before
   now fail until the file is fixed (#1696).
+- `waza check`, `spec verify`, `coverage` and the `waza tokens` subcommands
+  classify an unreadable working directory as `*_cwd_unavailable`, and
+  `waza check` and `waza tokens` classify a skill name the workspace does not
+  contain as `*_skill_not_found`, through the new `workspace.ErrCwdUnavailable`
+  and `workspace.ErrSkillNotFound` sentinels. `waza check` also classifies a
+  directory without SKILL.md as `check_skill_not_found` (#1634).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`

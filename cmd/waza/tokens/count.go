@@ -92,7 +92,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting current directory: %w", err)
 	}

@@ -306,6 +306,8 @@ report write failures the same way (#1634).
 The `waza tokens` subcommands classify their option, path, token limits,
 file read, git repository, Copilot, `.waza.yaml` and report write failures the
 same way (#1634).
+All four classify an unreadable working directory, and `waza check` and
+`waza tokens` a skill name the workspace does not contain (#1634).
 
 Taxonomy 1.2 also publishes `fault_classes` and one `faults` item per code in
 taxonomies 1.0 through 1.2: `fault` (`user`, `external` or `waza`), `service`

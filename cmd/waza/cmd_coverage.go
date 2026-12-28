@@ -17,6 +17,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/skill"
+	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -256,7 +257,7 @@ type coverageScan struct {
 // resolveCoverageRoot validates the root directory and resolves the .waza.yaml
 // paths.skills and paths.evals directories as `waza check` resolves them.
 func resolveCoverageRoot(root string, discoverPaths []string) (coverageScan, error) {
-	absRoot, err := filepath.Abs(root)
+	absRoot, err := workspace.Abs(root)
 	if err != nil {
 		return coverageScan{}, fmt.Errorf("resolving root path: %w", err)
 	}

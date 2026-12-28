@@ -13,9 +13,13 @@ const (
 	ErrorTokensPathNotFound               ErrorCode = "tokens_path_not_found"
 	ErrorTokensLimitsConfigInvalid        ErrorCode = "tokens_limits_config_invalid"
 	ErrorTokensInputUnreadable            ErrorCode = "tokens_input_unreadable"
+	ErrorTokensSkillNotFound              ErrorCode = "tokens_skill_not_found"
+	ErrorTokensCwdUnavailable             ErrorCode = "tokens_cwd_unavailable"
 )
 
 var _ = registerErrors(
+	runSpec13(ErrorTokensSkillNotFound, "input", FaultUser, "Pass a skill name from this workspace, or a path."),
+	runSpec13(ErrorTokensCwdUnavailable, "input", FaultUser, hintCwdUnavailable),
 	runSpec13(ErrorTokensInvalidOptions, "input", FaultUser, "Run the tokens command with `--help` to see the accepted flag values."),
 	runSpec13(ErrorTokensCompareNotGit, "input", FaultUser, "Run inside a git repository, or use `waza tokens count` instead."),
 	runSpec13(ErrorTokensCopilotProviderFailed, "initialize", FaultUser,

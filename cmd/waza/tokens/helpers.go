@@ -119,7 +119,7 @@ func loadProjectConfig(dir string) (*projectconfig.ProjectConfig, error) {
 // tokensWorkspace returns the working directory and the workspace
 // DetectOptions from its .waza.yaml.
 func tokensWorkspace() (string, []workspace.DetectOption, error) {
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return "", nil, fmt.Errorf("getting current directory: %w", err)
 	}
