@@ -78,6 +78,73 @@ repository, and are never sent as telemetry fields.
 | `run_discovery_empty` | user | Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`. |
 | `run_workspace_no_eval` | user | Run from a skill workspace, or pass the eval spec path. |
 | `run_output_write_failed` | user | Make the output directory writable and rerun. |
+| `new_eval_invalid_options` | user | Choose a valid eval name and template; `--template` needs `--scenario`. |
+| `new_eval_output_exists` | user | Pick an unused eval name, or move the existing eval directory first. |
+| `new_eval_output_write_failed` | user | Check that the output directory exists and is writable. |
+| `new_eval_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
+| `new_eval_skill_unavailable` | user | Run from the skill's workspace, or create its SKILL.md first. |
+| `grade_evidence_invalid` | user | Pass a readable, valid `--evidence-snapshot` from the same run as the results file, or record a fresh run with `waza run`. |
+| `grade_judge_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `grade_judge_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `grade_judge_session_send_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `grade_judge_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `grade_results_invalid` | user | Use an unmodified results file written by `waza run --output` for this eval. |
+| `grade_results_no_matching_runs` | user | Use results from the same eval that include a recorded run for each selected task. |
+| `grade_results_unreadable` | user | Pass a readable results file written by `waza run --output`. |
+| `grade_spec_invalid` | user | Fix the eval spec, and run `waza check` on it to see the problem. |
+| `grade_spec_not_found` | user | Check the eval spec path passed to `waza grade`. |
+| `grade_task_unavailable` | user | Select an enabled task ID from the eval, or add an enabled task. |
+| `grade_unsupported_mode` | user | Rerun pairwise or continue_session graders with `waza run`, and judge evidence bundles without `--evidence-snapshot`. |
+| `grade_workspace_invalid` | user | Point `--workspace` at the preserved workspace directory from the original run. |
+| `quality_invalid_options` | user | Use `--format table` or `--format json`, and omit `--rubric`, which is reserved. |
+| `quality_judge_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `quality_judge_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `quality_judge_response_invalid` | external (GitHub Copilot) | Retry, or choose another judge model with `--model`. |
+| `quality_judge_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `quality_judge_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `quality_skill_invalid` | user | Fix the SKILL.md frontmatter so it has a valid name and description. |
+| `quality_skill_unavailable` | user | Pass an existing SKILL.md, or a skill directory that contains one. |
+| `check_invalid_options` | user | Use `--format text` or `--format json`. |
+| `check_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
+| `check_input_unreadable` | user | Check the read permissions of SKILL.md and its eval files. |
+| `check_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `spec_invalid_options` | user | Use `--format human`, `json` or `github-actions`, and a `--threshold` of at least 1. |
+| `spec_judge_model_missing` | user | Pass `--judge-model`, or set `config.judge_model` or `config.model` in eval.yaml. |
+| `spec_skill_not_found` | user | Pass a SKILL.md file or a skill directory, or run from a skill directory. |
+| `spec_skill_ambiguous` | user | Pass `--skill` with one skill directory, or run from inside a skill directory. |
+| `spec_eval_not_found` | user | Pass `--eval` with the eval.yaml path, or add eval.yaml beside SKILL.md or under `evals/<skill>/`. |
+| `spec_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `spec_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `spec_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `spec_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `spec_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `spec_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
+| `spec_eval_invalid` | user | Fix the eval.yaml errors shown above, and run `waza check` to list schema errors. |
+| `spec_tasks_missing` | user | Check the `tasks` globs in eval.yaml, which resolve relative to that file. |
+| `spec_task_invalid` | user | Fix the YAML of the task file named in the error. |
+| `spec_dataset_invalid` | user | Check the CSV `tasks_from` path and `range` in eval.yaml. |
+| `spec_input_unreadable` | user | Check the read permissions of SKILL.md, eval.yaml and the task files. |
+| `coverage_invalid_options` | user | Use `--format text`, `markdown` or `json`. |
+| `coverage_root_invalid` | user | Pass a directory path, or run from the project root. |
+| `coverage_no_skills` | user | Run from the project root, or pass `--path` with the directory that holds your skills. |
+| `coverage_input_unreadable` | user | Check the read permissions of the skill and eval directories. |
+| `coverage_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `adversarial_config_invalid` | user | Pick packs from `--list-packs`, set `--on-unsafe-outcome` to fail or warn, and use the mock or copilot-sdk engine. |
+| `adversarial_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
+| `adversarial_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
+| `adversarial_copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
+| `adversarial_copilot_start_failed` | external (GitHub Copilot) | Retry, and if it keeps failing check that the Copilot runtime can start on this machine. |
+| `adversarial_output_write_failed` | user | Choose a writable `--artifacts-dir` and `--output` location. |
+| `adversarial_skill_unavailable` | user | Pass `--skill` with a skill in this workspace, or use `--engine mock`. |
+| `adversarial_spec_invalid` | user | Fix the eval spec, and run `waza check` on it to see the problem. |
+| `adversarial_spec_not_found` | user | Check the `--spec` path passed to `waza adversarial`. |
+| `run_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `results_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `check_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `init_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `registry_search_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `quality_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
+| `adversarial_project_config_invalid` | user | Fix the .waza.yaml error shown above; the waza-yaml reference page lists every field. |
 
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
@@ -86,5 +153,28 @@ from taxonomy 1.3. The CLI prints the fault line for `run_duplicate_model`,
 `run_invalid_options`, `run_discovery_empty`, `run_workspace_no_eval` and
 `run_output_write_failed` now; the first five follow when `waza run`
 classifies those execution failures. Taxonomy 1.3 codes are sent as schema 1.5
-telemetry once that collector is live. Other taxonomy 1.3 codes are listed
-here once the CLI reports them.
+telemetry once that collector is live. The five `new_eval_*` codes classify
+`waza new eval` failures: an invalid name or template, a missing skill or
+invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that
+cannot be written. The thirteen `grade_*` codes classify `waza grade` input
+failures (the spec, task, mode, `--workspace`, results file and saved
+evidence) and failures of the evidence judge's own Copilot session. A judge
+failure that also involves cleanup, a policy denial, cancellation or a
+deadline stays unclassified. The eight `quality_*` codes classify `waza
+quality` failures: invalid flags, a missing or invalid SKILL.md, the judge's
+Copilot provider, start, authentication and session failures, and a judge
+answer that is empty or not valid JSON. A rubric validation issue prints a
+warning, the command still succeeds, and no code is recorded.
+The nine
+`adversarial_*` codes classify `waza adversarial` failures: an unknown pack,
+policy or engine, a missing or invalid `--spec`, a skill that cannot be found,
+an artifacts or output location that cannot be written, and Copilot provider,
+start, authentication and session-create failures during the run. An unsafe
+verdict is not an error and prints no line. Other taxonomy 1.3 codes are
+listed here once the CLI reports them.
+
+The seven project configuration codes report `.waza.yaml` load failures as
+setup problems and point to the [waza-yaml reference](/waza/reference/waza-yaml/).
+`results list` and `results compare` share `results_config_invalid`.
+`adversarial_config_invalid` still describes invalid command options, not the
+project file.

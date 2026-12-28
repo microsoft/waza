@@ -284,7 +284,8 @@ contract and the
 ## Quick Start
 
 `waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
-the command exits with code 2 before running the evaluation. See the
+the command reports a setup problem and exits with code 2 before running the
+evaluation. See the
 [project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
 to correct the reported problem.
 
@@ -667,8 +668,11 @@ but does not authenticate its assertion or change the execution outcome. See
 [portable external execution adapters](site/src/content/docs/guides/runner-adapters.mdx).
 
 **Release qualification (available in v0.42.0):** the manual `Release
-Qualification` workflow accepts only the exact current `main` commit and
-uploads evidence and an assurance package to that workflow run. It creates no
+Qualification` workflow accepts the exact current `main` commit or, after
+`main` moves on, the newest release-metadata commit while `main` still carries
+its version, dispatched from a pinned `release-candidate/vX.Y.Z` branch (see
+[candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)).
+It uploads evidence and an assurance package to that workflow run. It creates no
 version tag, GitHub Release, or public registry image. The tag release path
 reuses the same validation, binary/image build, attestations, offline
 verification, and evidence packaging before publication. Only the tag-release
@@ -2729,7 +2733,7 @@ config:
   trigger_skill_routing: true
 ```
 
-`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior.
+`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior. An agent-only target (an `.agent.md` with no `SKILL.md`) cannot be invoked through the skill tool, so routing is omitted with a warning.
 
 ### CSV Dataset Support
 

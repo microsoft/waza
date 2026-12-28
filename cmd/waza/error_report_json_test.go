@@ -24,7 +24,7 @@ func TestErrorReport_JSONPrintsOneObject(t *testing.T) {
 		fault string
 	}{
 		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, "waza"},
-		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, "waza"},
+		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, "user"},
 		"grade":    {[]string{"grade", "eval.yaml"}, "user"},
 		"new eval": {[]string{"new", "eval"}, "user"},
 	} {

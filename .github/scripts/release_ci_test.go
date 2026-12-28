@@ -1381,7 +1381,7 @@ func testQualifiedTagRelease(t *testing.T, source []byte, workflow releaseWorkfl
 		qualification.With["source_sha"] != "${{ github.sha }}" ||
 		qualification.With["version"] != "${{ needs.setup-version.outputs.version }}" ||
 		!reflect.DeepEqual(qualification.Permissions, map[string]string{
-			"contents": "read", "id-token": "write", "attestations": "write",
+			"contents": "read", "issues": "read", "id-token": "write", "attestations": "write",
 		}) {
 		t.Fatal("tag release must call exact-source qualification with least-privilege attestation permissions")
 	}
@@ -2080,7 +2080,7 @@ func validateQualifiedTagRelease(workflow releaseWorkflow) error {
 		qualification.With["source_sha"] != "${{ github.sha }}" ||
 		qualification.With["version"] != "${{ needs.setup-version.outputs.version }}" ||
 		!reflect.DeepEqual(qualification.Permissions, map[string]string{
-			"contents": "read", "id-token": "write", "attestations": "write",
+			"contents": "read", "issues": "read", "id-token": "write", "attestations": "write",
 		}) {
 		return fmt.Errorf("tag release must call exact-source qualification with only required attestation permissions")
 	}

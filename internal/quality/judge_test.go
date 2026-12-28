@@ -15,14 +15,19 @@ import (
 )
 
 type mockJudgeEngine struct {
-	output string
-	err    error
+	output      string
+	err         error
+	nilResponse bool
+	onExecute   func()
 }
 
 func (m *mockJudgeEngine) Initialize(context.Context) error { return nil }
 
 func (m *mockJudgeEngine) Execute(_ context.Context, _ *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
-	if m.err != nil {
+	if m.onExecute != nil {
+		m.onExecute()
+	}
+	if m.err != nil || m.nilResponse {
 		return nil, m.err
 	}
 	return &execution.ExecutionResponse{FinalOutput: m.output, Success: true}, nil
@@ -118,6 +123,33 @@ func TestJudge_InvalidJSON(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "parsing judge response")
+	require.ErrorIs(t, err, ErrJudgeResponseInvalid)
+}
+
+func TestJudge_EmptyResponseIsInvalid(t *testing.T) {
+	_, err := Judge(context.Background(), &mockJudgeEngine{nilResponse: true}, JudgeOptions{SkillPath: writeTestSkill(t)})
+	require.EqualError(t, err, "empty engine response from judge")
+	require.ErrorIs(t, err, ErrJudgeResponseInvalid)
+}
+
+// A missing or unparseable answer that arrives after cancellation is that
+// cancellation, never a bad judge response; a valid answer is still used.
+func TestJudge_InterruptedResponseIsNotInvalid(t *testing.T) {
+	for name, engine := range map[string]*mockJudgeEngine{
+		"empty":    {nilResponse: true},
+		"not json": {output: "not json at all"},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		engine.onExecute = cancel
+		_, err := Judge(ctx, engine, JudgeOptions{SkillPath: writeTestSkill(t)})
+		require.ErrorIs(t, err, context.Canceled, name)
+		require.NotErrorIs(t, err, ErrJudgeResponseInvalid, name)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	resp, err := Judge(ctx, &mockJudgeEngine{output: validJudgeJSON, onExecute: cancel}, JudgeOptions{SkillPath: writeTestSkill(t)})
+	require.NoError(t, err)
+	require.NotNil(t, resp)
 }
 
 func TestJudge_MissingSkill(t *testing.T) {
@@ -128,6 +160,8 @@ func TestJudge_MissingSkill(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "skill path does not exist")
+	require.ErrorIs(t, err, ErrSkillUnavailable)
+	require.NotErrorIs(t, err, ErrSkillInvalid)
 }
 
 func TestJudge_ValidationFailure(t *testing.T) {
@@ -144,6 +178,7 @@ func TestJudge_ValidationFailure(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "judge response validation")
+	require.ErrorIs(t, err, ErrJudgeResponseInvalid)
 	require.NotNil(t, resp) // partial response still returned
 }
 

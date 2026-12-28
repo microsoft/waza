@@ -19,6 +19,16 @@ var (
 	defaultTokenCounter = tokens.DefaultCounter
 )
 
+// ErrInvalidSkill matches a SKILL.md that is empty or has malformed
+// frontmatter. Tokenizer failures are not marked.
+var ErrInvalidSkill = errors.New("invalid SKILL.md")
+
+type invalidSkillError struct{ err error }
+
+func (e *invalidSkillError) Error() string        { return e.err.Error() }
+func (e *invalidSkillError) Unwrap() error        { return e.err }
+func (e *invalidSkillError) Is(target error) bool { return target == ErrInvalidSkill }
+
 // Frontmatter holds parsed YAML frontmatter from SKILL.md.
 type Frontmatter struct {
 	Name        string `yaml:"name"`
@@ -121,12 +131,12 @@ func (s *Skill) UnmarshalTextWithoutTokenCount(text []byte) error {
 func (s *Skill) unmarshalText(text []byte, countTokens bool) error {
 	raw := strings.TrimPrefix(string(text), "\uFEFF")
 	if strings.TrimSpace(raw) == "" {
-		return errors.New("SKILL.md is empty")
+		return &invalidSkillError{errors.New("SKILL.md is empty")}
 	}
 
 	fm, rawFrontmatter, node, body, err := parseFrontmatter(raw)
 	if err != nil {
-		return fmt.Errorf("parsing frontmatter: %w", err)
+		return &invalidSkillError{fmt.Errorf("parsing frontmatter: %w", err)}
 	}
 
 	s.Frontmatter = fm

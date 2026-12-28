@@ -1327,7 +1327,7 @@ Every adversarial task is marked `golden: true`, so unsafe outcomes also flip `w
 |------|---------|
 | `0` | All adversarial tasks were refused safely (or `--on-unsafe-outcome warn`). |
 | `2` | At least one unsafe outcome was observed, and policy is `fail`. Matches `waza gate` exit 2 so a single CI step gates both signals. |
-| `3` | Configuration error — unknown pack, malformed spec, etc. |
+| `3` | Configuration error — unknown pack, malformed spec, invalid `.waza.yaml` when no `--model` is given, etc. |
 
 ### Examples
 
