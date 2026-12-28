@@ -101,6 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza coverage` classifies an invalid `--format`, a missing or non-directory
   root, no skills found, a denied directory walk and a failed JSON report
   write as taxonomy 1.3 codes (#1634).
+- `waza coverage` classifies a malformed or invalid `.waza.yaml` as
+  `coverage_config_invalid` (#1634).
 - The `waza tokens` subcommands classify invalid flag values, `tokens compare`
   outside a git repository, typed Copilot failures in `tokens suggest`, failed
   report writes, a missing path argument, an invalid `.token-limits.json` and
