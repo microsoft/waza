@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/clierrors"
-	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -240,19 +237,7 @@ func checkJSON(results []checkResult) (string, error) {
 
 // computeCheckResults runs the token limits checker and returns sorted results.
 func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) ([]checkResult, error) {
-	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
-	if err != nil {
-		return nil, err
-	}
-	if usedLegacy {
-		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
-	}
-	checker := &checks.TokenLimitsChecker{
-		Config:             cfg,
-		Paths:              paths,
-		WorkspaceRelPrefix: workspaceRelPrefix,
-	}
-	limitsData, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	limitsData, err := skillLimits(rootDir, paths, workspaceRelPrefix, errW)
 	if err != nil {
 		return nil, err
 	}

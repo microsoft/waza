@@ -17,7 +17,6 @@ import (
 
 	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/execution"
-	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/spinner"
 	"github.com/microsoft/waza/internal/tokens"
 	"github.com/microsoft/waza/internal/workspace"
@@ -201,19 +200,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 // collectFileAnalyses discovers and analyzes files in rootDir.
 // When engine is non-nil, Copilot-based analysis is used; otherwise heuristic analysis.
 func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter, engine execution.AgentEngine, cmd *cobra.Command, workspaceRelPrefix string) ([]fileAnalysis, error) {
-	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
-	if err != nil {
-		return nil, err
-	}
-	if usedLegacy {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
-	}
-	checker := &checks.TokenLimitsChecker{
-		Config:             cfg,
-		Paths:              paths,
-		WorkspaceRelPrefix: workspaceRelPrefix,
-	}
-	limitsData, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	limitsData, err := skillLimits(rootDir, paths, workspaceRelPrefix, cmd.ErrOrStderr())
 	if err != nil {
 		return nil, err
 	}

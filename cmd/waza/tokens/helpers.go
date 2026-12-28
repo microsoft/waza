@@ -3,6 +3,7 @@ package tokens
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/workspace"
 )
 
@@ -175,6 +177,24 @@ func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLeg
 
 	// Neither source has limits — Check() will apply built-in defaults.
 	return checks.TokenLimitsConfig{}, false, nil
+}
+
+// skillLimits resolves the token limits for rootDir and checks its files,
+// warning on errW when the deprecated .token-limits.json supplies the limits.
+func skillLimits(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) (*checks.TokenLimitsData, error) {
+	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if usedLegacy {
+		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
+	}
+	checker := &checks.TokenLimitsChecker{
+		Config:             cfg,
+		Paths:              paths,
+		WorkspaceRelPrefix: workspaceRelPrefix,
+	}
+	return checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
 }
 
 // hasConfiguredTokenLimits reports whether the user declared a token limits

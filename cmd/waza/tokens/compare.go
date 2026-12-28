@@ -291,16 +291,20 @@ func skillRootsForRef(rootDir, ref string) ([]string, error) {
 		return roots, nil
 	}
 
-	raw, err := git.GetFileFromRef(rootDir, ".waza.yaml", ref)
-	if err != nil {
-		return roots, nil
+	if raw, err := git.GetFileFromRef(rootDir, ".waza.yaml", ref); err == nil {
+		addRoot(refSkillsRoot(raw))
 	}
+	return roots, nil
+}
+
+// refSkillsRoot returns paths.skills from a ref's .waza.yaml, decoding only
+// that field when the strict decode fails, or "" when neither decode works.
+func refSkillsRoot(raw string) string {
 	var cfg projectconfig.ProjectConfig
 	decoder := yaml.NewDecoder(strings.NewReader(raw))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err == nil {
-		addRoot(cfg.Paths.Skills)
-		return roots, nil
+		return cfg.Paths.Skills
 	}
 
 	// Fallback: decode only the paths.skills field without strict KnownFields
@@ -312,9 +316,9 @@ func skillRootsForRef(rootDir, ref string) ([]string, error) {
 	var minimal minimalConfig
 	fallbackDecoder := yaml.NewDecoder(strings.NewReader(raw))
 	if err := fallbackDecoder.Decode(&minimal); err == nil {
-		addRoot(minimal.Paths.Skills)
+		return minimal.Paths.Skills
 	}
-	return roots, nil
+	return ""
 }
 
 // filterSkillFiles returns only SKILL.md files under the given roots.
@@ -665,9 +669,8 @@ func loadCompareLimitsConfig(rootDir string) (checks.TokenLimitsConfig, error) {
 			Overrides: overrides,
 		}, nil
 	}
-	cfg, err := checks.LoadLimitsConfig(rootDir)
-	if err != nil {
-		return checks.DefaultLimits, nil
+	if cfg, err := checks.LoadLimitsConfig(rootDir); err == nil {
+		return cfg, nil
 	}
-	return cfg, nil
+	return checks.DefaultLimits, nil
 }
