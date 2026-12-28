@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -105,6 +107,11 @@ func TestLoadCSV_UTF8BOM(t *testing.T) {
 	require.Len(t, ranged, 1)
 	assert.Equal(t, "2", ranged[0]["id"])
 	assert.Equal(t, "db-migration", ranged[0]["name"])
+
+	tasks, err := LoadTasks(&models.EvalSpec{TasksFrom: "data.csv"}, dir, time.Unix(0, 0))
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	assert.Equal(t, "1", tasks[0].TestID)
 }
 
 func TestLoadCSV_MissingFile(t *testing.T) {
