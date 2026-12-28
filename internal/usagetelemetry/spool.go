@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/microsoft/waza/internal/randname"
 )
 
 const (
@@ -188,12 +192,9 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	if err != nil {
 		return err
 	}
-	// A fixed staging name, created exclusively under the settings lock, lets
-	// disable and reset remove a copy left by a process that exited mid-write.
-	name := path + ".tmp"
-	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
+	// Each writer stages under its own name, so its cleanup can never remove a
+	// successor's file; disable and reset remove every staged copy.
+	name := path + stagingInfix + randname.Text()
 	tmp, err := createSpoolFile(name)
 	if err != nil {
 		return err
@@ -211,9 +212,23 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	return nil
 }
 
+// stagingInfix precedes the random suffix of a spool staging file.
+const stagingInfix = ".tmp-"
+
 func removeSpool(settings string) error {
-	var errs []error
-	for _, name := range []string{spoolPath(settings), spoolPath(settings) + ".tmp"} {
+	spool := spoolPath(settings)
+	names := []string{spool}
+	entries, err := os.ReadDir(filepath.Dir(spool))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	errs := []error{err}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(spool)+stagingInfix) {
+			names = append(names, filepath.Join(filepath.Dir(spool), entry.Name()))
+		}
+	}
+	for _, name := range names {
 		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
