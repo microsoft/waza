@@ -185,8 +185,7 @@ func resolveLimitsConfig(skillDir string) (cfg checks.TokenLimitsConfig, usedLeg
 // warning on errW when the deprecated .token-limits.json supplies the limits.
 func skillLimits(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) (*checks.TokenLimitsData, error) {
 	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
-	// Only a .waza.yaml load fails here, already coded tokens_config_invalid;
-	// .token-limits.json is parsed by checker.Limits below and wrapped there.
+	// Only a .waza.yaml load fails here (tokens_config_invalid); checker.Limits parses and wraps .token-limits.json.
 	if err != nil {
 		return nil, err
 	}
