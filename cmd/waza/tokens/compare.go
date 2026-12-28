@@ -16,6 +16,7 @@ import (
 	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/tokens"
+	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -123,7 +124,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		return invalidOptions(errors.New("threshold must be >= 0"))
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting current directory: %w", err)
 	}

@@ -51,7 +51,7 @@ const sectionWarningMinimum = 3
 // profileWorkspace returns the working directory and its token warning
 // threshold, which falls back to 2500 when .waza.yaml does not set it.
 func profileWorkspace() (string, int, error) {
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return "", 0, fmt.Errorf("getting current directory: %w", err)
 	}

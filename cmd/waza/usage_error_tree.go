@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // codedError marks a failure that its producer proved to be one typed cause.
@@ -72,6 +73,22 @@ func classifyErrorTree(err error, node errorNodeClassifier) usagetelemetry.Error
 		}
 	}
 	return usagetelemetry.NoErrorCode
+}
+
+// workspaceNodeCode admits a workspace sentinel only by the node's own Is
+// method, through a per-command table; other sentinels stay unclassified.
+func workspaceNodeCode(err error, codes map[error]usagetelemetry.ErrorCode) (usagetelemetry.ErrorCode, bool) {
+	marker, ok := err.(interface{ Is(error) bool })
+	if !ok {
+		return usagetelemetry.NoErrorCode, false
+	}
+	for _, sentinel := range []error{workspace.ErrSkillNotFound, workspace.ErrCwdUnavailable} {
+		if marker.Is(sentinel) {
+			code, admitted := codes[sentinel]
+			return code, admitted
+		}
+	}
+	return usagetelemetry.NoErrorCode, false
 }
 
 // copilotFailureNode admits a typed Copilot failure through a per-command

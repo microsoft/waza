@@ -108,6 +108,8 @@ repository, and are never sent as telemetry fields.
 | `check_skill_invalid` | user | Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter. |
 | `check_input_unreadable` | user | Check the read permissions of SKILL.md and its eval files. |
 | `check_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `check_skill_not_found` | user | Pass a directory that contains SKILL.md, or a skill name listed by `waza check` with no argument. |
+| `check_cwd_unavailable` | user | Run waza from an existing directory you can read. |
 | `spec_invalid_options` | user | Use `--format human`, `json` or `github-actions`, and a `--threshold` of at least 1. |
 | `spec_judge_model_missing` | user | Pass `--judge-model`, or set `config.judge_model` or `config.model` in eval.yaml. |
 | `spec_skill_not_found` | user | Pass a SKILL.md file or a skill directory, or run from a skill directory. |
@@ -123,12 +125,14 @@ repository, and are never sent as telemetry fields.
 | `spec_tasks_missing` | user | Check the `tasks` globs in eval.yaml, which resolve relative to that file. |
 | `spec_task_invalid` | user | Fix the YAML of the task file named in the error. |
 | `spec_dataset_invalid` | user | Check the CSV `tasks_from` path and `range` in eval.yaml. |
+| `spec_cwd_unavailable` | user | Run waza from an existing directory you can read. |
 | `spec_input_unreadable` | user | Check the read permissions of SKILL.md, eval.yaml and the task files. |
 | `coverage_invalid_options` | user | Use `--format text`, `markdown` or `json`. |
 | `coverage_root_invalid` | user | Pass a directory path, or run from the project root. |
 | `coverage_no_skills` | user | Run from the project root, or pass `--path` with the directory that holds your skills. |
 | `coverage_input_unreadable` | user | Check the read permissions of the skill and eval directories. |
 | `coverage_output_write_failed` | user | Check that the output pipe or redirect target is still open and writable. |
+| `coverage_cwd_unavailable` | user | Run waza from an existing directory you can read. |
 | `tokens_invalid_options` | user | Run the tokens command with `--help` to see the accepted flag values. |
 | `tokens_compare_not_git` | user | Run inside a git repository, or use `waza tokens count` instead. |
 | `tokens_copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
@@ -139,6 +143,8 @@ repository, and are never sent as telemetry fields.
 | `tokens_config_invalid` | user | Fix the `.waza.yaml` errors shown above. |
 | `tokens_path_not_found` | user | Check the path, which resolves relative to the current directory. |
 | `tokens_limits_config_invalid` | user | Fix the token limits in `.waza.yaml`, or migrate `.token-limits.json` into it. |
+| `tokens_skill_not_found` | user | Pass a skill name from this workspace, or a path. |
+| `tokens_cwd_unavailable` | user | Run waza from an existing directory you can read. |
 | `tokens_input_unreadable` | user | Check the read permissions of the skill files. |
 | `adversarial_config_invalid` | user | Pick packs from `--list-packs`, set `--on-unsafe-outcome` to fail or warn, and use the mock or copilot-sdk engine. |
 | `adversarial_copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |

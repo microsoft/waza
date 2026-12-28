@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // Sentinels mark waza coverage failures without changing their text.
@@ -78,5 +79,7 @@ func coverageErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 	case *coverageOutputError:
 		return usagetelemetry.ErrorCoverageOutputWriteFailed, true
 	}
-	return usagetelemetry.NoErrorCode, false
+	return workspaceNodeCode(err, map[error]usagetelemetry.ErrorCode{
+		workspace.ErrCwdUnavailable: usagetelemetry.ErrorCoverageCwdUnavailable,
+	})
 }

@@ -241,7 +241,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	// Fallback: current directory
 	skillDir := "."
 	if !filepath.IsAbs(skillDir) {
-		wd, err := os.Getwd()
+		wd, err := workspace.Getwd()
 		if err != nil {
 			return fmt.Errorf("getting working directory: %w", err)
 		}
@@ -259,7 +259,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 func runCheckPath(cmd *cobra.Command, format string, strict bool, skillDir string) error {
 	if !filepath.IsAbs(skillDir) {
-		wd, err := os.Getwd()
+		wd, err := workspace.Getwd()
 		if err != nil {
 			return fmt.Errorf("getting working directory: %w", err)
 		}
@@ -438,7 +438,7 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 	skillPath := filepath.Join(skillDir, "SKILL.md")
 	data, err := os.ReadFile(skillPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
+		return nil, &checkSkillMissingError{dir: skillDir}
 	}
 	if err != nil {
 		return nil, checkInputError(fmt.Errorf("reading SKILL.md: %w", err))
