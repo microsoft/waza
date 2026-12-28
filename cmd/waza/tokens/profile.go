@@ -165,7 +165,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	// If the first arg looks like a skill name, resolve via workspace,
 	// falling back to a path when no such skill exists but the path does.
 	if len(args) > 0 && !workspace.LooksLikePath(args[0]) {
-		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0])
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], ConfigDetectOptions()...)
 		if resolveErr != nil {
 			return resolveErr
 		}

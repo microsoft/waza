@@ -187,3 +187,17 @@ func TestWorkspace_SuggestSkillNameTakesPrecedenceOverPath(t *testing.T) {
 
 	assert.Equal(t, []string{"SKILL.md"}, suggestedFiles(t, "docs"))
 }
+
+func TestWorkspace_SuggestConfiguredSkillTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	writeWazaYaml(t, dir, "paths:\n  skills: \"my-skills/\"\n")
+	skillDir := filepath.Join(dir, "my-skills", "docs")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	content := "---\nname: docs\ndescription: \"emoji heavy\"\n---\n" + emojiMarkdown
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "docs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docs", "guide.md"), []byte(emojiMarkdown), 0o644))
+	t.Chdir(dir)
+
+	assert.Equal(t, []string{"SKILL.md"}, suggestedFiles(t, "docs"))
+}

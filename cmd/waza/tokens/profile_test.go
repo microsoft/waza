@@ -266,6 +266,24 @@ func TestProfile_SkillNameTakesPrecedenceOverPath(t *testing.T) {
 	require.Equal(t, "SKILL.md", result.Path)
 }
 
+func TestProfile_ConfiguredSkillTakesPrecedenceOverPath(t *testing.T) {
+	dir := t.TempDir()
+	writeWazaYaml(t, dir, "paths:\n  skills: \"my-skills/\"\n")
+	writeSkill(t, filepath.Join(dir, "my-skills", "docs"), "docs")
+	writeSkill(t, filepath.Join(dir, "docs", "other"), "other")
+	t.Chdir(dir)
+
+	out := new(bytes.Buffer)
+	cmd := newProfileCmd()
+	cmd.SetOut(out)
+	cmd.SetArgs([]string{"--format", "json", "docs"})
+	require.NoError(t, cmd.Execute())
+
+	var result SkillProfile
+	require.NoError(t, json.Unmarshal(out.Bytes(), &result))
+	require.Equal(t, "SKILL.md", result.Path)
+}
+
 func TestProfile_BareNameWithoutSkillOrPathReportsSkillNotFound(t *testing.T) {
 	t.Chdir(t.TempDir())
 
