@@ -19,6 +19,7 @@ const (
 	checkSkillNotFoundHint  = "Pass a directory that contains SKILL.md, or a skill name listed by `waza check` with no argument."
 	tokensSkillNotFoundHint = "Pass a skill name from this workspace, or a path."
 	cwdUnavailableHint      = "Run waza from an existing directory you can read."
+	runSkillNotFoundHint    = "Check the skill name, or pass the path to its eval spec."
 )
 
 func requireWorkspaceCode(t *testing.T, command string, err error, code usagetelemetry.ErrorCode, hint string) {
@@ -45,10 +46,11 @@ func TestWorkspaceSentinelsAreCodedPerCommand(t *testing.T) {
 		}
 	}
 
-	for _, command := range []string{"spec verify", "coverage", "tokens compare", "run"} {
+	requireWorkspaceCode(t, "run", skill, usagetelemetry.ErrorRunSkillNotFound, runSkillNotFoundHint)
+	requireWorkspaceCode(t, "run", cwd, usagetelemetry.ErrorRunCwdUnavailable, cwdUnavailableHint)
+	for _, command := range []string{"spec verify", "coverage", "tokens compare"} {
 		assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode(command, skill, true), "%s admits no workspace skill code", command)
 	}
-	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("run", cwd, true), "run is mapped separately")
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", errors.Join(skill, errors.New("other")), true))
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", errors.New(skill.Error()), true), "text is never read")
 }
@@ -82,6 +84,23 @@ func TestCheckMissingSkillIsCoded(t *testing.T) {
 	requireWorkspaceCode(t, "check", err, usagetelemetry.ErrorCheckSkillNotFound, checkSkillNotFoundHint)
 }
 
+func TestRunMissingSkillIsCoded(t *testing.T) {
+	isolateUsageTelemetry(t)
+	t.Chdir(t.TempDir())
+	got := invokeCLI(t, "--no-update-check", "run", "bogus")
+	assert.Equal(t, ExitError, got.code)
+	assert.Contains(t, got.stderr, "no workspace detected and \"bogus\" is not a file path")
+	assert.Contains(t, got.stderr, faultLine(usagetelemetry.ErrorRunSkillNotFound))
+
+	root := t.TempDir()
+	writeCheckSkill(t, filepath.Join(root, "skills", "alpha"), "---\nname: alpha\ndescription: \"A test skill description.\"\n---\n# Body\n")
+	t.Chdir(root)
+	got = invokeCLI(t, "--no-update-check", "run", "bogus")
+	assert.Equal(t, ExitError, got.code)
+	assert.Contains(t, got.stderr, "skill \"bogus\" not found in workspace")
+	assert.Contains(t, got.stderr, faultLine(usagetelemetry.ErrorRunSkillNotFound))
+}
+
 func TestTokensMissingSkillIsCoded(t *testing.T) {
 	root := t.TempDir()
 	writeCheckSkill(t, filepath.Join(root, "skills", "alpha"), "---\nname: alpha\ndescription: \"A test skill description.\"\n---\n# Body\n")
@@ -97,6 +116,7 @@ func TestRemovedWorkingDirectoryIsCoded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot remove the current directory")
 	}
+	isolateUsageTelemetry(t)
 	dir := t.TempDir()
 	t.Chdir(dir)
 	require.NoError(t, os.Remove(dir))
@@ -107,5 +127,10 @@ func TestRemovedWorkingDirectoryIsCoded(t *testing.T) {
 		err = runCheckForTest(t, args...)
 		require.ErrorIs(t, err, workspace.ErrCwdUnavailable, "check %v", args)
 		requireWorkspaceCode(t, "check", err, usagetelemetry.ErrorCheckCwdUnavailable, cwdUnavailableHint)
+	}
+	for _, args := range [][]string{{"run"}, {"run", "bogus"}} {
+		got := invokeCLI(t, append([]string{"--no-update-check"}, args...)...)
+		assert.Equal(t, ExitError, got.code, args)
+		assert.Contains(t, got.stderr, faultLine(usagetelemetry.ErrorRunCwdUnavailable), args)
 	}
 }
