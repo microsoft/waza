@@ -18,7 +18,10 @@ func TestSpoolIsOwnerOnlyOnWindows(t *testing.T) {
 	require.NoError(t, err)
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	require.NoError(t, err)
-	assert.Equal(t, "D:P(A;;FA;;;"+user.User.Sid.String()+")", sd.String())
+	// Render the expectation through the same API so well-known SIDs use their aliases.
+	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
+	require.NoError(t, err)
+	assert.Equal(t, want.String(), sd.String())
 }
 
 func TestClaimKeepsNothingWhenSpoolRemovalFails(t *testing.T) {
