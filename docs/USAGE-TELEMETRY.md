@@ -70,9 +70,9 @@ themselves collected.
 | Command | Effect |
 |---------|--------|
 | `waza telemetry status` | Show whether collection is active, why, the persistent setting, and whether an installation ID exists |
-| `waza telemetry disable` | Persistently disable collection, delete the installation ID, and discard pending events |
+| `waza telemetry disable` | Persistently disable collection, delete the installation ID, and discard pending and spooled events |
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
-| `waza telemetry reset-id` | Delete the installation ID |
+| `waza telemetry reset-id` | Delete the installation ID and any spooled events |
 
 Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across Waza processes with a short-lived `telemetry.json.lock` file. On Windows, the lock remains busy while its deletion is pending; actual permission errors are reported without waiting for the lock. Before each request, including retries, running Waza processes check the settings and local revocation records. `disable` and `reset-id` write the revocation time and, when an ID exists, its SHA-256 fingerprint before replacing the settings. If an open file blocks replacement on Windows, pending events are dropped and a new Waza process cannot reuse that ID. If the settings or fingerprint cannot be fully updated, telemetry stays off and `waza telemetry status` reports the incomplete command until it is retried successfully. Retry the command after the file is released. Requests already in flight cannot be recalled.
 
@@ -401,10 +401,21 @@ apply the labels also need code-owner review.
 
 ## Delivery
 
-Events are kept in memory only, capped per process, and sent best-effort over
+Events are kept in memory, capped per process, and sent best-effort over
 HTTPS periodically while running and when the process exits. Delivery is bounded by a short shutdown deadline
-of about one second, with one retry. Slow, failing, or offline collectors drop
-events silently. Telemetry never changes results, output, exit status, or
+of about one second, with one retry. Events still queued, in flight, or awaiting
+a retry when that deadline expires are written to a spool file,
+`telemetry.json.spool`, beside the settings, with user-only permissions. The
+spool holds at most 32 already-validated event bodies, drops the oldest first,
+and discards entries older than seven days. The next Waza process that may
+collect sends the spooled bodies, byte for byte, before its own events, then
+deletes the file; the collector deduplicates the repeated `event_id`. Replay
+never creates an installation ID, and the spool is deleted silently without
+replay when it is corrupt, collection is disabled, or its installation ID was
+reset, revoked, or no longer matches. `waza telemetry disable` and
+`waza telemetry reset-id` delete it immediately; process-level opt-outs leave
+it unsent until it expires. CI runs never spool. Otherwise, slow, failing, or
+offline collectors drop events silently. Telemetry never changes results, output, exit status, or
 diagnostic tracing.
 
 Known limitation: a CI system that Waza does not detect is treated as a

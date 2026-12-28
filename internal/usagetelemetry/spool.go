@@ -42,17 +42,67 @@ func (s *eventSpool) trim(now time.Time) {
 		if !event.At.Before(cutoff) && !event.At.After(now) && len(event.Body) <= MaxEventBytes {
 			kept = append(kept, event)
 		}
-		slices.SortStableFunc(kept, func(a, b spoolEvent) int { return a.At.Compare(b.At) })
 	}
+	slices.SortStableFunc(kept, func(a, b spoolEvent) int { return a.At.Compare(b.At) })
 	s.Events = kept[max(0, len(kept)-maxQueuedEvents):]
+}
+
+// replayable keeps the capped, schema-valid events that belong to id.
+func (s eventSpool) replayable(id string, now time.Time) []spoolEvent {
+	if s.InstallationID != id {
+		return nil
+	}
+	s.trim(now)
+	kept := s.Events[:0]
+	for _, event := range s.Events {
+		var fields struct {
+			InstallationID string `json:"installation_id"`
+		}
+		if ValidateEvent(event.Body) == nil && json.Unmarshal(event.Body, &fields) == nil && fields.InstallationID == id {
+			kept = append(kept, event)
+		}
+	}
+	return kept
+}
+
+// claimSpool moves replayable events into the worker, ahead of new events,
+// and deletes the spool. It never mints an installation ID; anything not
+// permitted for the current ID, including a corrupt spool, is removed silently.
+func (c *client) claimSpool() {
+	if c.policy.CI {
+		return
+	}
+	if _, err := os.Lstat(spoolPath(c.policy.settingsPath)); err != nil {
+		return
+	}
+	var id string
+	var claimed []spoolEvent
+	_ = withSettingsLock(c.policy.settingsPath, func() error {
+		s, err := LoadSettings(c.policy.settingsPath)
+		if err == nil && s.InstallationID != "" && permitted(c.policy, s.InstallationID, c.permissionAt) {
+			id = s.InstallationID
+			claimed = loadSpool(spoolPath(c.policy.settingsPath)).replayable(id, time.Now())
+		}
+		return removeSpool(c.policy.settingsPath)
+	})
+	if len(claimed) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.idReady && c.installID != id {
+		return
+	}
+	c.installID, c.idReady = id, true
+	c.replay = append(claimed, c.replay...)
 }
 
 func (c *client) savePending(deadline time.Time) {
 	c.mu.Lock()
-	pending := append([]spoolEvent(nil), c.retry...)
+	pending := append(append([]spoolEvent(nil), c.replay...), c.retry...)
 	now := time.Now()
 	if c.inFlight != nil {
-		pending = append(pending, spoolEvent{At: now, Body: c.inFlight})
+		pending = append(pending, spoolEvent{At: c.inFlightAt, Body: c.inFlight})
 	}
 	for _, body := range c.queue {
 		pending = append(pending, spoolEvent{At: now, Body: body})
