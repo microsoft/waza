@@ -374,8 +374,13 @@ available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping th
 author's and the reviewer's families, receives the findings plus the same
 bound diff (which holds every cited file's changed functions) and answers
 `confirmed` or `refuted` for each one. Its runtime model must equal the
-requested model; unavailable and unconfirmed confirmers are recorded and the
-next is tried, and a malformed answer fails the job. verdict.json then keeps
+requested model. Unavailable and unconfirmed confirmers are recorded, and the next
+one is tried. A reply that is not the contracted JSON object, including prose or
+fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+candidates fall back the same way. If no candidate replies validly, the job fails
+with an explicit error and writes no verdict. Each invalid reply logs one
+fixed-format reason to stderr, and the reply text itself is never logged.
+verdict.json then keeps
 `findings`, each with a `disposition`, and a `confirmer` chain recording the
 second model. The verdict is `pass` only when every finding is `refuted`; the
 publisher reports those findings as advisory in the check output. Any
