@@ -69,7 +69,7 @@ func (c *TokenLimitsChecker) Check(sk skill.Skill) (*CheckResult, error) {
 	for _, f := range files {
 		content, err := os.ReadFile(f)
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", f, err)
+			return nil, &TokenLimitsFileError{Err: fmt.Errorf("reading %s: %w", f, err)}
 		}
 		rel, err := filepath.Rel(skillDir, f)
 		if err != nil {
@@ -108,6 +108,16 @@ func (c *TokenLimitsChecker) Check(sk skill.Skill) (*CheckResult, error) {
 	}, nil
 }
 
+// TokenLimitsFileError marks a failure on one checked file: its stat when
+// Stat is set, otherwise its read.
+type TokenLimitsFileError struct {
+	Err  error
+	Stat bool
+}
+
+func (e *TokenLimitsFileError) Error() string { return e.Err.Error() }
+func (e *TokenLimitsFileError) Unwrap() error { return e.Err }
+
 // Limits is a convenience wrapper that returns the typed data directly.
 func (c *TokenLimitsChecker) Limits(sk skill.Skill) (*TokenLimitsData, error) {
 	result, err := c.Check(sk)
@@ -142,7 +152,7 @@ func (c *TokenLimitsChecker) findFiles(rootDir string) ([]string, error) {
 
 		info, err := os.Stat(p)
 		if err != nil {
-			return nil, fmt.Errorf("stat %q: %w", p, err)
+			return nil, &TokenLimitsFileError{Err: fmt.Errorf("stat %q: %w", p, err), Stat: true}
 		}
 
 		if !info.IsDir() {
