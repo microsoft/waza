@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -84,9 +83,9 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, opts, err := tokensWorkspace()
 	if err != nil {
-		return fmt.Errorf("getting current directory: %w", err)
+		return err
 	}
 	workspaceRoot := rootDir
 
@@ -98,7 +97,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	} else if len(args) > 0 {
 		// Skill name — resolve via workspace with config options, falling back
 		// to a path when no such skill exists but the path does
-		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], ConfigDetectOptions()...)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], opts...)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -109,7 +108,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		}
 	} else {
 		// No args: workspace-aware mode
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr == nil {
 			switch ctx.Type {
 			case workspace.ContextMultiSkill:
@@ -241,7 +240,10 @@ func checkJSON(results []checkResult) (string, error) {
 
 // computeCheckResults runs the token limits checker and returns sorted results.
 func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) ([]checkResult, error) {
-	cfg, usedLegacy := resolveLimitsConfig(rootDir)
+	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
+	if err != nil {
+		return nil, err
+	}
 	if usedLegacy {
 		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
 	}

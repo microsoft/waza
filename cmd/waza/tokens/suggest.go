@@ -109,9 +109,9 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		return invalidOptions(errors.New("--model is valid only with --copilot"))
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, opts, err := tokensWorkspace()
 	if err != nil {
-		return fmt.Errorf("getting current directory: %w", err)
+		return err
 	}
 
 	var filePaths []string
@@ -122,7 +122,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		filePaths = args
 	} else if len(args) > 0 {
 		// Skill name — resolve via workspace with config options
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr != nil {
 			return fmt.Errorf("detecting workspace: %w", ctxErr)
 		}
@@ -133,7 +133,7 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		rootDir = si.Dir
 	} else {
 		// No args: workspace-aware mode
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr == nil {
 			switch ctx.Type {
 			case workspace.ContextMultiSkill:
@@ -201,7 +201,10 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 // collectFileAnalyses discovers and analyzes files in rootDir.
 // When engine is non-nil, Copilot-based analysis is used; otherwise heuristic analysis.
 func collectFileAnalyses(rootDir string, paths []string, counter tokens.Counter, engine execution.AgentEngine, cmd *cobra.Command, workspaceRelPrefix string) ([]fileAnalysis, error) {
-	cfg, usedLegacy := resolveLimitsConfig(rootDir)
+	cfg, usedLegacy, err := resolveLimitsConfig(rootDir)
+	if err != nil {
+		return nil, err
+	}
 	if usedLegacy {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
 	}

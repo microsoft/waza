@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -24,7 +25,7 @@ func requireTokensCode(t *testing.T, command string, err error, code usageteleme
 	require.True(t, ok)
 	assert.Equal(t, usagetelemetry.FaultUser, spec.Fault)
 	assert.Equal(t, hint, spec.Hint)
-	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("check", err, true), "codes are per command")
+	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("serve", err, true), "codes are per command")
 }
 
 func runTokensForTest(t *testing.T, out *bytes.Buffer, args ...string) error {
@@ -201,6 +202,40 @@ func TestTokensCheckBatchHeaderWriteFailureIsCoded(t *testing.T) {
 			assert.Equal(t, 1, calls, "the failed header stops the report")
 			requireTokensCode(t, "tokens check", err, usagetelemetry.ErrorTokensOutputWriteFailed,
 				"Check that the output pipe or redirect target is still open and writable.")
+		})
+	}
+}
+
+// A malformed .waza.yaml stops each subcommand that reads it as
+// tokens_config_invalid, emitted as runtime_error because RunE loads it (#1696).
+func TestTokensMalformedProjectConfigIsCoded(t *testing.T) {
+	isolateUsageTelemetry(t)
+	collector := newUsageCollector(t)
+	dir := t.TempDir()
+	writeCheckSkill(t, dir, "---\nname: alpha\ndescription: d\n---\n# Body\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("paths:\n  unknown: x\n"), 0o644))
+	require.NoError(t, exec.Command("git", "init", "-q", dir).Run())
+	t.Chdir(dir)
+	for _, args := range [][]string{{"check"}, {"check", "alpha"}, {"profile"}, {"suggest"}, {"compare", "--strict"}} {
+		err := runTokensForTest(t, nil, args...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), `.waza.yaml line 2: unknown key "unknown"`)
+		requireTokensCode(t, "tokens "+args[0], err, usagetelemetry.ErrorTokensConfigInvalid, "Fix the `.waza.yaml` errors shown above.")
+	}
+	require.NoError(t, runTokensForTest(t, nil, "count", "SKILL.md"), "count does not read .waza.yaml")
+	require.NoError(t, runTokensForTest(t, nil, "compare"), "compare reads .waza.yaml only for limits or working-tree skill roots")
+
+	defer usagetelemetry.OverrideActivationForTesting(collector.server.URL, collector.server.Client(), true, false)()
+	defer usagetelemetry.OverrideErrorTaxonomy13ForTesting(true)()
+	for _, args := range [][]string{{"check"}, {"profile"}, {"suggest"}, {"compare", "--skills"}} {
+		t.Run(args[0], func(t *testing.T) {
+			got := invokeCLI(t, append([]string{"--no-update-check", "tokens"}, args...)...)
+			assert.Equal(t, ExitError, got.code)
+			command := commandCompletedEvent(t, collector.take())
+			assert.Equal(t, "tokens "+args[0], command["command"])
+			assert.Equal(t, "runtime_error", command["outcome"])
+			assert.Equal(t, "tokens_config_invalid", command["error_code"])
+			assert.Equal(t, "input", command["error_stage"])
 		})
 	}
 }
