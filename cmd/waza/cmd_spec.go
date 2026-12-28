@@ -167,7 +167,7 @@ func resolveSpecSkillPath(input string) (string, error) {
 	if strings.TrimSpace(input) == "" {
 		input = "."
 	}
-	path, err := filepath.Abs(input)
+	path, err := workspace.Abs(input)
 	if err != nil {
 		return "", fmt.Errorf("resolving skill path: %w", err)
 	}
@@ -220,7 +220,7 @@ func resolveSingleDiscoveredSkill(root string) (string, error) {
 
 func resolveSpecEvalPath(input, skillPath string) (string, error) {
 	if strings.TrimSpace(input) != "" {
-		path, err := filepath.Abs(input)
+		path, err := workspace.Abs(input)
 		if err != nil {
 			return "", fmt.Errorf("resolving eval path: %w", err)
 		}

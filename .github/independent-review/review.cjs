@@ -19,7 +19,18 @@ function finalMessage(messages) {
     message.apiCallId === last.apiCallId && message.requestId === last.requestId && message.chunkIndex === index &&
     message.chunkCount === messages.length && message.phase === (message === last ? 'final_answer' : 'commentary')) ? last : undefined;
 }
-function outcome(run, requested, authorFamilies, exact = false) {
+const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const reviewContract = result => plainObject(result) && (['pass', 'incomplete'].includes(result.verdict) ?
+  result.findings === undefined : result.verdict === 'findings' && validFindings(result.findings));
+const confirmContract = count => result => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
+  Array.isArray(result.dispositions) && result.dispositions.length === count &&
+  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item));
+// Reply text may carry injected workflow commands, so only fixed reasons and validated model names reach the log.
+function invalid(kind, requested, model, reason) {
+  process.stderr.write(`independent-review: invalid ${kind} response from ${requested} (runtime ${model}): ${reason}\n`);
+  return { requested, outcome: 'invalid' };
+}
+function outcome(run, requested, authorFamilies, kind, contract, exact = false) {
   if (run.error || run.signal) throw new Error('Review process did not complete');
   const events = run.stdout.trim().split('\n').map(line => JSON.parse(line));
   const errors = events.filter(event => event.type === 'session.error');
@@ -36,7 +47,9 @@ function outcome(run, requested, authorFamilies, exact = false) {
   if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId || messages.some(item => item.model !== model) ||
     events.some(event => event.type === 'assistant.usage' && event.data?.model != null && event.data.model !== model) ||
     (exact && model !== requested) || (requested === 'hydrafusion' && authorFamilies.has(family))) return { requested, outcome: 'unconfirmed' };
-  const result = JSON.parse(message.content);
+  let result;
+  try { result = JSON.parse(message.content); } catch { return invalid(kind, requested, model, 'not JSON'); }
+  if (!contract(result)) return invalid(kind, requested, model, 'not the contracted object');
   return { attempt: { requested, model, family, responseId }, result };
 }
 const findingsHeader = 'waza-findings-v1';
@@ -44,24 +57,16 @@ const findingsHeader = 'waza-findings-v1';
 function confirm(findings, diff, authors, reviewerFamily, invoke) {
   const confirmer = [], input = `${findingsHeader}\n${JSON.stringify(findings)}\n\n${diff}`;
   for (const requested of confirmers(authors, reviewerFamily)) {
-    const observed = outcome(invoke(requested, input, 'confirm'), requested, new Set(), true);
+    const observed = outcome(invoke(requested, input, 'confirm'), requested, new Set(), 'confirm',
+      confirmContract(findings.length), true);
     confirmer.push(observed.attempt ?? observed);
-    if (!observed.attempt) continue;
-    const dispositions = observed.result?.dispositions;
-    if (observed.result === null || typeof observed.result !== 'object' || Array.isArray(observed.result) ||
-      Object.keys(observed.result).join() !== 'dispositions' || !Array.isArray(dispositions) || dispositions.length !== findings.length ||
-      !dispositions.every(item => ['confirmed', 'refuted'].includes(item))) throw new Error('Invalid confirmation response');
-    return { confirmer, dispositions };
+    if (observed.attempt) return { confirmer, dispositions: observed.result.dispositions };
   }
   return { confirmer, dispositions: findings.map(() => 'unverified') };
 }
 function decide(result, diff, authors, reviewer, invoke) {
   const { verdict, findings } = result;
-  if (verdict !== 'findings') {
-    if (findings !== undefined) throw new Error('Invalid review findings');
-    return { verdict };
-  }
-  if (!validFindings(findings)) throw new Error('Invalid review findings');
+  if (verdict !== 'findings') return { verdict };
   const { confirmer, dispositions } = confirm(findings, diff, authors, reviewer.family, invoke);
   return { verdict: dispositions.every(item => item === 'refuted') ? 'pass' : 'findings',
     findings: findings.map((finding, index) => ({ ...finding, disposition: dispositions[index] })), confirmer };
@@ -71,7 +76,7 @@ function review({ source, authors, diff }, invoke) {
   if (source?.reviewSha256 !== reviewSha256(diff)) throw new Error('Review diff does not match its source digest');
   const attempts = [], authorFamilies = new Set(authors.map(author => modelFamily(author.model)));
   for (const requested of candidates(authors)) {
-    const observed = outcome(invoke(requested, diff, 'review'), requested, authorFamilies);
+    const observed = outcome(invoke(requested, diff, 'review'), requested, authorFamilies, 'review', reviewContract);
     attempts.push(observed.attempt ?? observed);
     if (!observed.attempt) continue;
     const decision = decide(observed.result, diff, authors, observed.attempt, invoke);
@@ -79,7 +84,8 @@ function review({ source, authors, diff }, invoke) {
     validateVerdict(bytes, source, authors);
     return bytes;
   }
-  throw new Error('No independent reviewer with confirmed runtime provenance');
+  throw new Error(attempts.some(attempt => attempt.outcome === 'invalid') ?
+    'No independent reviewer returned a valid review response' : 'No independent reviewer with confirmed runtime provenance');
 }
 if (require.main === module) {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));

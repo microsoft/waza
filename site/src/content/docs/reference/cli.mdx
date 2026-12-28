@@ -1640,6 +1640,9 @@ waza tokens check code-explainer
 ```
 
 Token limits are resolved in priority order: `.waza.yaml tokens.limits` → `.token-limits.json` (deprecated; migrate to .waza.yaml) → built-in defaults.
+A `.waza.yaml` that cannot be parsed or validated is not skipped: `tokens check`,
+`tokens profile`, `tokens suggest` and `tokens compare` (when it reads skill paths
+or limits) stop and print the configuration error.
 See the **[Token Limits guide](../../guides/token-limits/)** for configuration details, pattern syntax, and migration instructions.
 
 Budget checks are advisory (exit 0) unless `--strict` is supplied. Strict

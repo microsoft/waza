@@ -243,7 +243,7 @@ func SaveSettings(path string, s Settings) error {
 }
 
 // Disable persists the disabled choice, deletes the installation ID, and
-// discards any pending in-memory events. It never sends anything.
+// discards pending events, including the spool. It never sends anything.
 func Disable(path string) error {
 	discardPending()
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
@@ -256,7 +256,7 @@ func Disable(path string) error {
 			// An unread ID may survive without a fingerprint.
 			markErr = errors.Join(markErr, writeRevocationFile(revocationPath(path), incompleteRevocationMarker))
 		}
-		return errors.Join(markErr, saveErr)
+		return errors.Join(markErr, saveErr, removeSpool(path))
 	})
 }
 
@@ -292,11 +292,12 @@ func ResetID(path string) error {
 			return err
 		}
 		markErr := markRevoked(path, s.InstallationID)
+		removeErr := removeSpool(path)
 		if s.InstallationID == "" {
-			return markErr
+			return errors.Join(markErr, removeErr)
 		}
 		s.InstallationID = ""
-		return errors.Join(markErr, SaveSettings(path, s))
+		return errors.Join(markErr, removeErr, SaveSettings(path, s))
 	})
 }
 

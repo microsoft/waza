@@ -92,7 +92,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, err := workspace.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting current directory: %w", err)
 	}
@@ -123,7 +123,7 @@ func runCount(cmd *cobra.Command, args []string) error {
 	for _, f := range files {
 		content, err := os.ReadFile(f)
 		if err != nil {
-			return fmt.Errorf("⚠️  Error reading %s: %w", f, err)
+			return &tokensInputError{err: fmt.Errorf("⚠️  Error reading %s: %w", f, err), boundary: boundaryFileRead}
 		}
 		rel, err := filepath.Rel(rootDir, f)
 		if err != nil {
@@ -139,10 +139,9 @@ func runCount(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	if format == "json" {
-		return outputCountJSON(out, results)
+		return outputCountJSON(outputWriter{w: out}, results)
 	}
-	outputCountTable(out, results, !noTotal)
-	return nil
+	return writeReport(out, countTable(results, !noTotal))
 }
 
 func countTokens(counter tokens.Counter, text, relPath string) *FileResult {
@@ -169,11 +168,11 @@ func sortResults(results []FileResult, by string) {
 	})
 }
 
-func outputCountTable(w io.Writer, results []FileResult, showTotal bool) {
+func countTable(results []FileResult, showTotal bool) string {
 	if len(results) == 0 {
-		fmt.Fprintln(w, "No markdown files found.") //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
-		return
+		return "No markdown files found.\n"
 	}
+	var w strings.Builder
 
 	maxPath := 4
 	for _, r := range results {
@@ -183,24 +182,25 @@ func outputCountTable(w io.Writer, results []FileResult, showTotal bool) {
 	}
 
 	header := fmt.Sprintf("%-*s  %8s  %8s  %6s", maxPath, "File", "Tokens", "Chars", "Lines")
-	fmt.Fprintln(w, header)                           //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
-	fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+	fmt.Fprintln(&w, header)
+	fmt.Fprintln(&w, strings.Repeat("-", len(header)))
 
 	for _, r := range results {
-		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, r.Path, r.Tokens, r.Characters, r.Lines) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		fmt.Fprintf(&w, "%-*s  %8d  %8d  %6d\n", maxPath, r.Path, r.Tokens, r.Characters, r.Lines)
 	}
 
 	if showTotal {
-		fmt.Fprintln(w, strings.Repeat("-", len(header))) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		fmt.Fprintln(&w, strings.Repeat("-", len(header)))
 		var totalTokens, totalChars, totalLines int
 		for _, r := range results {
 			totalTokens += r.Tokens
 			totalChars += r.Characters
 			totalLines += r.Lines
 		}
-		fmt.Fprintf(w, "%-*s  %8d  %8d  %6d\n", maxPath, "Total", totalTokens, totalChars, totalLines) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
-		fmt.Fprintf(w, "\n%d file(s) scanned\n", len(results))                                         //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		fmt.Fprintf(&w, "%-*s  %8d  %8d  %6d\n", maxPath, "Total", totalTokens, totalChars, totalLines)
+		fmt.Fprintf(&w, "\n%d file(s) scanned\n", len(results))
 	}
+	return w.String()
 }
 
 func outputCountJSON(w io.Writer, results []FileResult) error {

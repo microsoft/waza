@@ -79,7 +79,7 @@ func configDetectOptions() []workspace.DetectOption {
 //   - No args + multi-skill workspace → returns context with all skills
 //   - No workspace detected → returns error
 func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
-	wd, err := os.Getwd()
+	wd, err := workspace.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("getting working directory: %w", err)
 	}
@@ -95,7 +95,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 			return ctx, nil
 		}
 		if ctx.Type == workspace.ContextNone {
-			return nil, fmt.Errorf("no workspace detected and %q is not a file path", arg)
+			return nil, workspace.MarkSkillNotFound(fmt.Errorf("no workspace detected and %q is not a file path", arg))
 		}
 		si, err := workspace.FindSkill(ctx, arg)
 		if err != nil {

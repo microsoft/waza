@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,20 +111,20 @@ func TestProfile_WarningFewSections(t *testing.T) {
 
 func TestAnalyzeSkillProfile_Sections(t *testing.T) {
 	content := "# Title\n\n## Section 1\n\nContent.\n\n## Section 2\n\n### Subsection\n\nMore.\n"
-	p := analyzeSkillProfile(content, "skills/my-skill/SKILL.md", &mockCounter{tokens: 100})
+	p := analyzeSkillProfile(content, "skills/my-skill/SKILL.md", &mockCounter{tokens: 100}, projectconfig.DefaultTokenWarningThreshold)
 	require.Equal(t, 3, p.Sections) // ## Section 1, ## Section 2, ### Subsection
 	require.Equal(t, "my-skill", p.Name)
 }
 
 func TestAnalyzeSkillProfile_CodeBlocks(t *testing.T) {
 	content := "## Example\n\n```bash\necho hello\n```\n\n```json\n{}\n```\n"
-	p := analyzeSkillProfile(content, "SKILL.md", &mockCounter{tokens: 50})
+	p := analyzeSkillProfile(content, "SKILL.md", &mockCounter{tokens: 50}, projectconfig.DefaultTokenWarningThreshold)
 	require.Equal(t, 2, p.CodeBlocks)
 }
 
 func TestAnalyzeSkillProfile_WorkflowSteps(t *testing.T) {
 	content := "## Steps\n\n1. First step\n2. Second step\n3. Third step\n"
-	p := analyzeSkillProfile(content, "SKILL.md", &mockCounter{tokens: 30})
+	p := analyzeSkillProfile(content, "SKILL.md", &mockCounter{tokens: 30}, projectconfig.DefaultTokenWarningThreshold)
 	require.Equal(t, 3, p.WorkflowSteps)
 }
 

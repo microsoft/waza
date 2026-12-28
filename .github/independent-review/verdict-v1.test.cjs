@@ -47,9 +47,9 @@ test('preserves bounded findings and distinguishes incomplete from findings', ()
   assert.throws(() => admit(bytes), /Nonpassing review: findings/);
   assert.equal(validateVerdict(run({ verdict: 'incomplete' }), source, authors).findings, undefined);
   assert.throws(() => admit(run({ verdict: 'incomplete' })), /Nonpassing review: incomplete/);
-  assert.throws(() => run({ verdict: 'findings', findings: [] }), /Invalid review findings/);
+  assert.throws(() => run({ verdict: 'findings', findings: [] }), /No independent reviewer returned a valid review response/);
   for (const verdict of ['pass', 'incomplete'])
-    assert.throws(() => run({ verdict, findings }), /Invalid review findings/);
+    assert.throws(() => run({ verdict, findings }), /No independent reviewer returned a valid review response/);
 });
 
 test('a finding blocks only when an independent second family confirms it', () => {
@@ -79,10 +79,13 @@ test('a finding blocks only when an independent second family confirms it', () =
     assert.equal(verdict.confirmer.length, 1);
     assert.throws(() => admit(bytes), /Nonpassing review: findings/);
   }
-  for (const list of [['refuted'], ['refuted', 'maybe'], undefined])
-    assert.throws(() => scenario(dispositions(list)), /Invalid confirmation response/);
-  assert.throws(() => scenario(model => success(model, { dispositions: ['refuted', 'refuted'], note: 'x' })),
-    /Invalid confirmation response/);
+  for (const list of [['refuted'], ['refuted', 'maybe'], undefined]) {
+    const verdict = validateVerdict(scenario(dispositions(list)), source, authors);
+    assert.deepEqual(verdict.findings.map(finding => finding.disposition), ['unverified', 'unverified']);
+    assert.deepEqual(verdict.confirmer, [{ requested: 'claude-sonnet-5.5', outcome: 'invalid' }]);
+  }
+  assert.equal(validateVerdict(scenario(model => success(model, { dispositions: ['refuted', 'refuted'], note: 'x' })),
+    source, authors).verdict, 'findings');
   const forged = (edit) => { const value = JSON.parse(scenario(dispositions(['confirmed', 'refuted']))); edit(value);
     return Buffer.from(`${JSON.stringify(value)}\n`); };
   for (const [edit, error] of [[value => { value.verdict = 'pass'; }, /disagrees/],
@@ -108,6 +111,16 @@ test('withholds every reviewer from routed Fusion authors, including MAI', () =>
   assert.deepEqual(candidates([author('mai-code-2')]), ['gpt-6.1-sol']);
   for (const extra of [[], [null], [author('mai-code-2'), { ...author('claude-opus-5.5'), pr: 124 }]])
     assert.throws(() => candidates(extra), /^Error: Expected exactly one valid author attestation$/);
+});
+
+test('records invalid replies only as fallbacks, never as the deciding reviewer', () => {
+  const mai = { requested: 'mai-code-2', model: 'mai-code-2', family: 'mai', responseId: 'native-response' };
+  const forge = attempts => Buffer.from(`${JSON.stringify({ version: 1, source, authors, attempts, verdict: 'pass' })}\n`);
+  assert.equal(admit(forge([{ requested: 'hydrafusion', outcome: 'invalid' }, mai])).attempts[0].outcome, 'invalid');
+  for (const attempts of [[{ requested: 'hydrafusion', outcome: 'invalid' }],
+    [{ requested: 'hydrafusion', outcome: 'unavailable' }, { requested: 'mai-code-2', outcome: 'invalid' }],
+    [{ requested: 'hydrafusion', outcome: 'refuted' }, mai]])
+    assert.throws(() => admit(forge(attempts)), /reviewer/);
 });
 
 test('accepts only pull request review sources', () => {

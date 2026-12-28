@@ -49,23 +49,28 @@ type SkillProfile struct {
 
 const sectionWarningMinimum = 3
 
-// tokenWarningThreshold returns the configured token warning threshold,
-// falling back to 2500 if not set in .waza.yaml.
-func tokenWarningThreshold() int {
-	cfg, err := projectconfig.Load(".")
-	if err != nil || cfg == nil {
-		return projectconfig.DefaultTokenWarningThreshold
+// profileWorkspace returns the working directory, the workspace DetectOptions
+// from its .waza.yaml and its token warning threshold, which falls back to
+// 2500 when .waza.yaml does not set it.
+func profileWorkspace() (string, []workspace.DetectOption, int, error) {
+	rootDir, opts, err := tokensWorkspace()
+	if err != nil {
+		return "", nil, 0, err
+	}
+	cfg, err := loadProjectConfig(rootDir)
+	if err != nil {
+		return "", nil, 0, err
 	}
 	if cfg.Tokens.WarningThreshold <= 0 {
-		return projectconfig.DefaultTokenWarningThreshold
+		return rootDir, opts, projectconfig.DefaultTokenWarningThreshold, nil
 	}
-	return cfg.Tokens.WarningThreshold
+	return rootDir, opts, cfg.Tokens.WarningThreshold, nil
 }
 
 var numberedStepRe = regexp.MustCompile(`(?m)^\s*\d+\.\s+`)
 
 // analyzeSkillProfile performs structural analysis on SKILL.md content.
-func analyzeSkillProfile(content string, relPath string, counter tokens.Counter) *SkillProfile {
+func analyzeSkillProfile(content string, relPath string, counter tokens.Counter, threshold int) *SkillProfile {
 	name := inferSkillName(relPath)
 	toks := counter.Count(content)
 	sections := countSections(content)
@@ -83,7 +88,6 @@ func analyzeSkillProfile(content string, relPath string, counter tokens.Counter)
 	if steps == 0 {
 		warnings = append(warnings, "no workflow steps detected")
 	}
-	threshold := tokenWarningThreshold()
 	if toks > threshold {
 		warnings = append(warnings, fmt.Sprintf("token count %d exceeds %d", toks, threshold))
 	}
@@ -157,15 +161,15 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return invalidOptions(err)
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, opts, threshold, err := profileWorkspace()
 	if err != nil {
-		return fmt.Errorf("getting current directory: %w", err)
+		return err
 	}
 
 	// If the first arg looks like a skill name, resolve via workspace,
 	// falling back to a path when no such skill exists but the path does.
 	if len(args) > 0 && !workspace.LooksLikePath(args[0]) {
-		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], ConfigDetectOptions()...)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], opts...)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -181,8 +185,7 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(files) == 0 {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No SKILL.md files found.")
-		return nil
+		return writeReport(cmd.OutOrStdout(), "No SKILL.md files found.\n")
 	}
 
 	counter, err := tokens.NewCounter(tokens.Tokenizer(tokenizer))
@@ -194,22 +197,21 @@ func runProfile(cmd *cobra.Command, args []string) error {
 	for _, f := range files {
 		content, readErr := os.ReadFile(f)
 		if readErr != nil {
-			return fmt.Errorf("reading %s: %w", f, readErr)
+			return &tokensInputError{err: fmt.Errorf("reading %s: %w", f, readErr), boundary: boundaryFileRead}
 		}
 		rel, relErr := filepath.Rel(rootDir, f)
 		if relErr != nil {
 			rel = f
 		}
 		rel = filepath.ToSlash(filepath.Clean(rel))
-		profiles = append(profiles, analyzeSkillProfile(string(content), rel, counter))
+		profiles = append(profiles, analyzeSkillProfile(string(content), rel, counter, threshold))
 	}
 
 	out := cmd.OutOrStdout()
 	if format == "json" {
-		return outputProfileJSON(out, profiles)
+		return outputProfileJSON(outputWriter{w: out}, profiles)
 	}
-	outputProfileText(out, profiles)
-	return nil
+	return writeReport(out, profileText(profiles))
 }
 
 // findSkillFiles finds SKILL.md files in the given paths or rootDir.
@@ -228,18 +230,20 @@ func findSkillFiles(paths []string, rootDir string) ([]string, error) {
 	return result, nil
 }
 
-func outputProfileText(w io.Writer, profiles []*SkillProfile) {
+func profileText(profiles []*SkillProfile) string {
+	var w strings.Builder
 	for _, p := range profiles {
 		detailMark := "✗"
 		if p.DetailLevel == "detailed" {
 			detailMark = "✓"
 		}
-		_, _ = fmt.Fprintf(w, "📊 %s: %s tokens (%s %s), %d sections, %d code blocks\n",
+		_, _ = fmt.Fprintf(&w, "📊 %s: %s tokens (%s %s), %d sections, %d code blocks\n",
 			p.Name, formatNumber(p.Tokens), p.DetailLevel, detailMark, p.Sections, p.CodeBlocks)
 		for _, warn := range p.Warnings {
-			_, _ = fmt.Fprintf(w, "   ⚠️  %s\n", warn)
+			_, _ = fmt.Fprintf(&w, "   ⚠️  %s\n", warn)
 		}
 	}
+	return w.String()
 }
 
 func outputProfileJSON(w io.Writer, profiles []*SkillProfile) error {
