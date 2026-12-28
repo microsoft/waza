@@ -93,7 +93,7 @@ func TestTokensMissingSkillIsCoded(t *testing.T) {
 	}
 }
 
-func TestTokensRemovedWorkingDirectoryIsCoded(t *testing.T) {
+func TestRemovedWorkingDirectoryIsCoded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot remove the current directory")
 	}
@@ -103,4 +103,9 @@ func TestTokensRemovedWorkingDirectoryIsCoded(t *testing.T) {
 	err := runTokensForTest(t, nil, "count")
 	require.ErrorIs(t, err, workspace.ErrCwdUnavailable)
 	requireWorkspaceCode(t, "tokens count", err, usagetelemetry.ErrorTokensCwdUnavailable, cwdUnavailableHint)
+	for _, args := range [][]string{nil, {"bogus"}} {
+		err = runCheckForTest(t, args...)
+		require.ErrorIs(t, err, workspace.ErrCwdUnavailable, "check %v", args)
+		requireWorkspaceCode(t, "check", err, usagetelemetry.ErrorCheckCwdUnavailable, cwdUnavailableHint)
+	}
 }
