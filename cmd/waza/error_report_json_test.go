@@ -52,7 +52,8 @@ func TestErrorReport_JSONMatchesSchema(t *testing.T) {
 	t.Setenv(ErrorFormatEnv, "json")
 	for args, want := range map[string]map[string]any{
 		"run|" + filepath.Join(t.TempDir(), "missing.yaml"): {"error_code": "run_spec_not_found", "fault": "user", "exit_code": float64(2)},
-		"definitely-not-a-command":                          {"error_code": nil, "fault": "user", "hint": commandLineHint, "exit_code": float64(2)},
+		"definitely-not-a-command":                          {"error_code": "cli_unknown_command", "fault": "user", "hint": "Check the command name; run `waza --help` to list the available commands.", "exit_code": float64(2)},
+		"preflight|--workspace=secret-canary":               {"error_code": "cli_invalid_flag_value", "fault": "user", "message": "invalid value for --workspace: expected true or false", "hint": "Give the flag a valid value; run `waza preflight --help` to see what it accepts.", "exit_code": float64(2)},
 		"tokens|count|--format|xml":                         {"error_code": "tokens_invalid_options", "fault": "user", "exit_code": float64(2)},
 		"tokens|count|definitely-missing-skill":             {"error_code": "tokens_skill_not_found", "fault": "user", "exit_code": float64(2)},
 		"dev|definitely-missing-skill":                      {"error_code": nil, "fault": "waza", "hint": unclassifiedHint, "exit_code": float64(2)},

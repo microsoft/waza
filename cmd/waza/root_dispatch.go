@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 )
 
@@ -12,7 +13,12 @@ func configureCommandHelp(root *cobra.Command) func() error {
 	resolveTopic := func(args []string) (*cobra.Command, error) {
 		target, remaining, lookupErr := root.Find(args)
 		if lookupErr != nil || len(remaining) != 0 {
-			return nil, fmt.Errorf("unknown help topic %q; see %s --help", args, target.CommandPath())
+			marked := usageError(target, usagetelemetry.ErrorCLIUnknownCommand,
+				fmt.Errorf("unknown help topic %q; see %s --help", args, target.CommandPath()))
+			if len(remaining) != 0 {
+				marked.suggestion = nearbyCommand(target, remaining[0])
+			}
+			return nil, marked
 		}
 		return target, nil
 	}
@@ -39,7 +45,10 @@ func configureCommandHelp(root *cobra.Command) func() error {
 		// positional arguments. A leftover operand is an unresolved subcommand.
 		remaining := cmd.Flags().Args()
 		if !cmd.Runnable() && len(remaining) != 0 {
-			dispatchErr = fmt.Errorf("unknown command %q for %q; see %s --help", remaining[0], cmd.CommandPath(), cmd.CommandPath())
+			marked := usageError(cmd, usagetelemetry.ErrorCLIUnknownCommand,
+				fmt.Errorf("unknown command %q for %q; see %s --help", remaining[0], cmd.CommandPath(), cmd.CommandPath()))
+			marked.suggestion = nearbyCommand(cmd, remaining[0])
+			dispatchErr = marked
 			return
 		}
 		if cmd == help {
@@ -52,9 +61,26 @@ func configureCommandHelp(root *cobra.Command) func() error {
 	return func() error { return dispatchErr }
 }
 
-func leadingFlagError(root *cobra.Command, args []string) error {
-	if _, _, err := root.Find(args); err == nil {
-		return nil
+func nearbyCommand(cmd *cobra.Command, name string) string {
+	if cmd.DisableSuggestions {
+		return ""
+	}
+	if cmd.SuggestionsMinimumDistance <= 0 {
+		// Match the default Cobra sets for its own root lookup diagnostic.
+		cmd.SuggestionsMinimumDistance = 2
+	}
+	if candidates := cmd.SuggestionsFor(name); len(candidates) == 1 {
+		return "`" + cmd.CommandPath() + " " + candidates[0] + "`"
+	}
+	return ""
+}
+
+// checkLeadingFlags reports a provisional root miss. ExecuteC has the final
+// say because it registers the hidden shell completion commands lazily.
+func checkLeadingFlags(root *cobra.Command, args []string) (bool, error) {
+	_, _, lookupErr := root.Find(args)
+	if lookupErr == nil {
+		return false, nil
 	}
 	// Cobra's discovery treats a bare unknown flag as consuming the next
 	// token. Check leading flags before accepting the resulting root miss.
@@ -63,5 +89,8 @@ func leadingFlagError(root *cobra.Command, args []string) error {
 	flags := root.Flags()
 	flags.SetInterspersed(false)
 	defer flags.SetInterspersed(true)
-	return root.ParseFlags(args)
+	if err := root.ParseFlags(args); err != nil {
+		return false, root.FlagErrorFunc()(root, err)
+	}
+	return true, nil
 }

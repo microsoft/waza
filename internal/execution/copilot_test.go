@@ -323,6 +323,9 @@ func TestCopilotExecute_ToolPolicyDenialFailsRun(t *testing.T) {
 	require.Len(t, resp.ToolPolicyDenials, 1)
 	require.Equal(t, "bash", resp.ToolPolicyDenials[0].Tool)
 	require.Equal(t, "shell", resp.ToolPolicyDenials[0].Kind)
+	denial, ok := errors.AsType[*ToolPolicyViolationError](resp.ExecutionCause)
+	require.True(t, ok, "the denial is retained as a typed cause")
+	require.Equal(t, resp.ErrorMsg, denial.Error())
 }
 
 func TestCopilotInitialize_CustomProviderSkipsAuth(t *testing.T) {
