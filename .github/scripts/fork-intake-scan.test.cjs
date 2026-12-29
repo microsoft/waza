@@ -52,7 +52,7 @@ test('maintainer review flags sensitive paths, renames, network code, new hosts 
     'internal/usagetelemetry/send.go changes a telemetry path.',
     'docs/old.md changes a dependency manifest path.',
     'internal/x/client.go adds network client code.',
-    'web/public/logo.png could not be scanned (binary or too large); review it by hand.',
+    'web/public/logo.png could not be fully scanned (missing or incomplete patch); review it by hand.',
     'Adds 1 outbound URL host(s) not found in the base tree.',
   ]);
 });
@@ -67,13 +67,38 @@ test('untrusted file names are only reported in a plain path alphabet', () => {
   for (const hostile of ['a\n::error::x', 'a b.go', '%0A.go', 'x'.repeat(201)]) {
     assert.equal(safePath(hostile), '(file with an unprintable name)');
   }
+  for (const basename of ['reviewer@contoso.com', '52.168.12.7.txt', `ghp_${'a'.repeat(36)}.txt`]) {
+    assert.equal(safePath(`docs/${basename}`), 'docs/[redacted]');
+  }
+  assert.equal(safePath('valid-looking.go\n'), '(file with an unprintable name)');
+});
+
+test('recognizes PGP, mail links and sentence punctuation without matching longer numeric runs', () => {
+  const { blocking } = scanOne('readme.md', `-----BEGIN PGP ${'PRIVATE'} KEY BLOCK-----`,
+    'mailto:reviewer@contoso.com', 'contact git@contoso.com', 'Call (425) 555-0100.',
+    'Connect to 52.168.12.7.', 'version 52.168.12.7.8', 'invalid 425-555-0100.12',
+    'git@github.com:microsoft/waza.git');
+  assert.deepEqual(blocking.map(x => x.replace(/^.*? adds what looks like a /, '')),
+    ['private key.', 'email address.', 'email address.', 'phone number.', 'IP address.']);
+});
+
+test('missing binary and partial patches are incomplete; available lines still get scanned', () => {
+  const { incomplete, blocking, review } = scanFiles([
+    { filename: 'binary.png', status: 'added', additions: 0 },
+    { filename: 'deleted.png', status: 'removed', additions: 0 },
+    { filename: 'partial.md', status: 'modified', additions: 2, patch: patchOf('contact reviewer@contoso.com') },
+  ]);
+  assert.equal(incomplete, 2);
+  assert.equal(blocking.length, 1);
+  assert.equal(review.length, 2);
 });
 
 test('URL hosts are normalized and the base tree hosts are discoverable', () => {
   assert.deepEqual(urlHosts('http://WWW.Contoso.com:8080/a https://localhost/x http://127.0.0.1/ https://api.example.com'), ['contoso.com']);
   assert.deepEqual(urlHosts('HTTPS://user:pass@Collector.Evil.io/x https://@a.io'), ['collector.evil.io', 'a.io']);
   for (const line of ['resp, err := http.DefaultClient.Do(req)', 'c := &http.Client{}', 'r = requests.get(url)',
-    "https.request(options, cb)", 'import httpx', 'tls.connect(443, host)']) {
+    "https.request(options, cb)", 'import httpx', 'tls.connect(443, host)',
+    'c.httpClient.Do(req)', 'http.DefaultTransport.RoundTrip(req)']) {
     const { review } = scanFiles([{ filename: 'x/y.go', additions: 1, patch: patchOf(line) }]);
     assert.deepEqual(review, ['x/y.go adds network client code.'], line);
   }
