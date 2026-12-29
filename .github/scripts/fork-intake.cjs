@@ -32,7 +32,9 @@ function issueReferences(body, repository) {
     const match = pattern.exec(line);
     if (!match) continue;
     const number = Number(match[2]);
-    if (!references.has(number)) references.set(number, /^refs?$/i.test(match[1]) ? 'refs' : 'fixes');
+    if (Number.isSafeInteger(number) && number > 0 && !references.has(number)) {
+      references.set(number, /^refs?$/i.test(match[1]) ? 'refs' : 'fixes');
+    }
   }
   return [...references].map(([number, kind]) => ({ number, kind }));
 }
@@ -79,6 +81,11 @@ function evaluateForkSize(files, expectedFiles, labels) {
     `issue, or ask a maintainer on the issue for the \`${SIZE_APPROVED_LABEL}\` label.`);
 }
 
+function boundedFindings(findings) {
+  const limit = 20;
+  return findings.length <= limit ? findings : [...findings.slice(0, limit), `${findings.length - limit} more findings omitted.`];
+}
+
 function evaluateIntake({ pr, repository, references, issues, openPulls, files, scan }) {
   const results = [
     { rule: 'Accepted issue', ...evaluateIssue(references, issues) },
@@ -86,18 +93,23 @@ function evaluateIntake({ pr, repository, references, issues, openPulls, files, 
     { rule: 'Size', ...evaluateForkSize(files, pr.changed_files, pr.labels) },
   ];
   if (scan) {
-    results.push({ rule: 'Personal data and secrets', ok: scan.blocking.length === 0, message: scan.blocking.length
-      ? `${scan.blocking.join(' ')} Remove the value (use a placeholder such as user@example.com) and push again.`
-      : 'No personal data or secret patterns found in added lines.' });
+    const message = [];
+    if (scan.blocking.length) message.push(...boundedFindings(scan.blocking),
+      'Remove sensitive values and revoke or rotate any real exposed credentials; removal does not erase commit history.');
+    if (scan.incomplete) message.push(`Scan incomplete for ${scan.incomplete} file(s); maintainer review is needed.`);
+    results.push({ rule: 'Personal data and secrets', ok: message.length === 0,
+      message: message.join(' ') || 'No personal data or secret patterns found in added lines.' });
   }
-  return { ok: results.every(result => result.ok), results, review: scan?.review ?? [] };
+  return { ok: results.every(result => result.ok), results, review: boundedFindings(scan?.review ?? []) };
 }
 
-async function fetchIssues(github, owner, repo, references) {
+async function fetchIssues(github, owner, repo, repositoryUrl, references) {
+  if (!repositoryUrl) throw new Error('Contributor intake requires the event repository API URL.');
   const issues = [];
   for (const { number } of references.slice(0, MAX_REFERENCES)) {
     try {
-      issues.push((await github.rest.issues.get({ owner, repo, issue_number: number })).data);
+      const { data } = await github.rest.issues.get({ owner, repo, issue_number: number });
+      if (data.number === number && data.repository_url === repositoryUrl) issues.push(data);
     } catch (err) {
       // A missing or deleted issue is simply not accepted; any other API failure must not pass.
       if (err?.status !== 404 && err?.status !== 410) throw err;
@@ -107,7 +119,8 @@ async function fetchIssues(github, owner, repo, references) {
 }
 
 async function check({ github, context, core, knownHosts }) {
-  const number = context.payload.pull_request?.number;
+  const event = context.payload.pull_request;
+  const number = event?.number;
   if (!number) throw new Error('Fork intake check requires a pull_request event.');
   const { owner, repo } = context.repo;
   const repository = `${owner}/${repo}`;
@@ -116,16 +129,19 @@ async function check({ github, context, core, knownHosts }) {
     core.notice('Not an outside-contributor fork PR; intake rules do not apply.');
     return { ok: true, skipped: true, results: [] };
   }
+  const sameRevision = current => Boolean(event.head?.sha && event.base?.sha &&
+    current.head?.sha === event.head.sha && current.base?.sha === event.base.sha);
+  const stale = () => {
+    core.setFailed('The PR head or base changed; run contributor intake again for the current revision.');
+    return { ok: false, stale: true, results: [], review: [] };
+  };
+  if (!sameRevision(pr)) return stale();
   const references = issueReferences(pr.body, repository);
-  const issues = await fetchIssues(github, owner, repo, references);
+  const issues = await fetchIssues(github, owner, repo, context.payload.repository?.url, references);
   const openPulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
   const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
-  // Bind the scanned file list to one head: a push during the check leaves the result to the newer run.
   const { data: after } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-  if (after.head?.sha !== pr.head?.sha) {
-    core.setFailed('The PR head changed during the intake check; the run for the newer head decides.');
-    return { ok: false, stale: true, results: [], review: [] };
-  }
+  if (!sameRevision(after)) return stale();
   const scan = scanFiles(files, knownHosts ?? treeHosts());
   const result = evaluateIntake({ pr, repository, references, issues, openPulls, files, scan });
   const lines = result.results.map(item => `- ${item.ok ? 'PASS' : 'FAIL'} **${item.rule}**: ${item.message}`);
