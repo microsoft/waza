@@ -1081,8 +1081,6 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const landed = await landedIssues(github, candidates
       .filter(issue => !implementable(issue) && current.has(issue.number)).map(issue => issue.number), true);
     const eligible = candidates.filter(issue => implementable(issue) || landed.has(issue.number));
-    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
-      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
@@ -1095,7 +1093,12 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       }
       if (!(left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
     }
-    const ready = allReviewed && !focus && members.length > 0 && eligible.length === members.length &&
+    // Keep evidence of a nonempty release after its final member completes.
+    // A release with no previously scoped work must not become ready on an empty inventory.
+    const scope = members.length === 0 && sameScope ? priorScope : members.map(i => i.number);
+    const scopeMarker = `<!-- waza-release-scope:${scope.sort((a,b) => a-b).join(',')} -->\n` +
+      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
+    const ready = allReviewed && !focus && scope.length > 0 && eligible.length === members.length &&
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
@@ -1106,7 +1109,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const body = `${summary}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
     const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
-      members.length > 0 && eligible.length === members.length && prerequisites.length === 0;
+      scope.length > 0 && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);

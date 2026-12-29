@@ -1744,6 +1744,24 @@ test('a member that closed as completed is not a scope change for release readin
   await assert.rejects(planRelease(failing.github, context('schedule', {}), fullPlan([], { keep: [1253] }), true), /server error/);
 });
 
+test('a fully completed release retains its last nonempty scope without making an empty release ready', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const run = context('schedule', {});
+  const plan = keep => fullPlan([], { keep, releases: [{ version: milestone.title, summary: 'Patch.' }] });
+  for (const reason of ['completed', 'not_planned']) {
+    const member = issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone });
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member] });
+    await planRelease(f.github, run, plan([1253]), true);
+    const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    Object.assign(member, { state: 'closed', state_reason: reason });
+    for (let pass = 0; pass < 2; pass++) {
+      await planRelease(f.github, run, plan([]), true);
+      assert.equal(tracker.labels.some(label => label.name === 'release:ready'), reason === 'completed');
+      assert.ok(tracker.body.includes(`<!-- waza-release-scope:${reason === 'completed' ? '1253' : ''} -->`));
+    }
+  }
+});
+
 test('ready proposals are sized, and work over 400 lines is planned as one recorded stack', async () => {
   const run = context('schedule', {});
   const releases = [{ version: 'v0.42.7', summary: 'Patch.' }];
