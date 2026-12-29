@@ -95,10 +95,10 @@ function harness({ pr, issues = {}, openPulls = [], files = [] }) {
   };
   const summary = { addHeading: () => summary, addRaw: text => { output.summary += text; return summary; }, write: async () => {} };
   const core = {
-    summary, notice: m => output.notices.push(m), error: m => output.errors.push(m), setFailed: m => { output.failed = m; },
+    summary, notice: m => output.notices.push(m), warning: m => output.notices.push(m), error: m => output.errors.push(m), setFailed: m => { output.failed = m; },
   };
   const context = { payload: { pull_request: { number: pr.number } }, repo: { owner: 'microsoft', repo: 'waza' } };
-  return { run: () => check({ github, context, core }), output };
+  return { run: () => check({ github, context, core, knownHosts: new Set(['github.com']) }), output, github };
 }
 
 test('check passes an accepted fork PR and fails with every actionable reason otherwise', async () => {
@@ -110,7 +110,7 @@ test('check passes an accepted fork PR and fails with every actionable reason ot
   const bad = harness({ pr: fork(4, { body: 'Fixes #6' }), openPulls: [1, 2, 3, 4].map(n => fork(n)),
     files: [{ filename: 'a.go', additions: 500, deletions: 0 }] });
   const result = await bad.run();
-  assert.deepEqual(result.results.map(item => item.ok), [false, false, false]);
+  assert.deepEqual(result.results.map(item => item.ok), [false, false, false, true]);
   assert.match(bad.output.failed, /intake rules not met/);
   assert.equal(bad.output.errors.length, 3);
   assert.match(bad.output.summary, /FAIL \*\*Accepted issue\*\*/);
@@ -121,4 +121,26 @@ test('check skips maintainers and fails closed on unexpected API errors', async 
   assert.equal((await member.run()).skipped, true);
   const broken = harness({ pr: fork(1, { body: 'Fixes #5' }), issues: { 5: Object.assign(new Error('boom'), { status: 502 }) } });
   await assert.rejects(broken.run(), /boom/);
+});
+
+test('check fails on a seeded secret, warns for review items, and defers to a newer head', async () => {
+  const leaky = harness({ pr: fork(1, { body: 'Fixes #5', head: { sha: 'a', repo: { full_name: 'someone/waza' } } }),
+    issues: { 5: issue(5) }, openPulls: [fork(1)],
+    files: [{ filename: 'go.mod', additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+// mail jane.doe@contoso.com' }] });
+  const result = await leaky.run();
+  assert.equal(result.results.at(-1).ok, false);
+  assert.match(leaky.output.failed, /intake rules not met/);
+  assert.doesNotMatch(leaky.output.summary, /contoso/, 'matched values are never echoed');
+  assert.match(leaky.output.summary, /Maintainer review \(advisory\):\n- go\.mod changes a dependency manifest path/);
+
+  const moving = harness({ pr: fork(1, { body: 'Fixes #5', head: { sha: 'a', repo: { full_name: 'someone/waza' } } }),
+    issues: { 5: issue(5) } });
+  let calls = 0;
+  const get = moving.github.rest.pulls.get;
+  moving.github.rest.pulls.get = async args => {
+    const response = await get(args);
+    return calls++ ? { data: { ...response.data, head: { sha: 'b' } } } : response;
+  };
+  assert.equal((await moving.run()).stale, true);
+  assert.match(moving.output.failed, /head changed/);
 });

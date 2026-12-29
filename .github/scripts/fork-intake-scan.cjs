@@ -1,0 +1,108 @@
+'use strict';
+
+// Deterministic, conservative scan of a fork PR's added lines (#1768). It is a review aid, not proof a
+// patch is safe: it never reports matched values, only the rule, a sanitized path and the line number.
+const { execFileSync } = require('node:child_process');
+
+const BLOCKING_RULES = [
+  ['private key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/],
+  ['access token', new RegExp([
+    '\\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\\b', '\\bAKIA[0-9A-Z]{16}\\b',
+    '\\bxox[abposr]-[A-Za-z0-9-]{10,}', '\\bAIza[0-9A-Za-z_-]{35}\\b', 'AccountKey=[A-Za-z0-9+/]{40,}',
+    '\\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}', '\\beyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
+  ].join('|'))],
+  ['email address', { test: line => emails(line).length > 0 }],
+  ['phone number', /(?<![\w.+-])(?:\(\d{3}\) ?\d{3}-\d{4}|\+\d{1,3}[ .-]\(?\d{2,4}\)?[ .-]\d{3,4}[ .-]\d{3,4}|\d{3}-\d{3}-\d{4})(?![\w.-])/],
+  ['IP address', { test: line => publicIPv4s(line).length > 0 }],
+];
+
+const EXAMPLE_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost|local)$/i;
+const SENSITIVE_PATHS = [
+  ['workflow or repository automation', /^\.github\//],
+  ['telemetry', /telemetry/i],
+  ['dependency manifest', /(?:^|\/)(?:go\.(?:mod|sum|work|work\.sum)|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|requirements[^/]*\.txt|pyproject\.toml|Dockerfile)$/],
+];
+const NETWORK_CLIENT = /\bnet\/http\b|\bhttp\.(?:Get|Post|NewRequest)|\bnet\.Dial|\bfetch\(|\baxios\b|\bXMLHttpRequest\b|\bnew WebSocket\(|\bsendBeacon\(/;
+const URL_HOST = /\bhttps?:\/\/([A-Za-z0-9.-]+)/g;
+
+function emails(line) {
+  return [...line.matchAll(/(?<![\w.%+\/:-])[A-Za-z0-9][A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g)]
+    .filter(([address, domain]) => !/noreply/i.test(address) && !EXAMPLE_DOMAIN.test(domain) && !/^git@/i.test(address));
+}
+
+// Private, loopback, link-local and documentation ranges are not personal data.
+function publicIPv4s(line) {
+  return [...line.matchAll(/(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])/g)].filter(([, ...parts]) => {
+    const [a, b, c] = parts.map(Number);
+    if (parts.some(part => Number(part) > 255 || (part.length > 1 && part.startsWith('0')))) return false;
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) || (a === 100 && b >= 64 && b <= 127));
+  });
+}
+
+function normalizeHost(host) {
+  return host.toLowerCase().replace(/\.+$/, '').replace(/^www\./, '');
+}
+
+function urlHosts(text) {
+  return [...String(text).matchAll(URL_HOST)].map(match => normalizeHost(match[1]))
+    .filter(host => host.includes('.') && !EXAMPLE_DOMAIN.test(host) && !/^127\.|^0\.0\.0\.0$/.test(host));
+}
+
+// Untrusted file names reach logs only when they use a plain path alphabet.
+function safePath(path) {
+  return /^[A-Za-z0-9._/@+-]{1,200}$/.test(path) ? path : '(file with an unprintable name)';
+}
+
+function addedLines(patch) {
+  const lines = [];
+  let next = 0;
+  for (const line of String(patch).split('\n')) {
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) next = Number(hunk[1]);
+    else if (line.startsWith('+')) lines.push({ number: next++, text: line.slice(1) });
+    else if (!line.startsWith('-') && !line.startsWith('\\')) next++;
+  }
+  return lines;
+}
+
+function scanFiles(files, knownHosts = new Set()) {
+  const blocking = [];
+  const review = [];
+  const newHosts = new Set();
+  for (const file of files) {
+    const path = safePath(file.filename);
+    for (const name of [file.filename, file.previous_filename].filter(Boolean)) {
+      const sensitive = SENSITIVE_PATHS.find(([, pattern]) => pattern.test(name));
+      if (sensitive) {
+        review.push(`${path} changes a ${sensitive[0]} path.`);
+        break;
+      }
+    }
+    if (file.additions > 0 && typeof file.patch !== 'string') {
+      review.push(`${path} could not be scanned (binary or too large); review it by hand.`);
+      continue;
+    }
+    let network = false;
+    for (const { number, text } of addedLines(file.patch ?? '')) {
+      for (const [rule, pattern] of BLOCKING_RULES) {
+        if (pattern.test(text)) blocking.push(`${path}:${number} adds what looks like a ${rule}.`);
+      }
+      network ||= NETWORK_CLIENT.test(text);
+      for (const host of urlHosts(text)) if (!knownHosts.has(host)) newHosts.add(host);
+    }
+    if (network) review.push(`${path} adds network client code.`);
+  }
+  if (newHosts.size) review.push(`Adds ${newHosts.size} outbound URL host(s) not found in the base tree.`);
+  return { blocking, review };
+}
+
+// Hosts already referenced anywhere in the checked-out (base) tree.
+function treeHosts(cwd = process.cwd()) {
+  const output = execFileSync('git', ['grep', '-h', '-o', '-I', '-E', 'https?://[A-Za-z0-9.-]+'],
+    { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return new Set(urlHosts(output));
+}
+
+module.exports = { addedLines, emails, publicIPv4s, safePath, scanFiles, treeHosts, urlHosts };
