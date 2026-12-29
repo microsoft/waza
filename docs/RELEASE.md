@@ -5,6 +5,22 @@ validation contract is `.github/workflows/release-validation.yml`; the reusable
 qualification contract is `.github/workflows/release-qualification.yml`.
 Every publisher must use the exact source SHA that completed qualification.
 
+## Issue completion and milestone closeout
+
+Use `Fixes #N` in the PR that fully fixes an issue. Use `Refs #N` for partial
+stack layers, umbrella issues, and release trackers; only the last layer that
+completes an issue closes it. A completed issue stays in its milestone and
+counts as done before publication. Closed means fixed, not shipped. The
+planner and tag gate review the remaining open milestone work; close the
+release milestone after publication, not when its individual fixes merge.
+
+For historical fixes, verify that the PR fully addresses the issue and that
+its merge commit is on `main`. Before manually closing an unpublished
+milestone issue, verify that GitHub links the merged PR as a closing reference
+and that no closing PR remains open. Link the verified fix in the closing
+comment. The [release scope guard](CI-CD-GUIDE.md#approval-based-releases)
+reopens completed closures without verified evidence before publication.
+
 ## Merged-PR feedback reflection
 
 `.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free

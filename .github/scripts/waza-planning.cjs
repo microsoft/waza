@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { closingPullFields, commitOnMain, mergedToMain } = require('./release-scope-guard.cjs');
 
 const REPO = { owner: 'microsoft', repo: 'waza' };
 const TYPES = ['bug', 'feature', 'enhancement', 'docs', 'chore', 'spike', 'infrastructure'].map(s => `type:${s}`);
@@ -628,14 +629,25 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   // An open review-workflow issue blocks that workflow's next run, so it is scheduled now and never backlogged.
   const gatingIds = gatingWorkflowIds();
   const gating = new Map([...byIssue.values()].map(issue => [issue.number, gatingWorkflow(issue, gatingIds)]).filter(([, id]) => id));
+  let carriedClosures = [];
   if (sweep) {
     // Closure candidates outside this cohort stay listed, and keep gating intake off, until a later review drops them.
     const prior = ((oldPlan?.body ?? '').replaceAll('\r\n', '\n').split('\n\n### Closure candidates (human review)\n')[1] ?? '').split('\n\n')[0];
-    plan.closures.push(...prior.split('\n').map(line => /^- #(\d+): (.+)$/.exec(line))
+    carriedClosures = prior.split('\n').map(line => /^- #(\d+): (.+)$/.exec(line))
       .filter(m => m && byIssue.has(Number(m[1])) && !cohort.has(Number(m[1])))
-      .map(m => ({ number: Number(m[1]), evidence: m[2], ...(gating.has(Number(m[1])) ? { gating_disposition: 'carried' } : {}) }))
-      .filter(c => c.gating_disposition || !unreleasedScope(byIssue.get(c.number), releases)));
+      .map(m => ({ number: Number(m[1]), evidence: m[2], ...(gating.has(Number(m[1])) ? { gating_disposition: 'carried' } : {}) }));
   }
+  const closureScopes = new Map();
+  for (const { number, gating_disposition } of [...plan.closures, ...carriedClosures]) {
+    const target = byIssue.get(number);
+    if (!target || (gating.has(number) && gating_disposition !== undefined)) continue;
+    const proposed = proposedRelease.get(number);
+    const version = unreleasedScope(target, releases) ??
+      (VERSION.test(proposed) && releases.get(proposed)?.state !== 'closed' ? proposed : null);
+    if (version) closureScopes.set(number, version);
+  }
+  const verifiedClosures = await landedIssues(github, [...closureScopes.keys()], true, true);
+  plan.closures.push(...carriedClosures.filter(c => !closureScopes.has(c.number) || verifiedClosures.has(c.number)));
   const closing = new Set(plan.closures.map(closure => closure.number));
   // A milestone left open after its release was published is not a scheduling target.
   const published = new Set((await github.paginate(github.rest.repos.listReleases, { ...REPO, per_page: 100 }))
@@ -774,12 +786,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
   }
   for (const closure of plan.closures) {
-    const target = byIssue.get(closure.number);
-    if (!target) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
-    const disputedFinding = gating.has(closure.number) && closure.gating_disposition !== undefined;
-    const unreleased = disputedFinding ? null : unreleasedScope(target, releases) ?? [proposedRelease.get(closure.number)]
-      .find(version => VERSION.test(version) && releases.get(version)?.state !== 'closed');
-    if (unreleased) throw new Error(`#${closure.number} is scoped to unpublished ${unreleased}; it stays open until that release publishes.`);
+    if (!byIssue.has(closure.number)) throw new Error(`Closure candidate #${closure.number} is not an open implementation issue.`);
+    const unreleased = closureScopes.get(closure.number);
+    if (unreleased && !verifiedClosures.has(closure.number)) {
+      throw new Error(`#${closure.number} is scoped to unpublished ${unreleased} without a verified closing PR on main.`);
+    }
   }
   if (!enabled) {
     for (const item of plan.issues) {
@@ -1133,7 +1144,6 @@ const DIGEST_CHUNK_BYTES = 20000;
 const SWEEP_ISSUE_BYTES = 8000;
 const SWEEP_PULL_LIMIT = 40;
 const FOCUSED_CONTEXT_LIMIT = 20;
-const CLOSING_PULL_FIELDS = 'closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { totalCount nodes { number state baseRefName baseRepository { nameWithOwner } } }';
 
 function compact(text, max) {
   const value = (text ?? '').replace(/\s+/g, ' ').trim();
@@ -1190,36 +1200,42 @@ function markerMetadata(comment) {
   };
 }
 
-function closingPulls(node) {
+function closingPulls(node, verifyOnMain) {
   const refs = node.closedByPullRequestsReferences;
-  if (refs.totalCount > refs.nodes.length) throw new Error(`Too many linked pull requests on #${node.number}.`);
+  if (refs.totalCount !== refs.nodes.length) throw new Error(`Incomplete linked pull request evidence for #${node.number}.`);
   const repository = `${REPO.owner}/${REPO.repo}`;
   return refs.nodes.map(pr => ({ number: pr.number, state: pr.state,
-    merged_to_main: pr.state === 'MERGED' && pr.baseRefName === 'main' &&
-      pr.baseRepository?.nameWithOwner?.toLowerCase() === repository.toLowerCase() }));
+    merged_to_main: mergedToMain(pr, repository),
+    ...(verifyOnMain ? { oid: pr.mergeCommit?.oid } : {}) }));
 }
 
 // `settled` also requires no open closing PR, so unfinished follow-up work does not count as landed.
-async function landedIssues(github, numbers, settled = false) {
+async function landedIssues(github, numbers, settled = false, verifyOnMain = false) {
   const landed = new Set();
   for (let offset = 0; offset < numbers.length; offset += SWEEP_LIMIT) {
-    for (const [number, pulls] of await linkedPullRequests(github, numbers.slice(offset, offset + SWEEP_LIMIT))) {
-      if (pulls.some(pr => pr.merged_to_main) && !(settled && pulls.some(pr => pr.state === 'OPEN'))) landed.add(number);
+    for (const [number, pulls] of await linkedPullRequests(github, numbers.slice(offset, offset + SWEEP_LIMIT), verifyOnMain)) {
+      if (settled && pulls.some(pr => pr.state === 'OPEN')) continue;
+      for (const pull of pulls) {
+        if (pull.merged_to_main && (!verifyOnMain || await commitOnMain(github, REPO, pull.oid))) {
+          landed.add(number);
+          break;
+        }
+      }
     }
   }
   return landed;
 }
 
-async function linkedPullRequests(github, numbers) {
+async function linkedPullRequests(github, numbers, verifyOnMain = false) {
   if (!numbers.length) return new Map();
   if (!numbers.every(positive)) throw new Error('Invalid issue number in planner inventory.');
-  const fields = numbers.map(n => `i${n}: issue(number: ${n}) { number ${CLOSING_PULL_FIELDS} }`);
+  const fields = numbers.map(n => `i${n}: issue(number: ${n}) { number ${closingPullFields} }`);
   const result = await github.graphql(`query($owner: String!, $repo: String!) {
     repository(owner: $owner, name: $repo) { ${fields.join('\n')} } }`, REPO);
   return new Map(numbers.map(number => {
     const node = result.repository[`i${number}`];
     if (node?.number !== number) throw new Error(`Missing linked pull request evidence for #${number}.`);
-    return [number, closingPulls(node)];
+    return [number, closingPulls(node, verifyOnMain)];
   }));
 }
 

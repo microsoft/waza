@@ -1039,11 +1039,11 @@ test('sweep intake advances its own cursor through unlabeled issues above the ce
   assert.equal(priority.next, '9 12 14');
 });
 
-test('fixed but unpublished issues are never closure candidates', async () => {
+test('unpublished closure candidates require a linked fix verified on main', async () => {
   const run = context('schedule', {});
   const open = { number: 1, title: 'v0.42.6', state: 'open' };
   const shipped = { number: 2, title: 'v0.42.5', state: 'closed' };
-  const build = () => fake({ milestones: [open, shipped], repoLabels: plannerLabels(), issues: [
+  const build = (closingPulls = {}) => fake({ closingPulls, milestones: [open, shipped], repoLabels: plannerLabels(), issues: [
     issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(open) }),
     issue(1254, [...readyTags, 'release:v0.42.6']),
     issue(1200, [...readyTags, 'release:v0.42.5'], { milestone: structuredClone(shipped) })] });
@@ -1052,8 +1052,33 @@ test('fixed but unpublished issues are never closure candidates', async () => {
     for (const enabled of [false, true]) {
       const f = build();
       await assert.rejects(planRelease(f.github, run, fullPlan(items, { closures: [{ number, evidence: 'Fixed by merged #1271.' }] }), enabled),
-        /unpublished v0\.42\.6; it stays open/);
+        /unpublished v0\.42\.6 without a verified closing PR on main/);
       assert.deepEqual(f.writes, []);
+    }
+    const oid = 'a'.repeat(40);
+    const merged = { number: 1271, state: 'MERGED', baseRefName: 'main',
+      baseRepository: { nameWithOwner: 'microsoft/waza' }, mergeCommit: { oid } };
+    for (const [pulls, onMain, compares] of [[ [merged], true, 1 ], [ [merged], false, 1 ],
+      [ [merged, { ...merged, number: 1272, state: 'OPEN' }], true, 0 ]]) {
+      const f = build({ 1253: pulls });
+      let comparisons = 0;
+      f.github.rest.repos.compareCommitsWithBasehead = async params => {
+        assert.deepEqual(params, { owner: 'microsoft', repo: 'waza', basehead: `${oid}...main`, per_page: 1 });
+        comparisons++;
+        return { data: { status: onMain ? 'ahead' : 'diverged', base_commit: { sha: oid },
+          merge_base_commit: { sha: onMain ? oid : 'b'.repeat(40) } } };
+      };
+      const result = planRelease(f.github, run, fullPlan(items, {
+        closures: [{ number: 1253, evidence: 'Fixed by merged #1271; not yet shipped.' }],
+      }), true);
+      if (onMain && compares) {
+        assert.match(await result, /#1253: Fixed by merged #1271; not yet shipped\./);
+        assert.equal(f.issues.find(item => item.number === 1253).state, 'open');
+      } else {
+        await assert.rejects(result, /without a verified closing PR on main/);
+        assert.deepEqual(f.writes, []);
+      }
+      assert.equal(comparisons, compares);
     }
   }
   const f = build();
