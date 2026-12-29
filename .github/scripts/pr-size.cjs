@@ -134,4 +134,4 @@ async function check({ github, context, core }) {
   return result;
 }
 
-module.exports = { LIMIT, bodyMarker, check, countChangedLines, evaluate, excludedPath };
+module.exports = { LIMIT, bodyMarker, check, countChangedLines, evaluate, excludedPath, visibleLines };
