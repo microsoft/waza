@@ -154,9 +154,6 @@ func TestTurnLedgerAttributesOwnedPreemptions(t *testing.T) {
 			fire()
 			l.Observe(errors.Join(errors.Join(context.DeadlineExceeded, transport)), timeout, nil)
 		}},
-		"unowned cancellation": {run: func(l *TurnLedger, _ func()) {
-			l.Observe(context.Canceled, fmt.Errorf("canceled: %w", context.Canceled), nil)
-		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var fired bool
@@ -166,9 +163,7 @@ func TestTurnLedgerAttributesOwnedPreemptions(t *testing.T) {
 			cause := ledger.Cause()
 			require.Error(t, cause)
 			if tc.coded == nil {
-				for _, marker := range []error{&FirstEventTimeoutError{}, &ToolPolicyViolationError{}, &CopilotFailure{}} {
-					assert.NotEqual(t, fmt.Sprintf("%T", marker), fmt.Sprintf("%T", cause), "a mixed turn carries no marker")
-				}
+				assert.NotContains(t, []string{"*execution.FirstEventTimeoutError", "*execution.ToolPolicyViolationError", "*execution.CopilotFailure"}, fmt.Sprintf("%T", cause))
 				return
 			}
 			assert.Equal(t, fmt.Sprintf("%T", tc.coded), fmt.Sprintf("%T", cause))

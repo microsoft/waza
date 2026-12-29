@@ -206,6 +206,7 @@ func TestClassifyRunErrorCodesATrialTimeout(t *testing.T) {
 		"follow-up":  &followUpTimeoutEngine{execution.NewMockEngine("m")},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
 			dir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "slow.yaml"), []byte("id: slow\ninputs:\n  prompt: slow\n  follow_up_prompts: [more]\n"), 0o600))
 			spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 1, TrialsPerTask: 1}}
