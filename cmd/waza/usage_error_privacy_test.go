@@ -110,7 +110,6 @@ func TestUsageTelemetry_SeededSecretsStayLocal(t *testing.T) {
 // to the request timeout, so waiting out a stall fails.
 func TestUsageTelemetry_CollectorFailuresKeepClassifiedOutcome(t *testing.T) {
 	const slack = 500 * time.Millisecond
-	isolateUsageTelemetry(t)
 	t.Cleanup(usagetelemetry.OverrideErrorTaxonomy11ForTesting(true))
 	args := []string{"--no-update-check", "run", filepath.Join(t.TempDir(), "missing.yaml")}
 	failing := newRawCollector(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
@@ -129,6 +128,7 @@ func TestUsageTelemetry_CollectorFailuresKeepClassifiedOutcome(t *testing.T) {
 		"stalled": {stalled, false, 1, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
+			isolateUsageTelemetry(t) // a spooled event must not replay into another case
 			if tc.optOut {
 				t.Setenv("DO_NOT_TRACK", "1")
 			}

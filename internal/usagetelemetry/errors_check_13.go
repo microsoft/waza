@@ -6,6 +6,8 @@ const (
 	ErrorCheckSkillInvalid      ErrorCode = "check_skill_invalid"
 	ErrorCheckInputUnreadable   ErrorCode = "check_input_unreadable"
 	ErrorCheckOutputWriteFailed ErrorCode = "check_output_write_failed"
+	ErrorCheckSkillNotFound     ErrorCode = "check_skill_not_found"
+	ErrorCheckCwdUnavailable    ErrorCode = "check_cwd_unavailable"
 )
 
 var _ = registerErrors(
@@ -14,6 +16,11 @@ var _ = registerErrors(
 		"Fix SKILL.md so it starts with a `---`-delimited block of valid YAML frontmatter."),
 	runSpec13(ErrorCheckInputUnreadable, "input", FaultUser, "Check the read permissions of SKILL.md and its eval files."),
 	runSpec13(ErrorCheckOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
+	runSpec13(ErrorCheckSkillNotFound, "input", FaultUser,
+		"Pass a directory that contains SKILL.md, or a skill name listed by `waza check` with no argument."),
+	runSpec13(ErrorCheckCwdUnavailable, "input", FaultUser, hintCwdUnavailable),
 )
 
 const hintOutputWrite = "Check that the output pipe or redirect target is still open and writable."
+
+const hintCwdUnavailable = "Run waza from an existing directory you can read."

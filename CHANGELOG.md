@@ -70,10 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Taxonomy 1.3 adds 5 `new_eval_*` codes for failures after `waza new eval`
   starts, with `outcome: runtime_error` (#1635), and `run_discovery_incomplete`
   for a `waza run --discover --strict` run that rejects only some skills;
-  `run_discovery_empty` now covers discovery that finds no eval (#1636). No CLI
-  sends these codes yet. A test checks that every code source names declared
-  identifiers, allowlisted external symbols such as Cobra's flag validators, or
-  a code listed as pending (#1256).
+  `run_discovery_empty` now covers discovery that finds no eval (#1636).
+  `waza run` sends `run_discovery_incomplete` as described below. A test
+  checks that every code source names declared identifiers, allowlisted external
+  symbols such as Cobra's flag validators, or a code listed as pending (#1256).
 - Taxonomy 1.3 adds 13 codes for failures after `waza grade` starts, each tied
   to its command with `outcome: runtime_error`. No CLI sends these codes yet
   (#1635).
@@ -101,6 +101,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza coverage` classifies an invalid `--format`, a missing or non-directory
   root, no skills found, a denied directory walk and a failed JSON report
   write as taxonomy 1.3 codes (#1634).
+- `waza coverage` classifies a malformed or invalid `.waza.yaml` as
+  `coverage_config_invalid` (#1634).
+- The `waza tokens` subcommands classify invalid flag values, `tokens compare`
+  outside a git repository, typed Copilot failures in `tokens suggest`, failed
+  report writes, a missing path argument, an invalid `.token-limits.json` and
+  a denied skill file read as taxonomy 1.3 codes (#1634).
+- `waza tokens check`, `profile` and `suggest` stop on a malformed or invalid
+  `.waza.yaml` and report `tokens_config_invalid` instead of silently using
+  defaults, as does `tokens compare` when it reads skill paths or limits from
+  the working tree. Pipelines with a broken `.waza.yaml` that passed before
+  now fail until the file is fixed (#1696).
+- `waza check`, `spec verify`, `coverage` and the `waza tokens` subcommands
+  classify an unreadable working directory as `*_cwd_unavailable`, and
+  `waza check` and `waza tokens` classify a skill name the workspace does not
+  contain as `*_skill_not_found`, through the new `workspace.ErrCwdUnavailable`
+  and `workspace.ErrSkillNotFound` sentinels. `waza check` also classifies a
+  directory without SKILL.md as `check_skill_not_found` (#1634).
+- `waza run` classifies a skill name argument the workspace does not contain as
+  `run_skill_not_found`, and an unreadable working directory as
+  `run_cwd_unavailable` (#1636).
+- `waza run` classifies a Copilot send or session-resume failure as
+  `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
+  rejection where some skills have an eval as `run_discovery_incomplete`. A
+  model the account or provider does not offer stays unclassified (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -199,6 +223,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza runner telemetry --otlp-header Host=...` sends that value as the HTTP
   request host. A collector reached by IP or a load balancer no longer sees
   the URL host instead.
+- Usage telemetry events undelivered at exit are kept in a small private spool
+  and replayed unchanged by the next run that may collect (at most 32 events
+  and seven days). `waza telemetry disable` and `reset-id` delete it (#1716).
 - The release planner removes `release:ready` from a release tracker before
   changing its scope or verified markers, and adds it back only after them when
   the tracker is still ready. After writing new markers it also removes a

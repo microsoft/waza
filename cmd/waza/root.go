@@ -191,7 +191,7 @@ var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
 	"new eval":        classifyNewEvalError,
 	"check":           withProjectConfigCode(usagetelemetry.ErrorCheckConfigInvalid, classifyCheckError),
 	"spec verify":     classifySpecError,
-	"coverage":        classifyCoverageError,
+	"coverage":        withProjectConfigCode(usagetelemetry.ErrorCoverageConfigInvalid, classifyCoverageError),
 	"init":            withProjectConfigCode(usagetelemetry.ErrorInitConfigInvalid, nil),
 	"registry search": withProjectConfigCode(usagetelemetry.ErrorRegistrySearchConfigInvalid, nil),
 	"results list":    withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
@@ -209,6 +209,8 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorAggregateInvalidInput
 	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
 		return usagetelemetry.ErrorIsolationInvalidInput
+	case strings.HasPrefix(command, "tokens "):
+		return classifyTokensError(command, err)
 	}
 	if classify, ok := commandErrorClassifiers[command]; ok {
 		return classify(err)

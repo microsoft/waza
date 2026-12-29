@@ -7,6 +7,8 @@ const (
 	ErrorCoverageNoSkills          ErrorCode = "coverage_no_skills"
 	ErrorCoverageInputUnreadable   ErrorCode = "coverage_input_unreadable"
 	ErrorCoverageOutputWriteFailed ErrorCode = "coverage_output_write_failed"
+	ErrorCoverageCwdUnavailable    ErrorCode = "coverage_cwd_unavailable"
+	ErrorCoverageConfigInvalid     ErrorCode = "coverage_config_invalid"
 )
 
 var _ = registerErrors(
@@ -16,4 +18,6 @@ var _ = registerErrors(
 		"Run from the project root, or pass `--path` with the directory that holds your skills."),
 	runSpec13(ErrorCoverageInputUnreadable, "input", FaultUser, "Check the read permissions of the skill and eval directories."),
 	runSpec13(ErrorCoverageOutputWriteFailed, "execute", FaultUser, hintOutputWrite),
+	runSpec13(ErrorCoverageCwdUnavailable, "input", FaultUser, hintCwdUnavailable),
+	runSpec13(ErrorCoverageConfigInvalid, "input", FaultUser, "Fix the `.waza.yaml` errors shown above."),
 )

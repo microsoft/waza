@@ -73,9 +73,9 @@ themselves collected.
 | Command | Effect |
 |---------|--------|
 | `waza telemetry status` | Show whether collection is active, why, the persistent setting, and whether an installation ID exists |
-| `waza telemetry disable` | Persistently disable collection, delete the installation ID, and discard pending events |
+| `waza telemetry disable` | Persistently disable collection, delete the installation ID, and discard pending and spooled events |
 | `waza telemetry enable` | Remove a persistent disable; other opt-outs still apply |
-| `waza telemetry reset-id` | Delete the installation ID |
+| `waza telemetry reset-id` | Delete the installation ID and any spooled events |
 
 Settings are stored in `~/.waza/telemetry.json`. Updates are serialized across Waza processes with a short-lived `telemetry.json.lock` file. On Windows, the lock remains busy while its deletion is pending; actual permission errors are reported without waiting for the lock. Before each request, including retries, running Waza processes check the settings and local revocation records. `disable` and `reset-id` write the revocation time and, when an ID exists, its SHA-256 fingerprint before replacing the settings. If an open file blocks replacement on Windows, pending events are dropped and a new Waza process cannot reuse that ID. If the settings or fingerprint cannot be fully updated, telemetry stays off and `waza telemetry status` reports the incomplete command until it is retried successfully. Retry the command after the file is released. Requests already in flight cannot be recalled.
 
@@ -308,6 +308,11 @@ SKILL.md read and a failed report write the same way ([#1634](https://github.com
 Copilot judge, input file and report write failures the same way ([#1634](https://github.com/microsoft/waza/issues/1634)).
 `waza coverage` classifies its option, root, empty scan, directory walk and
 report write failures the same way ([#1634](https://github.com/microsoft/waza/issues/1634)).
+The `waza tokens` subcommands classify their option, path, token limits,
+file read, git repository, Copilot, `.waza.yaml` and report write failures the
+same way ([#1634](https://github.com/microsoft/waza/issues/1634)).
+All four classify an unreadable working directory, and `waza check` and
+`waza tokens` a skill name the workspace does not contain ([#1634](https://github.com/microsoft/waza/issues/1634)).
 
 ### Error groups snapshot 1.0 (contract, not yet produced)
 
@@ -397,9 +402,16 @@ apply the labels also need code-owner review.
 
 ## Delivery
 
-Events are kept in memory only, capped per process, and sent best-effort over
+Events are kept in memory, capped per process, and sent best-effort over
 HTTPS periodically while running and when the process exits. Delivery is bounded by a short shutdown deadline
-of about one second, with one retry. Slow, failing, or offline collectors drop
+of about one second, with one retry. Events undelivered at that deadline are
+written, user-only, to `telemetry.json.spool` beside the settings (at most 32
+bodies, oldest dropped first, none older than seven days). The next process that
+may collect sends them byte for byte before its own events, and the collector
+deduplicates by `event_id`. Replay never creates an installation ID. A spool
+that is corrupt, or whose ID was disabled, reset, revoked, or replaced, is
+deleted unsent, as it is by `waza telemetry disable` and `reset-id`; an environment or
+flag opt-out leaves it for later. CI runs never spool. Otherwise, slow, failing, or offline collectors drop
 events silently. Telemetry never changes results, output, exit status, or
 diagnostic tracing.
 

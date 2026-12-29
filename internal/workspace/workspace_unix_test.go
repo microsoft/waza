@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,5 +120,22 @@ func TestDetectContextRejectsNonRegularSkillDefinitions(t *testing.T) {
 				t.Fatalf("expected the independent regular alpha skill to be retained, got %+v", got.ctx)
 			}
 		})
+	}
+}
+
+func TestGetwdAndAbsMarkARemovedWorkingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Remove(dir); err != nil {
+		t.Fatalf("remove cwd: %v", err)
+	}
+	if _, err := Getwd(); !errors.Is(err, ErrCwdUnavailable) {
+		t.Errorf("Getwd() error = %v, want ErrCwdUnavailable", err)
+	}
+	if _, err := Abs("relative"); !errors.Is(err, ErrCwdUnavailable) {
+		t.Errorf("Abs(relative) error = %v, want ErrCwdUnavailable", err)
+	}
+	if got, err := Abs("/abs"); err != nil || got != "/abs" {
+		t.Errorf("Abs(/abs) = %q, %v; want /abs without reading the cwd", got, err)
 	}
 }

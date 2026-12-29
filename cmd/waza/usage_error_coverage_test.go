@@ -142,3 +142,22 @@ func TestCoverageBoundariesAdmitOnlyTheirCause(t *testing.T) {
 	assert.Equal(t, usagetelemetry.NoErrorCode, commandErrorCode("coverage", specInvalidOptionsError(errors.New("x")), true),
 		"a spec code never classifies coverage")
 }
+
+func TestCoverageMalformedProjectConfigIsCoded(t *testing.T) {
+	root := t.TempDir()
+	writeCheckSkill(t, filepath.Join(root, "skills", "alpha"), "---\nname: alpha\n---\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".waza.yaml"), []byte("unexpected: secret-marker\n"), 0o644))
+	err := runCoverageForTest(t, new(bytes.Buffer), root)
+	require.ErrorContains(t, err, `.waza.yaml line 1: unknown key "unexpected"`)
+	require.Equal(t, usagetelemetry.ErrorCoverageConfigInvalid, commandErrorCode("coverage", err, true))
+	spec, ok := usagetelemetry.LookupError(usagetelemetry.ErrorCoverageConfigInvalid)
+	require.True(t, ok)
+	assert.Equal(t, usagetelemetry.FaultUser, spec.Fault)
+	assert.Equal(t, "Fix the `.waza.yaml` errors shown above.", spec.Hint)
+
+	isolateUsageTelemetry(t)
+	got := invokeCLI(t, "--no-update-check", "coverage", root)
+	assert.Equal(t, ExitError, got.code)
+	assert.NotContains(t, got.stderr, "secret-marker")
+	assert.Contains(t, got.stderr, faultLine(usagetelemetry.ErrorCoverageConfigInvalid))
+}
