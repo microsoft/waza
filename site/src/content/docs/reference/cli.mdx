@@ -1713,6 +1713,9 @@ Structural analysis of SKILL.md files — reports token count, section count, co
 waza tokens profile [skill-name | path]
 ```
 
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
+
 **Flags:** `--format text|json`, `--tokenizer bpe|estimate`
 
 **Example:**
@@ -1730,6 +1733,9 @@ Get optimization suggestions.
 ```bash
 waza tokens suggest [skill-name]
 ```
+
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
 
 Analyzes SKILL.md and suggests:
 - Sections to shorten
