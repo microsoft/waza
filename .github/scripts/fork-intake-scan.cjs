@@ -3,6 +3,7 @@
 // Deterministic, conservative scan of a fork PR's added lines (#1768). It is a review aid, not proof a
 // patch is safe: it never reports matched values, only the rule, a sanitized path and the line number.
 const { execFileSync } = require('node:child_process');
+const { isIPv6 } = require('node:net');
 
 const BLOCKING_RULES = [
   ['private key', /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/],
@@ -13,7 +14,7 @@ const BLOCKING_RULES = [
   ].join('|'))],
   ['email address', { test: line => emails(line).length > 0 }],
   ['phone number', /(?<![\w.+-])(?:\(\d{3}\) ?\d{3}-\d{4}|\+\d{1,3}[ .-]\(?\d{2,4}\)?[ .-]\d{3,4}[ .-]\d{3,4}|\d{3}-\d{3}-\d{4})(?![\w-]|\.[\w.])/],
-  ['IP address', { test: line => publicIPv4s(line).length > 0 }],
+  ['IP address', { test: line => publicIPv4s(line).length > 0 || hasPublicIPv6(line) }],
 ];
 
 const EXAMPLE_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid|localhost|local)$/i;
@@ -50,6 +51,14 @@ function publicIPv4s(line) {
       (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) ||
       (a === 203 && b === 0 && c === 113) || (a === 100 && b >= 64 && b <= 127));
   });
+}
+
+function hasPublicIPv6(line) {
+  for (const [address] of line.matchAll(/(?<![\w:])(?:[23][\da-f]{3}):[\da-f:.]*(?![\w:])/gi)) {
+    const candidate = address.replace(/\.$/, '');
+    if (isIPv6(candidate) && !/^(?:2001:0?db8:|3fff:(?:0?[\da-f]{1,3})?:)/i.test(candidate)) return true;
+  }
+  return false;
 }
 
 function normalizeHost(host) {
