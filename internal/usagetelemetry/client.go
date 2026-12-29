@@ -74,10 +74,13 @@ type client struct {
 	idReady      bool
 	permissionAt time.Time
 	queue        [][]byte
+	replay       []spoolEvent
 	inFlight     []byte
+	inFlightAt   time.Time
 	retry        []spoolEvent
 	features     map[string]bool
 	stopping     atomic.Bool
+	claimMu      sync.Mutex
 
 	// modelMu guards model presence state only and is never held during I/O,
 	// so SDK callbacks never wait on installation-ID initialization.
@@ -153,6 +156,7 @@ func (c *client) discard() {
 	c.mu.Lock()
 	c.stopping.Store(true)
 	c.queue = nil
+	c.replay = nil
 	c.inFlight = nil
 	c.retry = nil
 	c.cancel()
@@ -382,6 +386,7 @@ func (c *client) finishShutdown(deadline time.Time) {
 func (c *client) run(ctx context.Context) {
 	defer close(c.done)
 	defer c.cancel()
+	c.claimSpool(ctx)
 	ticker := time.NewTicker(flushInterval)
 	defer ticker.Stop()
 	for {
@@ -407,19 +412,17 @@ func (c *client) run(ctx context.Context) {
 func (c *client) flush(ctx context.Context) bool {
 	for ctx.Err() == nil {
 		c.mu.Lock()
-		if len(c.queue) == 0 {
+		next, ok := c.nextLocked()
+		if !ok {
 			c.mu.Unlock()
 			return true
 		}
-		body := c.queue[0]
-		c.inFlight = body
-		c.queue[0] = nil
-		c.queue = c.queue[1:]
+		c.inFlight, c.inFlightAt = next.Body, next.At
 		c.mu.Unlock()
-		outcome := c.deliver(ctx, body)
+		outcome := c.deliver(ctx, next.Body)
 		c.mu.Lock()
 		if outcome == retryDelivery && c.inFlight != nil && !c.policy.CI {
-			c.retry = append(c.retry, spoolEvent{At: time.Now(), Body: body})
+			c.retry = append(c.retry, next)
 			if len(c.retry) > maxQueuedEvents {
 				c.retry[0] = spoolEvent{}
 				c.retry = c.retry[1:]
@@ -432,6 +435,23 @@ func (c *client) flush(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// nextLocked takes replayed events before newly queued ones.
+func (c *client) nextLocked() (spoolEvent, bool) {
+	if len(c.replay) > 0 {
+		next := c.replay[0]
+		c.replay[0] = spoolEvent{}
+		c.replay = c.replay[1:]
+		return next, true
+	}
+	if len(c.queue) == 0 {
+		return spoolEvent{}, false
+	}
+	body := c.queue[0]
+	c.queue[0] = nil
+	c.queue = c.queue[1:]
+	return spoolEvent{At: time.Now(), Body: body}, true
 }
 
 type deliveryOutcome int

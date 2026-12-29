@@ -1,7 +1,9 @@
 package usagetelemetry
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,4 +22,20 @@ func TestSpoolIsOwnerOnlyOnWindows(t *testing.T) {
 	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;" + user.User.Sid.String() + ")")
 	require.NoError(t, err)
 	assert.Equal(t, want.String(), sd.String())
+}
+
+func TestClaimKeepsNothingWhenSpoolRemovalFails(t *testing.T) {
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	name, err := windows.UTF16PtrFromString(spoolPath(path))
+	require.NoError(t, err)
+	// Without FILE_SHARE_DELETE the claim cannot remove the spool.
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	require.NoError(t, err)
+	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	c.claimSpool(context.Background())
+	require.NoError(t, windows.CloseHandle(h))
+	assert.Empty(t, c.replay)
+	assert.FileExists(t, spoolPath(path))
 }

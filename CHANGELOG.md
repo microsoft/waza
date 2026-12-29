@@ -220,6 +220,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Usage telemetry events undelivered at exit are kept in a small private spool
+  and replayed unchanged by the next run that may collect (at most 32 events
+  and seven days). `waza telemetry disable` and `reset-id` delete it (#1716).
 - The release planner removes `release:ready` from a release tracker before
   changing its scope or verified markers, and adds it back only after them when
   the tracker is still ready. After writing new markers it also removes a
