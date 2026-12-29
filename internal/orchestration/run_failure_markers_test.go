@@ -69,4 +69,12 @@ func TestMarkTrialTimeoutRequiresTheTrialDeadline(t *testing.T) {
 		require.EqualError(t, err, cause.Error(), name)
 	}
 	require.NoError(t, markTrialTimeout(t.Context(), context.DeadlineExceeded, false, nil, nil))
+
+	mixed := errors.Join(cause, errors.New("denied"))
+	resp := &execution.ExecutionResponse{ExecutionCause: mixed}
+	err := markTrialTimeout(t.Context(), context.DeadlineExceeded, false, resp, mixed)
+	_, returned := errors.AsType[*TrialTimeoutError](err)
+	_, retained := errors.AsType[*TrialTimeoutError](resp.ExecutionCause)
+	require.False(t, returned, "a timeout joined with another cause stays mixed")
+	require.False(t, retained, "a timeout joined with another cause stays mixed")
 }

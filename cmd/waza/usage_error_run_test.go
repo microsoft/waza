@@ -186,17 +186,34 @@ func (e *timeoutEngine) Execute(ctx context.Context, req *execution.ExecutionReq
 	return &execution.ExecutionResponse{ErrorMsg: err.Error(), ExecutionCause: err, WorkspaceDir: req.WorkspaceDir}, nil
 }
 
-// A trial that exhausts its own timeout is classified through the runner's
-// retained cause.
+// followUpTimeoutEngine completes the first turn and times out on the next.
+type followUpTimeoutEngine struct{ *execution.MockEngine }
+
+func (e *followUpTimeoutEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	if req.Message == "slow" {
+		return e.MockEngine.Execute(ctx, req)
+	}
+	return (&timeoutEngine{e.MockEngine}).Execute(ctx, req)
+}
+
+// A trial that exhausts its own timeout, in its first turn or a follow-up, is
+// classified through the runner's retained cause.
 func TestClassifyRunErrorCodesATrialTimeout(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "slow.yaml"), []byte("id: slow\ninputs:\n  prompt: slow\n"), 0o600))
-	spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 1, TrialsPerTask: 1}}
-	runner := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), &timeoutEngine{execution.NewMockEngine("m")}, orchestration.WithSkipGraders())
-	outcome, err := runner.RunBenchmark(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, 1, outcome.Digest.Errors)
-	cause := runnerOperationalCause(runner)
-	require.ErrorContains(t, cause, "trial timed out")
-	assert.Equal(t, usagetelemetry.ErrorRunTaskTimedOut, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
+	for name, engine := range map[string]execution.AgentEngine{
+		"first turn": &timeoutEngine{execution.NewMockEngine("m")},
+		"follow-up":  &followUpTimeoutEngine{execution.NewMockEngine("m")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "slow.yaml"), []byte("id: slow\ninputs:\n  prompt: slow\n  follow_up_prompts: [more]\n"), 0o600))
+			spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 1, TrialsPerTask: 1}}
+			runner := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine, orchestration.WithSkipGraders())
+			outcome, err := runner.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, outcome.Digest.Errors)
+			cause := runnerOperationalCause(runner)
+			require.ErrorContains(t, cause, "trial timed out")
+			assert.Equal(t, usagetelemetry.ErrorRunTaskTimedOut, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
+		})
+	}
 }

@@ -1648,18 +1648,34 @@ func (e *TrialTimeoutError) Unwrap() error { return e.Err }
 // markTrialTimeout marks the trial's failure, returned or retained, only when
 // its own deadline fired and the run context is live. The engine cannot tell
 // its deadline from the caller's, so only the runner decides this. Controlled
-// executions keep their existing causes.
+// executions keep their existing causes, and a timeout joined with another
+// cause, such as a tool-policy denial, stays a mixed failure.
 func markTrialTimeout(runCtx context.Context, execErr error, controlled bool, resp *execution.ExecutionResponse, err error) error {
 	if controlled || runCtx.Err() != nil || !errors.Is(execErr, context.DeadlineExceeded) {
+		return err
+	}
+	if resp != nil && joinsCauses(resp.ExecutionCause) {
 		return err
 	}
 	if resp != nil && resp.ExecutionCause != nil {
 		resp.ExecutionCause = &TrialTimeoutError{Err: resp.ExecutionCause}
 	}
-	if err != nil {
+	if err != nil && !joinsCauses(err) {
 		return &TrialTimeoutError{Err: err}
 	}
-	return nil
+	return err
+}
+
+// joinsCauses reports whether err's single-unwrap chain reaches a join of more
+// than one cause.
+func joinsCauses(err error) bool {
+	for err != nil {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			return len(joined.Unwrap()) > 1
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 // IncompleteOperationalCause wraps the retained causes when another errored
@@ -2991,6 +3007,7 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 			WorkspaceDir: resp.WorkspaceDir,
 			Prompt:       prompt,
 		})
+		err = markTrialTimeout(ctx, followCtx.Err(), false, followResp, err)
 		cancelFollow()
 		mergeLaterTurnResponse(resp, followResp, err)
 		if err != nil {
@@ -3134,6 +3151,7 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 		WorkspaceDir: resp.WorkspaceDir,
 		Prompt:       answer,
 	})
+	err = markTrialTimeout(ctx, followCtx.Err(), false, followResp, err)
 	cancelFollow()
 	mergeLaterTurnResponse(resp, followResp, err)
 	if err != nil {
