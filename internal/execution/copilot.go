@@ -902,9 +902,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	cancelSendCtx := func(error) {}
 	cancelSkillCtx := func() {}
 	var canceledForSkill atomic.Bool
-	var turnMark turnFailureMark
+	turn := &TurnLedger{}
 	// Registered before the teardown defer so it runs after it on every path.
-	defer func() { turnMark.apply(resp) }()
+	defer func() { turn.settle(resp, e.exposedExecutionCause) }()
 	defer func() {
 		defer cancelSkillCtx()
 		defer cancelSendCtx(nil)
@@ -921,7 +921,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}()
 		if sessionAbandoned {
-			turnMark.sibling = true
+			turn.note(errors.New("abandoned unresponsive Copilot session after force stop"))
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
 		}
@@ -968,7 +968,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				cleanupErr = errors.New("session cleanup abandoned after cancellation grace")
 			}
 			resp.Success = false
-			turnMark.sibling = true
+			turn.observeTeardown(err, abandoned)
 			cleanupMsg := fmt.Sprintf("session teardown failed: %v", cleanupErr)
 			if resp.ErrorMsg == "" {
 				resp.ErrorMsg = cleanupMsg
@@ -1246,6 +1246,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	finishEvents()
 
 	var errMsg string
+	var sendCoded error
 
 	if err != nil {
 		// If the context was canceled because we detected a skill invocation
@@ -1275,7 +1276,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			eventMessage := eventsCollector.ErrorMessage()
 			diagnosticMessage := diagnosticEventMessage
 			eventsMu.Unlock()
-			turnMark.mark, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
+			sendCoded, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
 		}
 		if err != nil && e.diagnostics != nil {
@@ -1336,6 +1337,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		skillInvocations = append([]SkillInvocation(nil), eventsCollector.SkillInvocations...)
 		toolCalls = eventsCollector.ToolCalls()
 	}()
+	turn.observe(err, sendCoded)
 	resp = &ExecutionResponse{
 		FinalOutput:           finalOutput,
 		Events:                copilotevents.FromSDK(collectedEvents),
@@ -1344,7 +1346,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		DurationMs:            duration.Milliseconds(),
 		ToolCalls:             toolCalls,
 		ErrorMsg:              errMsg,
-		ExecutionCause:        e.exposedExecutionCause(err),
+		ExecutionCause:        e.exposedExecutionCause(turn.Cause()),
 		Success:               err == nil && workspaceCaptureErr == nil,
 		ExecutionSucceeded:    err == nil,
 		WorkspaceDir:          workspaceDir,
@@ -1362,7 +1364,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 	if rejected := req.UserInput.rejectionsSince(userInputRejectionMark); rejected != nil {
 		resp.ExecutionSucceeded = false
-		turnMark.sibling = true
+		turn.note(rejected)
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = rejected.Error()
@@ -1374,7 +1376,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	if denials := policyRecorder.snapshot(); len(denials) > 0 {
 		resp.ExecutionSucceeded = false
-		turnMark.sibling = true
+		turn.note(errors.New(ToolPolicyViolationMessage(len(denials))))
 		resp.ToolPolicyDenials = denials
 		for _, d := range denials {
 			if e.diagnostics != nil {
