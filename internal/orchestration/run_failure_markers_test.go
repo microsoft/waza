@@ -43,38 +43,28 @@ func TestRunBenchmarkResetsIncompleteOperationalCause(t *testing.T) {
 	require.False(t, incomplete)
 }
 
-// Only a trial's own deadline, with the run still live, marks a timeout.
-func TestMarkTrialTimeoutRequiresTheTrialDeadline(t *testing.T) {
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	cause := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
+// Only a trial's own deadline, with the run still live, is the turn's owned
+// preemption.
+func TestTrialLedgerOwnsOnlyTheTrialDeadline(t *testing.T) {
+	expired, cancelExpired := context.WithTimeout(t.Context(), 0)
+	defer cancelExpired()
+	canceledTurn, cancelTurn := context.WithCancel(t.Context())
+	cancelTurn()
+	canceledRun, cancelRun := context.WithCancel(t.Context())
+	cancelRun()
 	for name, tc := range map[string]struct {
-		run        context.Context
-		execErr    error
-		controlled bool
-		marked     bool
+		run, turn context.Context
+		marked    bool
 	}{
-		"trial deadline":    {t.Context(), context.DeadlineExceeded, false, true},
-		"run canceled":      {canceled, context.DeadlineExceeded, false, false},
-		"trial canceled":    {t.Context(), context.Canceled, false, false},
-		"no trial deadline": {t.Context(), nil, false, false},
-		"controlled":        {t.Context(), context.DeadlineExceeded, true, false},
+		"trial deadline":  {t.Context(), expired, true},
+		"run canceled":    {canceledRun, expired, false},
+		"turn canceled":   {t.Context(), canceledTurn, false},
+		"turn still live": {t.Context(), t.Context(), false},
 	} {
-		resp := &execution.ExecutionResponse{ExecutionCause: cause}
-		err := markTrialTimeout(tc.run, tc.execErr, tc.controlled, resp, cause)
-		_, returned := errors.AsType[*TrialTimeoutError](err)
-		_, retained := errors.AsType[*TrialTimeoutError](resp.ExecutionCause)
-		require.Equal(t, tc.marked, returned, name)
-		require.Equal(t, tc.marked, retained, name)
-		require.EqualError(t, err, cause.Error(), name)
+		ledger := trialLedger(tc.run, tc.turn)
+		ledger.Observe(context.DeadlineExceeded, errors.New("trial timed out: context deadline exceeded"), nil)
+		_, marked := errors.AsType[*TrialTimeoutError](ledger.Cause())
+		require.Equal(t, tc.marked, marked, name)
+		require.EqualError(t, ledger.Cause(), "trial timed out: context deadline exceeded", name)
 	}
-	require.NoError(t, markTrialTimeout(t.Context(), context.DeadlineExceeded, false, nil, nil))
-
-	mixed := errors.Join(cause, errors.New("denied"))
-	resp := &execution.ExecutionResponse{ExecutionCause: mixed}
-	err := markTrialTimeout(t.Context(), context.DeadlineExceeded, false, resp, mixed)
-	_, returned := errors.AsType[*TrialTimeoutError](err)
-	_, retained := errors.AsType[*TrialTimeoutError](resp.ExecutionCause)
-	require.False(t, returned, "a timeout joined with another cause stays mixed")
-	require.False(t, retained, "a timeout joined with another cause stays mixed")
 }

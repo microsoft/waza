@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -183,7 +184,8 @@ type timeoutEngine struct{ *execution.MockEngine }
 func (e *timeoutEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 	<-ctx.Done()
 	err := fmt.Errorf("trial timed out: %w", ctx.Err())
-	return &execution.ExecutionResponse{ErrorMsg: err.Error(), ExecutionCause: err, WorkspaceDir: req.WorkspaceDir}, nil
+	req.Causes.Observe(ctx.Err(), err, nil)
+	return &execution.ExecutionResponse{ErrorMsg: err.Error(), ExecutionCause: req.Causes.Cause(), WorkspaceDir: req.WorkspaceDir}, nil
 }
 
 // followUpTimeoutEngine completes the first turn and times out on the next.
@@ -213,7 +215,12 @@ func TestClassifyRunErrorCodesATrialTimeout(t *testing.T) {
 			require.Equal(t, 1, outcome.Digest.Errors)
 			cause := runnerOperationalCause(runner)
 			require.ErrorContains(t, cause, "trial timed out")
-			assert.Equal(t, usagetelemetry.ErrorRunTaskTimedOut, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
+			benchErr := benchmarkErrorWithDetails("benchmark completed", outcome, cause)
+			code := classifyRunError(benchErr)
+			assert.Equal(t, usagetelemetry.ErrorRunTaskTimedOut, code)
+			var stderr bytes.Buffer
+			reportExitWith(&stderr, benchErr, failureContext{code: code, annotate: true})
+			assert.Contains(t, stderr.String(), "(run_task_timed_out)", "a task timeout prints its fault line")
 		})
 	}
 }

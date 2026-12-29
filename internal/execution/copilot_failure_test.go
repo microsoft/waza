@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -150,9 +151,10 @@ func TestCopilotExecuteMarksSendFailure(t *testing.T) {
 			resp, err := sendFailureEngine(t, tc.err, tc.disconnect).Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true})
 			require.NoError(t, err)
 			require.Error(t, resp.ExecutionCause)
-			// A real teardown failure is joined to the cause, so runner markers
-			// see a mixed failure.
-			assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
+			assert.True(t, strings.HasPrefix(resp.ErrorMsg, resp.ExecutionCause.Error()))
+			if tc.disconnect == nil {
+				assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
+			}
 			failure, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
 			require.Equal(t, tc.marked, marked)
 			if marked {
@@ -226,9 +228,7 @@ func TestCopilotExecuteWithholdsSendMarkerAfterDenial(t *testing.T) {
 	resp, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true, ToolPolicy: NewToolPolicy(&declared)})
 	require.NoError(t, err)
 	require.Len(t, resp.ToolPolicyDenials, 1)
-	require.ErrorContains(t, resp.ExecutionCause, "boom")
-	_, denied := errors.AsType[*ToolPolicyViolationError](resp.ExecutionCause)
-	require.True(t, denied)
+	require.EqualError(t, resp.ExecutionCause, "boom\n"+ToolPolicyViolationMessage(1))
 	_, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
 	assert.False(t, marked)
 }
