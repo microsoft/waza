@@ -36,7 +36,7 @@ function enclosing(lines, line) {
     writeFileSync(join(cwd, 'after'), changed.join('\n') + '\n');
     const result = spawnSync('git', ['--no-replace-objects', 'diff', '--no-index', '--no-ext-diff', '--no-textconv',
       '--no-color', '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--unified=0', '--function-context', 'before', 'after'],
-    { cwd, encoding: 'utf8', timeout: 15_000, maxBuffer: blobCap * 2 });
+    { cwd, encoding: 'utf8', timeout: 15_000, maxBuffer: blobCap * 3 });
     if (result.error) throw result.error;
     if (result.status !== 1) throw new Error('Could not locate cited function with Git');
     const ranges = hunks(result.stdout);
