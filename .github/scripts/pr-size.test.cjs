@@ -141,6 +141,19 @@ test('check reads the live PR body when the payload body is stale and falls back
   assert.equal(liveRun.statuses[0][0], 'notice');
   assert.deepEqual(liveRun.warnings, []);
 
+  const liveCountGithub = {
+    rest: {
+      pulls: {
+        get: async () => ({ data: { body: 'Updated body without marker', changed_files: 1 } }),
+        listFiles: 'listFiles',
+      },
+    },
+    paginate: async () => [file('a.go', 400)],
+  };
+  const liveCountRun = makeCore();
+  const liveCountResult = await check({ github: liveCountGithub, context, core: liveCountRun.core });
+  assert.equal(liveCountResult.ok, true, liveCountResult.message);
+
   const fallbackGithub = {
     rest: {
       pulls: {
