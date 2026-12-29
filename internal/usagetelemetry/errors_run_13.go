@@ -10,6 +10,7 @@ const (
 	ErrorRunDuplicateModel           ErrorCode = "run_duplicate_model"
 	ErrorRunInvalidOptions           ErrorCode = "run_invalid_options"
 	ErrorRunDiscoveryEmpty           ErrorCode = "run_discovery_empty"
+	ErrorRunDiscoveryIncomplete      ErrorCode = "run_discovery_incomplete"
 	ErrorRunWorkspaceNoEval          ErrorCode = "run_workspace_no_eval"
 	ErrorRunOutputWriteFailed        ErrorCode = "run_output_write_failed"
 	ErrorRunSkillNotFound            ErrorCode = "run_skill_not_found"
@@ -39,6 +40,8 @@ var _ = registerErrors(
 	runSpec13(ErrorRunInvalidOptions, "input", FaultUser, "Fix the conflicting or invalid `waza run` options shown above."),
 	runSpec13(ErrorRunDiscoveryEmpty, "input", FaultUser,
 		"Add an `eval.yaml` beside each skill, or pass an eval spec to `waza run`."),
+	runSpec13(ErrorRunDiscoveryIncomplete, "input", FaultUser,
+		"Add an eval file for each skill that `--strict` listed as missing one, or run without `--strict` to skip those skills."),
 	runSpec13(ErrorRunWorkspaceNoEval, "input", FaultUser, "Run from a skill workspace, or pass the eval spec path."),
 	runSpec13(ErrorRunOutputWriteFailed, "execute", FaultUser, "Make the output directory writable and rerun."),
 	runSpec13(ErrorRunSkillNotFound, "input", FaultUser, "Check the skill name, or pass the path to its eval spec."),

@@ -25,7 +25,6 @@ var taxonomy13PendingSources = map[string]string{
 	"run_copilot_first_event_timeout":     "#1636",
 	"run_task_timed_out":                  "#1636",
 	"run_tool_policy_denied":              "#1636",
-	"run_discovery_incomplete":            "#1636",
 	"assure_calibrate_output_unsupported": "#1633",
 	"compare_policy_with_result_files":    "#1633",
 }
