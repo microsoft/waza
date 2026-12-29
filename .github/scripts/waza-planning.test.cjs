@@ -1039,11 +1039,11 @@ test('sweep intake advances its own cursor through unlabeled issues above the ce
   assert.equal(priority.next, '9 12 14');
 });
 
-test('fixed but unpublished issues are never closure candidates', async () => {
+test('unpublished closure candidates require a linked fix verified on main', async () => {
   const run = context('schedule', {});
   const open = { number: 1, title: 'v0.42.6', state: 'open' };
   const shipped = { number: 2, title: 'v0.42.5', state: 'closed' };
-  const build = () => fake({ milestones: [open, shipped], repoLabels: plannerLabels(), issues: [
+  const build = (closingPulls = {}) => fake({ closingPulls, milestones: [open, shipped], repoLabels: plannerLabels(), issues: [
     issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone: structuredClone(open) }),
     issue(1254, [...readyTags, 'release:v0.42.6']),
     issue(1200, [...readyTags, 'release:v0.42.5'], { milestone: structuredClone(shipped) })] });
@@ -1052,8 +1052,33 @@ test('fixed but unpublished issues are never closure candidates', async () => {
     for (const enabled of [false, true]) {
       const f = build();
       await assert.rejects(planRelease(f.github, run, fullPlan(items, { closures: [{ number, evidence: 'Fixed by merged #1271.' }] }), enabled),
-        /unpublished v0\.42\.6; it stays open/);
+        /unpublished v0\.42\.6 without a verified closing PR on main/);
       assert.deepEqual(f.writes, []);
+    }
+    const oid = 'a'.repeat(40);
+    const merged = { number: 1271, state: 'MERGED', baseRefName: 'main',
+      baseRepository: { nameWithOwner: 'microsoft/waza' }, mergeCommit: { oid } };
+    for (const [pulls, onMain, compares] of [[ [merged], true, 1 ], [ [merged], false, 1 ],
+      [ [merged, { ...merged, number: 1272, state: 'OPEN' }], true, 0 ]]) {
+      const f = build({ 1253: pulls });
+      let comparisons = 0;
+      f.github.rest.repos.compareCommitsWithBasehead = async params => {
+        assert.deepEqual(params, { owner: 'microsoft', repo: 'waza', basehead: `${oid}...main`, per_page: 1 });
+        comparisons++;
+        return { data: { status: onMain ? 'ahead' : 'diverged', base_commit: { sha: oid },
+          merge_base_commit: { sha: onMain ? oid : 'b'.repeat(40) } } };
+      };
+      const result = planRelease(f.github, run, fullPlan(items, {
+        closures: [{ number: 1253, evidence: 'Fixed by merged #1271; not yet shipped.' }],
+      }), true);
+      if (onMain && compares) {
+        assert.match(await result, /#1253: Fixed by merged #1271; not yet shipped\./);
+        assert.equal(f.issues.find(item => item.number === 1253).state, 'open');
+      } else {
+        await assert.rejects(result, /without a verified closing PR on main/);
+        assert.deepEqual(f.writes, []);
+      }
+      assert.equal(comparisons, compares);
     }
   }
   const f = build();
@@ -1717,6 +1742,29 @@ test('a member that closed as completed is not a scope change for release readin
     return getFailing(input);
   };
   await assert.rejects(planRelease(failing.github, context('schedule', {}), fullPlan([], { keep: [1253] }), true), /server error/);
+});
+
+test('a fully completed release stays ready without approving a reopened issue or an empty release', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const run = context('schedule', {});
+  const plan = keep => fullPlan([], { keep, releases: [{ version: milestone.title, summary: 'Patch.' }] });
+  for (const reason of ['completed', 'not_planned']) {
+    const member = issue(1253, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone });
+    const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues: [member] });
+    await planRelease(f.github, run, plan([1253]), true);
+    const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+    Object.assign(member, { state: 'closed', state_reason: reason });
+    for (let pass = 0; pass < 2; pass++) {
+      await planRelease(f.github, run, plan([]), true);
+      assert.equal(tracker.labels.some(label => label.name === 'release:ready'), reason === 'completed');
+      assert.match(tracker.body, /<!-- waza-release-scope: -->/);
+      assert.equal(tracker.body.includes('<!-- waza-release-completed:1253 -->'), reason === 'completed');
+    }
+    Object.assign(member, { state: 'open', state_reason: 'reopened' });
+    await planRelease(f.github, run, plan([1253]), true);
+    assert(!tracker.labels.some(label => label.name === 'release:ready'));
+    assert.doesNotMatch(tracker.body, /<!-- waza-release-completed:/);
+  }
 });
 
 test('ready proposals are sized, and work over 400 lines is planned as one recorded stack', async () => {
