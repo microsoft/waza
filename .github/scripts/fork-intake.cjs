@@ -6,6 +6,7 @@ const { scanFiles, treeHosts } = require('./fork-intake-scan.cjs');
 
 const ACCEPTED_LABEL = 'contributor:accepted';
 const SIZE_APPROVED_LABEL = 'contributor:size-approved';
+const MISSING_ISSUE_LABEL = 'contributor:needs-accepted-issue';
 const OPEN_PR_CAP = 3;
 const MAX_REFERENCES = 10;
 // author_association values GitHub assigns to people with repository access; their PRs are exempt.
@@ -158,7 +159,41 @@ async function check({ github, context, core, knownHosts }) {
   return result;
 }
 
+// Runs from the base branch under pull_request_target: reads the PR body and linked issues as data,
+// never checks out or runs fork code, and only adds or removes MISSING_ISSUE_LABEL.
+async function syncLabel({ github, context, core }) {
+  const event = context.payload.pull_request;
+  if (!event?.number) throw new Error('Contributor intake labeling requires a pull_request_target event.');
+  const { owner, repo } = context.repo;
+  const repository = `${owner}/${repo}`;
+  const args = { owner, repo, pull_number: event.number };
+  const labelArgs = { owner, repo, issue_number: event.number };
+  let { data: pr } = await github.rest.pulls.get(args);
+  // Pending events can arrive out of order. Always reconcile live state and recheck after issue lookup.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!isOutsideFork(pr, repository) || pr.state !== 'open') return { skipped: true };
+    const references = issueReferences(pr.body, repository);
+    const issues = await fetchIssues(github, owner, repo, context.payload.repository?.url, references);
+    const { data: latest } = await github.rest.pulls.get(args);
+    if (!isOutsideFork(latest, repository) || latest.state !== 'open') return { skipped: true };
+    if (latest.head?.sha !== pr.head?.sha || latest.base?.sha !== pr.base?.sha || latest.body !== pr.body) {
+      pr = latest;
+      continue;
+    }
+    const accepted = evaluateIssue(references, issues).ok;
+    const labeled = labelNames(latest.labels).includes(MISSING_ISSUE_LABEL);
+    if (!accepted && !labeled) {
+      await github.rest.issues.addLabels({ ...labelArgs, labels: [MISSING_ISSUE_LABEL] });
+    } else if (accepted && labeled) {
+      await github.rest.issues.removeLabel({ ...labelArgs, name: MISSING_ISSUE_LABEL });
+    }
+    return { accepted, changed: accepted === labeled };
+  }
+  core.setFailed('The PR kept changing during linked-issue verification; no label change was made.');
+  return { skipped: true };
+}
+
 module.exports = {
-  ACCEPTED_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
-  check, evaluateCap, evaluateForkSize, evaluateIntake, evaluateIssue, isOutsideFork, issueReferences,
+  ACCEPTED_LABEL, MISSING_ISSUE_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
+  check, evaluateCap, evaluateForkSize, evaluateIntake, evaluateIssue, isOutsideFork, issueReferences, syncLabel,
 };

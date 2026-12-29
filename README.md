@@ -3158,7 +3158,7 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for coding guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how outside contributions are accepted (an accepted issue first, then a linked PR) and [AGENTS.md](AGENTS.md) for coding guidelines.
 
 - Use [conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, etc.)
 - Go CI is required: `Build and Test Go Implementation` and `Lint Go Code` must pass
