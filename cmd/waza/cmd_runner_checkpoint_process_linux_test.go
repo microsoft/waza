@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -278,6 +279,13 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, binary, "runner", "checkpoint", "create", "--store", directory)
+	deadline := &checkpointDeadline{done: make(chan struct{})}
+	child.Cancel = func() error {
+		// Capture before the kill: once exec kills the CLI, its threads are gone.
+		deadline.threads = checkpointThreadStates("/proc", child.Process.Pid)
+		close(deadline.done)
+		return child.Process.Kill()
+	}
 	child.SysProcAttr = &syscall.SysProcAttr{Ptrace: true, Setpgid: true}
 	child.Stdin = bytes.NewReader(wire)
 	var output, diagnostic bytes.Buffer
@@ -308,7 +316,7 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 		}
 	}()
 	var initial syscall.WaitStatus
-	trace := checkpointTrace{target: boundary, tid: child.Process.Pid}
+	trace := checkpointTrace{target: boundary, tid: child.Process.Pid, deadline: deadline}
 	_, err := syscall.Wait4(child.Process.Pid, &initial, 0, nil)
 	trace.status = initial
 	require.NoError(t, trace.check(ctx, "initial wait", err, false))
@@ -377,6 +385,52 @@ type checkpointTrace struct {
 	observed []string
 	tid      int
 	status   syscall.WaitStatus
+	deadline *checkpointDeadline
+}
+
+const checkpointSnapshotWait = 5 * time.Second
+
+// checkpointDeadline holds the per-thread states captured by Cmd.Cancel.
+type checkpointDeadline struct {
+	done    chan struct{}
+	threads string
+}
+
+func (deadline *checkpointDeadline) report() string {
+	if deadline == nil {
+		return ""
+	}
+	select {
+	case <-deadline.done:
+		return "; threads at deadline [" + deadline.threads + "]"
+	case <-time.After(checkpointSnapshotWait):
+		return "; threads at deadline not captured"
+	}
+}
+
+// checkpointThreadStates lists each thread as tid=state/wchan, where state is
+// the /proc stat letter ('t' is a tracing stop) and wchan the kernel wait.
+func checkpointThreadStates(procRoot string, pid int) string {
+	taskDir := filepath.Join(procRoot, strconv.Itoa(pid), "task")
+	tasks, err := os.ReadDir(taskDir)
+	if err != nil {
+		return "unavailable: " + err.Error()
+	}
+	states := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		state, wchan := "?", "?"
+		stat, err := os.ReadFile(filepath.Join(taskDir, task.Name(), "stat"))
+		if end := bytes.LastIndexByte(stat, ')'); err == nil && end >= 0 {
+			if fields := strings.Fields(string(stat[end+1:])); len(fields) > 0 {
+				state = fields[0]
+			}
+		}
+		if data, err := os.ReadFile(filepath.Join(taskDir, task.Name(), "wchan")); err == nil && len(data) > 0 {
+			wchan = string(data)
+		}
+		states = append(states, task.Name()+"="+state+"/"+wchan)
+	}
+	return strings.Join(states, " ")
 }
 
 func (trace *checkpointTrace) scan(directory string) (string, *executioncheckpoint.Checkpoint, error) {
@@ -409,13 +463,42 @@ func (trace *checkpointTrace) scan(directory string) (string, *executioncheckpoi
 }
 
 func (trace checkpointTrace) check(ctx context.Context, operation string, err error, allowVanishedTracee bool) error {
+	threads := ""
 	if cause := ctx.Err(); cause != nil {
-		err = cause
+		err, threads = cause, trace.deadline.report()
 	} else if err == nil || (allowVanishedTracee && errors.Is(err, syscall.ESRCH)) {
 		return nil
 	}
-	return fmt.Errorf("%s waiting for %s; observed %v (last tid %d, wait status %#x): %w",
-		operation, trace.target, trace.observed, trace.tid, trace.status, err)
+	return fmt.Errorf("%s waiting for %s; observed %v (last tid %d, wait status %#x)%s: %w",
+		operation, trace.target, trace.observed, trace.tid, trace.status, threads, err)
+}
+
+func TestCheckpointThreadStates(t *testing.T) {
+	root := t.TempDir()
+	write := func(tid, name, content string) {
+		dir := filepath.Join(root, "7", "task", tid)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		if name != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		}
+	}
+	write("7", "stat", "7 (waza (x) y) t 1 7 7 0")
+	write("7", "wchan", "ptrace_stop")
+	write("8", "stat", "8 (waza) S 1 7 7 0")
+	write("8", "wchan", "futex_wait_queue")
+	write("9", "", "")
+	states := checkpointThreadStates(root, 7)
+	require.Equal(t, "7=t/ptrace_stop 8=S/futex_wait_queue 9=?/?", states)
+	require.True(t, strings.HasPrefix(checkpointThreadStates(root, 6), "unavailable: "))
+
+	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	deadline := &checkpointDeadline{done: make(chan struct{}), threads: states}
+	close(deadline.done)
+	trace := checkpointTrace{target: executioncheckpoint.FinalizedUnit, tid: 8, deadline: deadline}
+	require.EqualError(t, trace.check(expired, "resume tracee", syscall.ESRCH, true),
+		"resume tracee waiting for finalized-unit; observed [] (last tid 8, wait status 0x0); threads at deadline [7=t/ptrace_stop 8=S/futex_wait_queue 9=?/?]: context deadline exceeded")
+	require.NoError(t, trace.check(t.Context(), "resume tracee", syscall.ESRCH, true))
 }
 
 func TestCheckpointTraceErrors(t *testing.T) {
