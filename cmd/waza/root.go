@@ -113,9 +113,11 @@ func execute(diagnostics io.Writer, args []string) (*cobra.Command, bool, error)
 	rootCmd.SetArgs(args)
 	helpError := configureCommandHelp(rootCmd)
 	rootCmd.InitDefaultCompletionCmd(args...)
+	rootCmd.SetFlagErrorFunc(classifyFlagError)
 	if err := leadingFlagError(rootCmd, args); err != nil {
 		return rootCmd, false, err
 	}
+	markUsageValidators(rootCmd)
 	entered := false
 	markCommandEntry(rootCmd, &entered)
 	cmd, err := rootCmd.ExecuteC()
@@ -201,7 +203,13 @@ var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
 // commandErrorCode classifies a command failure only by its exact command and
 // a sentinel or typed error; every other failure stays unclassified.
 func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
-	if err == nil || !entered || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return usagetelemetry.NoErrorCode
+	}
+	if !entered {
+		if usage, ok := errors.AsType[*cliUsageError](err); ok {
+			return usage.code
+		}
 		return usagetelemetry.NoErrorCode
 	}
 	switch {

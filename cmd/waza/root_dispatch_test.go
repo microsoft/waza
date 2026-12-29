@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +50,7 @@ func TestCLIDispatchUnknownLeadingFlag(t *testing.T) {
 	} {
 		_, entered, err := execute(io.Discard, args)
 		require.False(t, entered)
+		require.Equal(t, usagetelemetry.ErrorCLIUnknownFlag, commandErrorCode("", err, entered))
 		var unknown *pflag.NotExistError
 		require.True(t, errors.As(err, &unknown), "%v: %v", args, err)
 		require.Contains(t, args[0], unknown.GetSpecifiedName())

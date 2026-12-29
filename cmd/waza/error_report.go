@@ -21,6 +21,7 @@ const (
 type failureContext struct {
 	code     usagetelemetry.ErrorCode
 	annotate bool
+	usage    *cliUsageError
 	// commandLine marks unknown commands, flags or arguments: the user's input.
 	commandLine bool
 }
@@ -77,14 +78,21 @@ func failureLine(fc failureContext) string {
 	if fc.commandLine && fc.code == usagetelemetry.NoErrorCode {
 		return "waza: command-line problem, not a waza bug. " + commandLineHint
 	}
-	return faultLine(fc.code)
+	return faultLineWithHint(fc.code, fc.usage)
 }
 
 // faultLine is the one line printed after the error message.
 func faultLine(code usagetelemetry.ErrorCode) string {
+	return faultLineWithHint(code, nil)
+}
+
+func faultLineWithHint(code usagetelemetry.ErrorCode, usage *cliUsageError) string {
 	spec, ok := usagetelemetry.LookupError(code)
 	if !ok {
 		return "waza: this error is not classified yet, so it counts as a possible waza bug. " + unclassifiedHint
+	}
+	if usage != nil {
+		spec.Hint = usage.hint(spec.Hint)
 	}
 	switch spec.Fault {
 	case usagetelemetry.FaultUser:
