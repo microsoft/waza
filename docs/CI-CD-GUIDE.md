@@ -373,11 +373,13 @@ A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
 available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
 author's and the reviewer's families, receives the findings, the same diff,
-and the regular UTF-8 files they cite at the exact PR head. The reviewer does
-not receive those files. The context is limited to 8 KiB of JSON per file
-and 81 KiB total. For a file over the per-file limit, test-merge citations
-are mapped to head lines and the enclosing Git function context is included
-where it fits. Missing files, unavailable context, and omitted citations
+and the regular UTF-8 files they cite at the exact PR head. If a cited file
+differs in the test merge, the confirmer gets both revisions within the same
+budget and judges the test merge, not stale head code. The reviewer gets no
+extra files. Context is limited to 8 KiB of JSON per file and 81 KiB total.
+For oversized files, the enclosing Git function context is included where
+it fits; test-merge citations are mapped to head lines for head excerpts.
+Missing files, unavailable context, and omitted citations
 are labeled rather than silently truncated. The confirmer treats all of
 this as untrusted data and answers `confirmed` or `refuted` for each finding.
 Its runtime model must equal the

@@ -5,10 +5,15 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const fileCap = 8 * 1024, sectionCap = 81 * 1024, blobCap = 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const fits = entry => Buffer.byteLength(JSON.stringify(entry)) <= fileCap;
+const sizeOf = entry => Buffer.byteLength(JSON.stringify(entry));
 const isOid = value => typeof value === 'string' && value.length === 40 && /^[0-9a-f]+$/.test(value);
-const hunks = patch => [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?\r?$/gm)]
-  .map(([, old, oldCount = 1, next, count = 1]) => [Number(old), Number(oldCount), Number(next), Number(count)]);
+const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: [^\n]*)?$/;
+const hunks = patch => patch.split('\n').flatMap(line => {
+  const match = hunk.exec(line);
+  if (!match) return [];
+  const [, old, oldCount = 1, next, count = 1] = match;
+  return [[Number(old), Number(oldCount), Number(next), Number(count)]];
+});
 
 function blobAt(git, commit, path) {
   if (path.split('/').some(part => !part || part === '.' || part === '..')) return null;
@@ -32,6 +37,7 @@ function headLine(line, changes) {
 // Perturb just the cited line in scratch so Git can locate its function-context hunk.
 function enclosing(lines, line) {
   if (!Number.isSafeInteger(line) || line < 1 || line > lines.length) return null;
+  if (Buffer.byteLength(lines[line - 1]) > fileCap) return null;
   const cwd = mkdtempSync(join(tmpdir(), 'waza-citation-'));
   try {
     const changed = [...lines];
@@ -41,6 +47,7 @@ function enclosing(lines, line) {
     const result = spawnSync('git', ['--no-replace-objects', 'diff', '--no-index', '--no-ext-diff', '--no-textconv',
       '--no-color', '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--unified=0', '--function-context', 'before', 'after'],
     { cwd, encoding: 'utf8', timeout: 15_000, maxBuffer: blobCap * 2 });
+    if (result.error?.code === 'ENOBUFS') return null;
     if (result.error) throw result.error;
     if (result.status !== 1) throw new Error('Could not locate cited function with Git');
     const ranges = hunks(result.stdout);
@@ -51,10 +58,9 @@ function enclosing(lines, line) {
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
 
-function citedFile(git, { head, target }, path, cited) {
-  const meta = blobAt(git, head, path);
-  const unavailable = reason => ({ path, blob: meta?.blob ?? null, kind: 'unavailable', reason });
-  if (!meta) return unavailable('not a regular file at the head');
+function revisionContext(git, meta, cited, mapLine, cap) {
+  const unavailable = reason => ({ blob: meta?.blob ?? null, kind: 'unavailable', reason });
+  if (!meta) return unavailable('not a regular file at this revision');
   if (meta.size > blobCap) return unavailable('blob exceeds the scan limit');
   const bytes = git('cat-file', 'blob', meta.blob);
   if (bytes.length !== meta.size) throw new Error('Cited blob size does not match its tree entry');
@@ -65,28 +71,42 @@ function citedFile(git, { head, target }, path, cited) {
     return unavailable('not UTF-8 text');
   }
   const { blob } = meta;
-  const whole = { path, blob, kind: 'whole', excerpts: [{ startLine: 1, text }] };
-  if (fits(whole)) return whole;
-  const merged = blobAt(git, target, path);
-  if (!merged || merged.size > blobCap) return unavailable('cannot map test-merge lines to the head');
-  const changes = merged.blob === blob ? [] : hunks(git('diff', '--no-ext-diff', '--no-textconv', '--no-color',
-    '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--inter-hunk-context=0', '--unified=0', blob, merged.blob, '--').toString());
-  if (merged.blob !== blob && !changes.length) throw new Error('Missing line mapping for differing cited blobs');
+  const whole = { blob, kind: 'whole', excerpts: [{ startLine: 1, text }] };
+  if (sizeOf(whole) <= cap) return whole;
   const lines = text.replace(/\n$/, '').split('\n');
   let excerpts = [], omitted = [...cited];
   for (const line of cited) {
-    const mapped = headLine(line, changes);
+    const mapped = mapLine(line);
     if (mapped === null) continue;
     const excerpt = excerpts.find(item => mapped >= item.startLine && mapped < item.startLine + item.text.split('\n').length)
       ?? enclosing(lines, mapped);
     if (!excerpt) continue;
     const next = excerpts.includes(excerpt) ? excerpts : [...excerpts, excerpt];
     const remaining = omitted.filter(value => value !== line);
-    if (!fits({ path, blob, kind: 'functions', excerpts: next, omitted: remaining })) continue;
+    if (sizeOf({ blob, kind: 'functions', excerpts: next, omitted: remaining }) > cap) continue;
     excerpts = next;
     omitted = remaining;
   }
-  return excerpts.length ? { path, blob, kind: 'functions', excerpts, omitted } : unavailable('no mapped function fits');
+  return excerpts.length ? { blob, kind: 'functions', excerpts, omitted } : unavailable('no mapped function fits');
+}
+
+function citedFile(git, { head, target }, path, cited) {
+  const headBlob = blobAt(git, head, path), mergedBlob = blobAt(git, target, path);
+  const merged = headBlob?.blob !== mergedBlob?.blob;
+  const cap = fileCap - sizeOf(merged ? { path, head: null, testMerge: null } : { path, head: null });
+  if (!merged) return { path, head: revisionContext(git, headBlob, cited, line => line, cap) };
+  let changes;
+  const toHead = line => {
+    if (!mergedBlob || mergedBlob.size > blobCap) return null;
+    changes ??= hunks(git('diff', '--no-ext-diff', '--no-textconv', '--no-color',
+      '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--inter-hunk-context=0',
+      '--unified=0', headBlob.blob, mergedBlob.blob, '--').toString());
+    if (!changes.length) throw new Error('Missing line mapping for differing cited blobs');
+    return headLine(line, changes);
+  };
+  const split = Math.floor(cap / 2);
+  return { path, head: revisionContext(git, headBlob, cited, toHead, split),
+    testMerge: revisionContext(git, mergedBlob, cited, line => line, split) };
 }
 
 function citedContext(source, findings, git) {
@@ -97,7 +117,7 @@ function citedContext(source, findings, git) {
     paths.get(path).add(line);
   }
   const files = [...paths].map(([path, lines]) => citedFile(git, source, path, lines));
-  const context = JSON.stringify({ head: source.head, files });
+  const context = JSON.stringify({ head: source.head, target: source.target, files });
   if (Buffer.byteLength(context) > sectionCap) throw new Error('Cited context exceeds the review cap');
   return context;
 }

@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const { crc32, deflateSync } = require('node:zlib');
 const { citedContext } = require('./cited-context.cjs');
 const { review: runReview } = require('./review.cjs');
-const { confirmationSha256, reviewSha256, validatePassingVerdict } = require('./verdict-v1.cjs');
+const { confirmationSha256, reviewSha256, validateVerdict } = require('./verdict-v1.cjs');
 const { authorProof, captureSnapshot, failure, localGit, main, reviewInput, sourceFromEvent } = require('./snapshot.cjs');
 const operator = { login: 'operator', id: 7, type: 'User' };
 const stranger = { login: 'stranger', id: 9, type: 'User' };
@@ -222,7 +222,7 @@ test('only the confirmer sees unchanged cited code from the PR head', t => {
   const commit = (name, text) => {
     writeFileSync(join(cwd, name), text);
     git('add', '--', name);
-    git(...author, 'commit', '-qm', name);
+    git(...author, 'commit', '--no-gpg-sign', '-qm', name);
     return o('rev-parse', 'HEAD');
   };
   const guard = 'func trim() {', sorted = '\tsortByTime()';
@@ -231,21 +231,25 @@ test('only the confirmer sees unchanged cited code from the PR head', t => {
   const large = ['package spool', '', guard, sorted, '}', '', 'func huge() {',
     ...Array.from({ length: 1000 }, (_, i) => `\twork(${i})`), '}', ''].join('\n');
   commit('large.go', large);
-  const fork = commit('spool.go', small(1));
+  commit('spool.go', small(1));
+  commit('long.go', 'x'.repeat(1024 * 1024));
   git('switch', '-qc', 'feature');
   const head = commit('spool.go', small(2));
   git('switch', '-q', 'main');
-  const upstream = '// main-only line\n', base = commit('large.go', upstream + large);
+  const upstream = '// main-only line\u2028@@ -1 +1,9 @@\n';
+  commit('large.go', (upstream + large).replace(sorted, '\tkeepAppendOrder()'));
+  const base = commit('drift.go', 'func check() { return }\n');
   const target = o(...author, 'commit-tree', o('merge-tree', '--write-tree', base, head), '-p', base, '-p', head, '-m', 'merge');
-  assert.notEqual(base, fork);
   writeFileSync(join(cwd, 'spool.go'), 'not the reviewed file\n');
   const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base, target, run: '12', attempt: '3' };
   const diff = captureSnapshot(source, git);
   const authors = [{ pr: 42, head, model: 'human', attestation: 11 }];
   const findings = [{ severity: 'medium', path: 'spool.go', line: 8, message: 'Trimming keeps append order.' },
-    { severity: 'medium', path: 'large.go', line: 5, message: 'Trimming does not sort.' },
+    { severity: 'medium', path: 'large.go', line: 4, message: 'The merged trim has no sorting guard.' },
     { severity: 'medium', path: 'large.go', line: 9, message: 'An oversized function is not evidence.' },
-    { severity: 'medium', path: 'large.go', line: 1, message: 'A main-only line is not on the head.' }];
+    { severity: 'medium', path: 'large.go', line: 1, message: 'A main-only line is not on the head.' },
+    { severity: 'medium', path: 'long.go', line: 1, message: 'An oversized line is not evidence.' },
+    { severity: 'medium', path: 'drift.go', line: 1, message: 'A file introduced on main can be cited.' }];
   let checkedContext;
   const verdict = runReview({ source: { ...source, reviewSha256: reviewSha256(diff) }, authors, diff }, (model, text, kind) => {
     if (kind === 'review') {
@@ -254,25 +258,34 @@ test('only the confirmer sees unchanged cited code from the PR head', t => {
       assert.ok(!text.includes(sorted));
     } else {
       checkedContext = text.split('\n')[3];
-      const { head: captured, files } = JSON.parse(checkedContext);
+      const { head: captured, target: merge, files } = JSON.parse(checkedContext);
       assert.equal(captured, head);
-      assert.equal(files[0].kind, 'whole');
-      assert.equal(files[0].excerpts[0].text, small(2));
-      assert.equal(files[1].kind, 'functions');
-      assert.equal(files[1].excerpts.length, 1);
-      assert.ok(files[1].excerpts[0].text.includes(`${guard}\n${sorted}\n}`));
-      assert.ok(!files[1].excerpts[0].text.includes(upstream.trim()));
-      assert.deepEqual(files[1].omitted, [9, 1]);
+      assert.equal(merge, target);
+      assert.equal(files[0].head.kind, 'whole');
+      assert.equal(files[0].head.excerpts[0].text, small(2));
+      assert.equal(files[0].testMerge, undefined);
+      const shifted = files[1];
+      assert.equal(shifted.head.kind, 'functions');
+      assert.equal(shifted.head.excerpts.length, 1);
+      assert.ok(shifted.head.excerpts[0].text.includes(`${guard}\n${sorted}\n}`));
+      assert.deepEqual(shifted.head.omitted, [9, 1]);
+      assert.equal(shifted.testMerge.kind, 'functions');
+      assert.ok(shifted.testMerge.excerpts[0].text.includes(`${guard}\n\tkeepAppendOrder()\n}`));
+      assert.ok(!shifted.testMerge.excerpts.some(excerpt => excerpt.text.includes(sorted)));
+      assert.equal(files[2].head.kind, 'unavailable');
+      assert.equal(files[3].head.kind, 'unavailable');
+      assert.equal(files[3].testMerge.kind, 'whole');
       assert.ok(files.every(file => Buffer.byteLength(JSON.stringify(file)) <= 8 * 1024));
     }
     return { status: 0, stdout: JSON.stringify({ type: 'assistant.message', data: {
       model: kind === 'review' ? 'mai-code-2' : model, messageId: 'fixture',
       content: JSON.stringify(kind === 'review' ? { verdict: 'findings', findings } :
-        { dispositions: findings.map(() => 'refuted') }),
+        { dispositions: findings.map((_, i) => i === 1 ? 'confirmed' : 'refuted') }),
     } }) };
   }, (subject, claims) => citedContext(subject, claims, git));
   const reviewed = { ...source, reviewSha256: confirmationSha256(diff, findings, checkedContext) };
-  assert.equal(validatePassingVerdict(verdict, reviewed, authors).verdict, 'pass');
+  const { findings: results } = validateVerdict(verdict, reviewed, authors);
+  assert.deepEqual(results.slice(0, 2).map(finding => finding.disposition), ['refuted', 'confirmed']);
 });
 
 test('an oversize lockfile rollup is reviewed through a lossless JSON summary with supply-chain flags', t => {
