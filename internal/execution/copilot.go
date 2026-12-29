@@ -1165,7 +1165,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		var cancelFirst context.CancelCauseFunc
 		sendCtx, cancelFirst = context.WithCancelCause(ctx)
 		cancelSendCtx = func(err error) { cancelFirst(err) }
-		turn.ownFirstEventWatchdog(ctx, sendCtx, req.FirstEventTimeout)
+		turn.ownFirstEventWatchdog(sendCtx, req.FirstEventTimeout)
 		timer := time.AfterFunc(req.FirstEventTimeout, func() {
 			cancelFirst(errFirstEventTimeout)
 		})
@@ -1267,7 +1267,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			turn.Observe(raw, err, nil)
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
-			turn.record(err, nil)
+			turn.Observe(err, err, nil)
 		} else if errors.Is(sendErr, context.DeadlineExceeded) {
 			raw := err
 			err = fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)

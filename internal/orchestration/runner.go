@@ -1645,12 +1645,17 @@ type TrialTimeoutError struct{ Err error }
 func (e *TrialTimeoutError) Error() string { return e.Err.Error() }
 func (e *TrialTimeoutError) Unwrap() error { return e.Err }
 
-// trialLedger returns a turn's cause ledger that owns turnCtx's deadline, the
-// trial's own time budget, while the run context is live.
+// trialLedger returns a turn's cause ledger that owns turnCtx's deadline when
+// it is the trial's own time budget: earlier than any run deadline it
+// inherits. turnCtx keeps DeadlineExceeded once that deadline wins, so a later
+// run cancellation cannot change the attribution.
 func trialLedger(runCtx, turnCtx context.Context) *execution.TurnLedger {
 	ledger := &execution.TurnLedger{}
 	timeout := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
-	ledger.Own(func() bool { return errors.Is(turnCtx.Err(), context.DeadlineExceeded) && runCtx.Err() == nil },
+	turnDeadline, _ := turnCtx.Deadline()
+	runDeadline, runBounded := runCtx.Deadline()
+	owned := !runBounded || turnDeadline.Before(runDeadline)
+	ledger.Own(func() bool { return owned && errors.Is(turnCtx.Err(), context.DeadlineExceeded) },
 		timeout, &TrialTimeoutError{Err: timeout})
 	return ledger
 }

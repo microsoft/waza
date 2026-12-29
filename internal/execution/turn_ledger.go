@@ -50,10 +50,11 @@ func (r *ExecutionRequest) turnLedger() *TurnLedger {
 }
 
 // ownFirstEventWatchdog registers the first-event watchdog, which cancels
-// watchdogCtx, as the turn's preemption while the caller's ctx is live.
-func (l *TurnLedger) ownFirstEventWatchdog(ctx, watchdogCtx context.Context, timeout time.Duration) {
+// watchdogCtx, as the turn's preemption. watchdogCtx keeps errFirstEventTimeout
+// as its cause only when the watchdog fired before any caller cancellation.
+func (l *TurnLedger) ownFirstEventWatchdog(watchdogCtx context.Context, timeout time.Duration) {
 	err := fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", timeout, errFirstEventTimeout)
-	l.Own(func() bool { return errors.Is(context.Cause(watchdogCtx), errFirstEventTimeout) && ctx.Err() == nil },
+	l.Own(func() bool { return errors.Is(context.Cause(watchdogCtx), errFirstEventTimeout) },
 		err, &FirstEventTimeoutError{Err: err})
 }
 

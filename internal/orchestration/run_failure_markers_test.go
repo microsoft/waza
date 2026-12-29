@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/microsoft/waza/internal/config"
 	"github.com/microsoft/waza/internal/execution"
@@ -52,14 +53,27 @@ func TestTrialLedgerOwnsOnlyTheTrialDeadline(t *testing.T) {
 	cancelTurn()
 	canceledRun, cancelRun := context.WithCancel(t.Context())
 	cancelRun()
+	afterRunCancel, cancelAfter := context.WithTimeout(canceledRun, 0)
+	defer cancelAfter()
+	runDeadline, cancelRunDeadline := context.WithTimeout(t.Context(), 0)
+	defer cancelRunDeadline()
+	inherited, cancelInherited := context.WithTimeout(runDeadline, time.Hour)
+	defer cancelInherited()
+	lateRun, cancelLateRun := context.WithCancel(t.Context())
+	deadlineFirst, cancelDeadlineFirst := context.WithTimeout(lateRun, 0)
+	defer cancelDeadlineFirst()
+	<-deadlineFirst.Done()
+	cancelLateRun()
 	for name, tc := range map[string]struct {
 		run, turn context.Context
 		marked    bool
 	}{
-		"trial deadline":  {t.Context(), expired, true},
-		"run canceled":    {canceledRun, expired, false},
-		"turn canceled":   {t.Context(), canceledTurn, false},
-		"turn still live": {t.Context(), t.Context(), false},
+		"trial deadline":                  {t.Context(), expired, true},
+		"run canceled first":              {canceledRun, afterRunCancel, false},
+		"inherited run deadline":          {runDeadline, inherited, false},
+		"run canceled after the deadline": {lateRun, deadlineFirst, true},
+		"turn canceled":                   {t.Context(), canceledTurn, false},
+		"turn still live":                 {t.Context(), t.Context(), false},
 	} {
 		ledger := trialLedger(tc.run, tc.turn)
 		ledger.Observe(context.DeadlineExceeded, errors.New("trial timed out: context deadline exceeded"), nil)

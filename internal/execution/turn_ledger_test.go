@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,6 +172,31 @@ func TestTurnLedgerAttributesOwnedPreemptions(t *testing.T) {
 				return
 			}
 			assert.Equal(t, fmt.Sprintf("%T", tc.coded), fmt.Sprintf("%T", cause))
+		})
+	}
+}
+
+// The watchdog stays the cause once it fired, even if the caller cancels
+// before a site observes the failure; a caller cancel that came first is not
+// the watchdog's.
+func TestFirstEventWatchdogOwnershipIsStable(t *testing.T) {
+	for name, watchdogFirst := range map[string]bool{"watchdog first": true, "caller first": false} {
+		t.Run(name, func(t *testing.T) {
+			caller, cancelCaller := context.WithCancel(t.Context())
+			defer cancelCaller()
+			watchdog, fire := context.WithCancelCause(caller)
+			if watchdogFirst {
+				fire(errFirstEventTimeout)
+				cancelCaller()
+			} else {
+				cancelCaller()
+				fire(errFirstEventTimeout)
+			}
+			ledger := &TurnLedger{}
+			ledger.ownFirstEventWatchdog(watchdog, time.Second)
+			ledger.Observe(context.Canceled, fmt.Errorf("canceled: %w", context.Canceled), nil)
+			_, coded := errors.AsType[*FirstEventTimeoutError](ledger.Cause())
+			assert.Equal(t, watchdogFirst, coded)
 		})
 	}
 }
