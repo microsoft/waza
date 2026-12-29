@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -70,14 +70,24 @@ func TestRecoverySequenceDeadlineReachesCallers(t *testing.T) {
 				os.Stderr = original
 				require.NoError(t, stderr.Close())
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-			defer cancel()
+			config, err := readStoredConfig(filepath.Join(session.dir, "config.json"))
+			require.NoError(t, err)
+			// The mock publishes its started record before reserving this step.
+			marker := filepath.Join(config.Mocks[0].Responses[0].SequenceDir, "step-00000000")
 			var code int
+			testutil.DeadlineAfter(t, func() bool {
+				_, statErr := os.Stat(marker)
+				return statErr == nil
+			}, func(ctx context.Context) {
+				if native {
+					code, err = RunNativeCommand(ctx, root, session.ID(), "az", []string{"account"}, workspace, NativeDispatchOptions{})
+				} else {
+					code, err = RunCommandContext(ctx, root, "az", []string{"account"})
+				}
+			})
 			if native {
-				code, err = RunNativeCommand(ctx, root, session.ID(), "az", []string{"account"}, workspace, NativeDispatchOptions{})
 				require.Equal(t, 127, code, "native fallback preserves its existing error status")
 			} else {
-				code, err = RunCommandContext(ctx, root, "az", []string{"account"})
 				require.Equal(t, 124, code)
 			}
 			require.ErrorIs(t, err, context.DeadlineExceeded)

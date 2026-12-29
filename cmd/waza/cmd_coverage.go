@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -16,6 +17,7 @@ import (
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/skill"
+	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -79,8 +81,8 @@ func newCoverageCommand() *cobra.Command {
 		Long: `Generate an eval coverage grid showing which skills have eval coverage.
 
 By default, this command scans:
-  - skills/ and .github/skills for SKILL.md files
-  - evals/ and skill directories for eval.yaml/eval.yml files
+  - the root's SKILL.md, skills/, .github/skills and .waza.yaml paths.skills
+  - evals/, .waza.yaml paths.evals and skill directories for eval.yaml/eval.yml files
 
 Use --path to add additional directories to scan for eval and skill files.`,
 		Args: cobra.MaximumNArgs(1),
@@ -88,6 +90,9 @@ Use --path to add additional directories to scan for eval and skill files.`,
 			root := "."
 			if len(args) > 0 {
 				root = args[0]
+			}
+			if !slices.Contains([]string{"text", "markdown", "json"}, outputFormat) {
+				return withSentinel(errCoverageInvalidOptions, fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat))
 			}
 
 			report, err := buildCoverageReport(root, searchPaths)
@@ -101,11 +106,9 @@ Use --path to add additional directories to scan for eval and skill files.`,
 			case "markdown":
 				renderCoverageMarkdown(cmd.OutOrStdout(), report)
 			case "json":
-				if err := renderCoverageJSON(cmd.OutOrStdout(), report); err != nil {
+				if err := renderCoverageJSON(coverageOutputWriter{w: cmd.OutOrStdout()}, report); err != nil {
 					return err
 				}
-			default:
-				return fmt.Errorf("unsupported format %q: must be text, markdown, or json", outputFormat)
 			}
 			return nil
 		},
@@ -117,24 +120,18 @@ Use --path to add additional directories to scan for eval and skill files.`,
 }
 
 func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, error) {
-	absRoot, err := filepath.Abs(root)
+	scan, err := resolveCoverageRoot(root, discoverPaths)
 	if err != nil {
-		return nil, fmt.Errorf("resolving root path: %w", err)
+		return nil, err
 	}
-	info, err := os.Stat(absRoot)
-	if err != nil {
-		return nil, fmt.Errorf("invalid root path %q: %w", root, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("root path %q is not a directory", root)
-	}
+	absRoot := scan.root
 
-	skillPaths, err := discoverSkillFiles(absRoot, discoverPaths)
+	skillPaths, err := discoverSkillFiles(absRoot, scan.skillPaths)
 	if err != nil {
 		return nil, err
 	}
 	if len(skillPaths) == 0 {
-		return nil, fmt.Errorf("no SKILL.md files found under %s", absRoot)
+		return nil, withSentinel(errCoverageNoSkills, fmt.Errorf("no SKILL.md files found under %s", absRoot))
 	}
 
 	evalBySkill := make(map[string][]string)
@@ -142,7 +139,7 @@ func buildCoverageReport(root string, discoverPaths []string) (*coverageReport, 
 	gradersBySkill := make(map[string]map[string]struct{})
 	var inspectionFailures []string
 
-	evalPaths, err := discoverEvalFiles(absRoot, skillPaths, discoverPaths)
+	evalPaths, err := discoverEvalFiles(absRoot, skillPaths, scan.evalPaths, scan.evalNames)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +244,55 @@ func addGraderKinds(kinds map[string]struct{}, evalGraders []models.GraderConfig
 	}
 }
 
+// coverageScan holds the validated root and the directories each scanner walks.
+// --path entries feed both scanners; .waza.yaml paths.skills feeds only skill
+// discovery and paths.evals only eval discovery.
+type coverageScan struct {
+	root       string
+	skillPaths []string
+	evalPaths  []string
+	evalNames  []string
+}
+
+// resolveCoverageRoot validates the root directory and resolves the .waza.yaml
+// paths.skills and paths.evals directories as `waza check` resolves them.
+func resolveCoverageRoot(root string, discoverPaths []string) (coverageScan, error) {
+	absRoot, err := workspace.Abs(root)
+	if err != nil {
+		return coverageScan{}, fmt.Errorf("resolving root path: %w", err)
+	}
+	info, err := os.Stat(absRoot)
+	if err != nil {
+		return coverageScan{}, coverageRootStatError(fmt.Errorf("invalid root path %q: %w", root, err))
+	}
+	if !info.IsDir() {
+		return coverageScan{}, withSentinel(errCoverageRootNotDir, fmt.Errorf("root path %q is not a directory", root))
+	}
+	paths, err := loadProjectWorkspaceDetectPaths(absRoot)
+	if err != nil {
+		return coverageScan{}, err
+	}
+	scan := coverageScan{root: absRoot, skillPaths: discoverPaths, evalPaths: discoverPaths,
+		evalNames: []string{"eval.yaml", "eval.yml"}}
+	if paths.evalFile != "" && !slices.Contains(scan.evalNames, paths.evalFile) {
+		scan.evalNames = append(scan.evalNames, paths.evalFile)
+	}
+	if paths.configDir != "" {
+		scan.skillPaths = append(slices.Clone(discoverPaths), paths.skillsDir)
+		scan.evalPaths = append(slices.Clone(discoverPaths), paths.evalsDir)
+	}
+	return scan, nil
+}
+
+// skipCoverageDir reports whether a walk skips dir. The selected scan root is
+// never skipped, so a configured hidden root such as .skills is still scanned.
+func skipCoverageDir(scanRoot, dir, name string) bool {
+	if dir == scanRoot {
+		return false
+	}
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
+
 func discoverSkillFiles(root string, discoverPaths []string) (map[string]string, error) {
 	searchRoots := []string{
 		filepath.Join(root, "skills"),
@@ -259,6 +305,11 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 	found := make(map[string]string)
 	seenPaths := make(map[string]struct{})
 
+	// A root that is itself a skill directory, as `waza check` detects it.
+	if rootSkill := filepath.Join(root, "SKILL.md"); isFile(rootSkill) {
+		recordSkillFile(found, seenPaths, rootSkill)
+	}
+
 	for _, sr := range searchRoots {
 		if !isDir(sr) {
 			continue
@@ -268,8 +319,7 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 				return fmt.Errorf("error walking %s: %w", path, err)
 			}
 			if d.IsDir() {
-				name := d.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				if skipCoverageDir(sr, path, d.Name()) {
 					return fs.SkipDir
 				}
 				return nil
@@ -284,37 +334,41 @@ func discoverSkillFiles(root string, discoverPaths []string) (map[string]string,
 					return nil
 				}
 			}
-			absPath, absErr := filepath.Abs(path)
-			if absErr != nil {
-				absPath = filepath.Clean(path)
-			}
-			if _, ok := seenPaths[absPath]; ok {
-				return nil
-			}
-			seenPaths[absPath] = struct{}{}
-			var skillName string
-			if skill.IsAgentFile(d.Name()) {
-				skillName = parseAgentSkillName(absPath)
-			} else {
-				skillName = parseSkillName(absPath)
-			}
-			if skillName == "" {
-				skillName = filepath.Base(filepath.Dir(absPath))
-			}
-			if _, exists := found[skillName]; !exists {
-				found[skillName] = absPath
-			}
+			recordSkillFile(found, seenPaths, path)
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("walking skill directory %s: %w", sr, err)
+			return nil, coverageWalkError(fmt.Errorf("walking skill directory %s: %w", sr, err))
 		}
 	}
 
 	return found, nil
 }
 
-func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths []string) ([]string, error) {
+func recordSkillFile(found map[string]string, seenPaths map[string]struct{}, path string) {
+	absPath, absErr := filepath.Abs(path)
+	if absErr != nil {
+		absPath = filepath.Clean(path)
+	}
+	if _, ok := seenPaths[absPath]; ok {
+		return
+	}
+	seenPaths[absPath] = struct{}{}
+	var skillName string
+	if skill.IsAgentFile(filepath.Base(absPath)) {
+		skillName = parseAgentSkillName(absPath)
+	} else {
+		skillName = parseSkillName(absPath)
+	}
+	if skillName == "" {
+		skillName = filepath.Base(filepath.Dir(absPath))
+	}
+	if _, exists := found[skillName]; !exists {
+		found[skillName] = absPath
+	}
+}
+
+func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths, evalNames []string) ([]string, error) {
 	searchRoots := []string{filepath.Join(root, "evals")}
 	for _, p := range discoverPaths {
 		searchRoots = append(searchRoots, resolvePath(root, p))
@@ -331,13 +385,12 @@ func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths 
 				return fmt.Errorf("error walking %s: %w", path, err)
 			}
 			if d.IsDir() {
-				name := d.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" {
+				if skipCoverageDir(evalRoot, path, d.Name()) {
 					return fs.SkipDir
 				}
 				return nil
 			}
-			if d.Name() == "eval.yaml" || d.Name() == "eval.yml" {
+			if slices.Contains(evalNames, d.Name()) {
 				absPath, absErr := filepath.Abs(path)
 				if absErr != nil {
 					absPath = filepath.Clean(path)
@@ -346,19 +399,18 @@ func discoverEvalFiles(root string, skillPaths map[string]string, discoverPaths 
 			}
 			return nil
 		}); err != nil {
-			return nil, fmt.Errorf("walking eval directory %s: %w", evalRoot, err)
+			return nil, coverageWalkError(fmt.Errorf("walking eval directory %s: %w", evalRoot, err))
 		}
 	}
 
 	for _, skillPath := range skillPaths {
 		skillDir := filepath.Dir(skillPath)
-		for _, rel := range []string{
-			"eval.yaml", "eval.yml",
-			filepath.Join("evals", "eval.yaml"), filepath.Join("evals", "eval.yml"),
-			filepath.Join("tests", "eval.yaml"), filepath.Join("tests", "eval.yml"),
-		} {
-			p := filepath.Join(skillDir, rel)
-			if isFile(p) {
+		for _, sub := range []string{"", "evals", "tests"} {
+			for _, name := range evalNames {
+				p := filepath.Join(skillDir, sub, name)
+				if !isFile(p) {
+					continue
+				}
 				absPath, absErr := filepath.Abs(p)
 				if absErr != nil {
 					absPath = filepath.Clean(p)

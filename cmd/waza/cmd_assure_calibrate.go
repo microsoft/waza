@@ -236,7 +236,7 @@ Exit 0: clean pass; 1: ordinary nonpass/refusal; 2: invalid or operational error
 			case assurance.AssessmentPassed:
 				return nil
 			case assurance.AssessmentFailed, assurance.AssessmentNotAssessed, assurance.AssessmentInsufficient:
-				return &ExitCodeError{Code: 1, Err: errors.New("calibration did not pass; inspect the report")}
+				return &ExitCodeError{Code: 1, Err: errors.New("calibration did not pass; inspect the report"), Verdict: true}
 			default:
 				operational = errors.Join(operational, errors.New("calibration report is invalid or operationally failed"))
 				return nil

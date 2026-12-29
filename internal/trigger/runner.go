@@ -322,7 +322,8 @@ func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, prompt string) (
 		return nil, fmt.Errorf("trigger agent directories: %w", err)
 	}
 	skillPaths := utils.ResolvePaths(spec.Config.FilteredSkillPaths(), specDir)
-	effectiveSkillDirs := append([]string{specDir}, skillPaths...)
+	// SourceDir is the spec dir, so these are the roots the engine gives the SDK.
+	effectiveSkillDirs := execution.TargetDefinitionDirs(specDir, skillPaths, "")
 
 	return &execution.ExecutionRequest{
 		Message:           prompt,
@@ -331,9 +332,8 @@ func (r *Runner) triggerExecutionRequest(spec *models.EvalSpec, prompt string) (
 		AgentPaths:        agentPaths,
 		NoSkills:          spec.Config.AllSkillsDisabled(),
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			!spec.Config.AllSkillsDisabled() &&
-			execution.IsSkillAvailable(effectiveSkillDirs, r.spec.Skill),
+		TriggerSkillRouting: !spec.Config.AllSkillsDisabled() &&
+			execution.TriggerSkillRoutingAvailable(spec.Config.ShouldTriggerSkillRouting(), effectiveSkillDirs, r.spec.Skill),
 		SourceDir:                r.cfg.SpecDir(),
 		Resources:                r.fixtures,
 		MCPServers:               r.mcpConfig,

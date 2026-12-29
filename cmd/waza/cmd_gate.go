@@ -227,6 +227,7 @@ Without explicit policy selection all default gate behavior/exits above remain.`
     --on-task-regression fail --on-incomparable fail`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			opts.releaseSelected = cmd.Flags().Changed("release-policy") || cmd.Flags().Changed("collection-dir") || assurance.assessmentSelected(cmd)
 			if opts.releaseSelected || opts.releasePolicy != "" || opts.collectionDir != "" {
@@ -303,8 +304,9 @@ func runGate(out io.Writer, opts *gateOptions) error {
 	// short message so callers using runGate directly (tests, library use)
 	// receive context.
 	return &ExitCodeError{
-		Code: report.ExitCode,
-		Err:  fmt.Errorf("waza gate: %s (exit %d)", report.Outcome, report.ExitCode),
+		Code:    report.ExitCode,
+		Err:     fmt.Errorf("waza gate: %s (exit %d)", report.Outcome, report.ExitCode),
+		Verdict: true,
 	}
 }
 

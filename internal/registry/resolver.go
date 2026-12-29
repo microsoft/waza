@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -53,6 +54,35 @@ func (e *OfflineCacheUnavailableError) Error() string {
 
 func (e *ProgramGraderTrustError) Error() string {
 	return fmt.Sprintf("remote program grader %s is not supported without explicit trust", e.Path)
+}
+
+// ModuleUnavailableError reports a registry module repository that git could
+// not find. Hosts such as GitHub answer the same way for missing and private
+// repositories, so the message covers both.
+type ModuleUnavailableError struct {
+	Module string
+	URL    string
+	Err    error
+}
+
+func (e *ModuleUnavailableError) Error() string {
+	return fmt.Sprintf("registry module %s was not found at %s: the repository does not exist or is not accessible to you; check the host, owner and repo in the ref, and confirm access with \"git ls-remote %s\"", e.Module, e.URL, e.URL)
+}
+
+func (e *ModuleUnavailableError) Unwrap() error { return e.Err }
+
+var repositoryNotFoundPattern = regexp.MustCompile(`(?i)repository not found|fatal: repository '[^']*' not found`)
+
+func isRepositoryNotFound(err error) bool {
+	return repositoryNotFoundPattern.MatchString(err.Error())
+}
+
+func cloneModuleMirror(ctx context.Context, ref Ref, url string, mirror string) error {
+	err := runGit(ctx, "", "clone", "--quiet", "--mirror", url, mirror)
+	if err != nil && isRepositoryNotFound(err) {
+		return &ModuleUnavailableError{Module: ref.ModulePath(), URL: url, Err: err}
+	}
+	return err
 }
 
 func IsProgramGraderTrustError(err error) bool {
@@ -269,7 +299,7 @@ func (r *Resolver) ensureCached(ctx context.Context, ref Ref, url string) (strin
 	}()
 
 	mirror := filepath.Join(tmp, "repo.git")
-	if err := runGit(ctx, "", "clone", "--quiet", "--mirror", url, mirror); err != nil {
+	if err := cloneModuleMirror(ctx, ref, url, mirror); err != nil {
 		return "", "", err
 	}
 	commitBytes, err := gitOutput(ctx, "", "--git-dir", mirror, "rev-parse", "--verify", ref.Version+"^{commit}")

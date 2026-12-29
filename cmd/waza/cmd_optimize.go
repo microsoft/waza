@@ -222,7 +222,7 @@ func runOptimize(cmd *cobra.Command, specPath string, opts *optimizeRunOptions) 
 		if report.Failure != nil {
 			msg += fmt.Sprintf(" (%s): %s", report.Failure.Category, report.Failure.Message)
 		}
-		return &ExitCodeError{Code: code, Err: errors.New(msg)}
+		return &ExitCodeError{Code: code, Err: errors.New(msg), Verdict: report.Failure == nil}
 	}
 	return nil
 }

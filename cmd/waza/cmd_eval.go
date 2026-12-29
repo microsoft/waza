@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,7 +42,7 @@ executor; config.executor: mock runs harness checks only, not agent quality.`,
 				return scenarioNewCommandE(cmd, args[0], output, template)
 			}
 			if cmd.Flags().Changed("template") {
-				return fmt.Errorf("--template requires --scenario")
+				return withSentinel(errNewEvalInvalidOptions, fmt.Errorf("--template requires --scenario"))
 			}
 			return evalNewCommandE(cmd, args[0], output)
 		},
@@ -54,7 +56,7 @@ executor; config.executor: mock runs harness checks only, not agent quality.`,
 
 func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 	if err := scaffold.ValidateName(skillName); err != nil {
-		return err
+		return withSentinel(errNewEvalInvalidOptions, err)
 	}
 
 	skillMDPath, err := resolveSkillMDPath(skillName)
@@ -64,7 +66,7 @@ func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 
 	frontmatter, err := generate.ParseSkillMD(skillMDPath)
 	if err != nil {
-		return fmt.Errorf("parsing %s: %w", skillMDPath, err)
+		return skillParseError(skillMDPath, err)
 	}
 
 	useFor, doNotUseFor := scaffold.ParseTriggerPhrases(frontmatter.Description)
@@ -78,46 +80,18 @@ func evalNewCommandE(cmd *cobra.Command, skillName, outputPath string) error {
 	}
 	tasksDir := filepath.Join(filepath.Dir(outputPath), "tasks")
 
-	if err := os.MkdirAll(tasksDir, 0o755); err != nil {
-		return fmt.Errorf("creating tasks directory: %w", err)
-	}
-
 	engine, model := scaffold.ReadProjectDefaults()
-	evalContent := evalScaffoldYAML(skillName, engine, model, fileConfig.TaskGlob)
-	generatedFiles := []struct {
-		path    string
-		content string
-	}{
-		{path: outputPath, content: evalContent},
-		{
-			path:    filepath.Join(tasksDir, "positive-trigger-1"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("positive-trigger-001", "Positive Trigger 1", positivePrompts[0], true, keywords),
-		},
-		{
-			path:    filepath.Join(tasksDir, "positive-trigger-2"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("positive-trigger-002", "Positive Trigger 2", positivePrompts[1], true, keywords),
-		},
-		{
-			path:    filepath.Join(tasksDir, "negative-trigger-1"+fileConfig.TaskFileSuffix),
-			content: triggerTaskYAML("negative-trigger-001", "Negative Trigger 1", negativePrompt, false, keywords),
-		},
+	files := map[string]string{
+		filepath.Base(outputPath): evalScaffoldYAML(skillName, engine, model, fileConfig.TaskGlob),
+		filepath.Join("tasks", "positive-trigger-1"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"positive-trigger-001", "Positive Trigger 1", positivePrompts[0], true, keywords),
+		filepath.Join("tasks", "positive-trigger-2"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"positive-trigger-002", "Positive Trigger 2", positivePrompts[1], true, keywords),
+		filepath.Join("tasks", "negative-trigger-1"+fileConfig.TaskFileSuffix): triggerTaskYAML(
+			"negative-trigger-001", "Negative Trigger 1", negativePrompt, false, keywords),
 	}
-
-	for _, file := range generatedFiles {
-		if _, statErr := os.Stat(file.path); statErr == nil {
-			return fmt.Errorf("refusing to overwrite existing file: %s", file.path)
-		}
-	}
-
-	createdFiles := make([]string, 0, len(generatedFiles))
-	for _, file := range generatedFiles {
-		if err := os.WriteFile(file.path, []byte(file.content), 0o644); err != nil {
-			for _, createdPath := range createdFiles {
-				_ = os.Remove(createdPath)
-			}
-			return fmt.Errorf("writing %s: %w", file.path, err)
-		}
-		createdFiles = append(createdFiles, file.path)
+	if err := writeScaffoldFiles(filepath.Dir(outputPath), files); err != nil {
+		return &scaffoldWriteError{err: err}
 	}
 
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "✅ Eval scaffold created for %s\n", skillName)
@@ -136,23 +110,37 @@ func resolveSkillMDPath(skillName string) (string, error) {
 		if detectErr == nil && ctx.Type != workspace.ContextNone {
 			si, findErr := workspace.FindSkill(ctx, skillName)
 			if findErr != nil {
-				return "", fmt.Errorf("finding skill %q in workspace: %w", skillName, findErr)
+				return "", &newEvalSkillLookupError{err: fmt.Errorf("finding skill %q in workspace: %w", skillName, findErr)}
 			}
 			return si.SkillPath, nil
 		}
 	}
 
+	return lookupSkillCandidates(skillName)
+}
+
+// lookupSkillCandidates reports a missing skill only when every candidate is
+// absent; any other lookup failure, such as a symlink loop, stays unclassified.
+func lookupSkillCandidates(skillName string) (string, error) {
 	candidates := []string{
 		filepath.Join("skills", skillName, "SKILL.md"),
 		filepath.Join(skillName, "SKILL.md"),
 	}
 
+	var lookupErrs []error
 	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
+		_, err := os.Stat(candidate)
+		if err == nil {
 			return candidate, nil
 		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			lookupErrs = append(lookupErrs, err)
+		}
 	}
-	return "", fmt.Errorf("SKILL.md not found for %q (looked in skills/%s/SKILL.md and %s/SKILL.md)", skillName, skillName, skillName)
+	if len(lookupErrs) > 0 {
+		return "", fmt.Errorf("looking up SKILL.md for %q: %w", skillName, errors.Join(lookupErrs...))
+	}
+	return "", &newEvalSkillLookupError{err: fmt.Errorf("SKILL.md not found for %q (looked in skills/%s/SKILL.md and %s/SKILL.md)", skillName, skillName, skillName)}
 }
 
 func evalScaffoldYAML(skillName, engine, model, taskGlob string) string {

@@ -137,6 +137,7 @@ type EvalRunner struct {
 	partialBaseline      *models.EvaluationOutcome
 	partialBaselinePhase bool
 	operationalCause     error
+	uncausedErrors       bool
 
 	pairwiseTaskIDs         map[string]struct{}
 	pairwiseBaselineMu      sync.RWMutex
@@ -435,7 +436,7 @@ func (r *EvalRunner) RunBenchmark(ctx context.Context) (*models.EvaluationOutcom
 
 func (r *EvalRunner) runBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
 	r.partialMu.Lock()
-	r.operationalCause = nil
+	r.operationalCause, r.uncausedErrors = nil, false
 	r.partialMu.Unlock()
 
 	// before_run may generate task inputs, so it runs before tasks are loaded
@@ -505,6 +506,10 @@ func (r *EvalRunner) runBenchmark(ctx context.Context) (*models.EvaluationOutcom
 	return r.runNormalBenchmark(evalCtx)
 }
 
+// ErrNoTestCases reports that no task is left to run after loading and
+// filtering.
+var ErrNoTestCases = errors.New("no test cases found")
+
 // runNormalBenchmark executes a normal single-pass evaluation
 func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.EvaluationOutcome, error) {
 	ctx, usageScope := execution.NewUsageScope(ctx)
@@ -548,7 +553,10 @@ func (r *EvalRunner) runNormalBenchmark(ctx context.Context) (*models.Evaluation
 	}
 
 	if len(testCases) == 0 {
-		return nil, fmt.Errorf("no test cases found")
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, ErrNoTestCases
 	}
 	if err := models.ValidateWorkspaceCapture(spec, testCases); err != nil {
 		return nil, err
@@ -1589,7 +1597,7 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 					tc.DisplayName, runNum, attempt, maxAttempts)
 			}
 		}
-		if run.Status == models.StatusError && runCause != nil {
+		if run.Status == models.StatusError {
 			r.recordOperationalCause(runCause)
 		}
 
@@ -1621,19 +1629,31 @@ func (r *EvalRunner) runTestUncached(ctx context.Context, tc *models.TestCase, t
 }
 
 func (r *EvalRunner) recordOperationalCause(cause error) {
+	r.partialMu.Lock()
+	defer r.partialMu.Unlock()
 	if cause == nil {
+		r.uncausedErrors = true
 		return
 	}
-	r.partialMu.Lock()
 	r.operationalCause = errors.Join(r.operationalCause, cause)
-	r.partialMu.Unlock()
 }
+
+// IncompleteOperationalCause wraps the retained causes when another errored
+// run retained none, so they do not explain the whole run. Its text is the
+// wrapped text.
+type IncompleteOperationalCause struct{ Err error }
+
+func (e *IncompleteOperationalCause) Error() string { return e.Err.Error() }
+func (e *IncompleteOperationalCause) Unwrap() error { return e.Err }
 
 // OperationalCause returns the in-process causes associated with completed
 // operationally errored runs. Causes are never serialized into results JSON.
 func (r *EvalRunner) OperationalCause() error {
 	r.partialMu.Lock()
 	defer r.partialMu.Unlock()
+	if r.uncausedErrors && r.operationalCause != nil {
+		return &IncompleteOperationalCause{Err: r.operationalCause}
+	}
 	return r.operationalCause
 }
 
@@ -2584,6 +2604,14 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		return nil, err
 	}
 
+	evalDir := "" // definition fallback only; definitions are not loaded without skills
+	if !noSkills {
+		evalDir = r.cfg.SpecDir()
+	}
+	triggerSkillRouting, err := r.triggerSkillRouting(tc, noSkills)
+	if err != nil {
+		return nil, err
+	}
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
 		Context:           tc.Stimulus.Metadata,
@@ -2595,11 +2623,12 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		TaskName:          tc.DisplayName,
 		TaskDescription:   tc.Summary,
 		SkillPaths:        resolvedSkillPaths,
+		EvalDir:           evalDir,
 		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
+
+		TriggerSkillRouting:      triggerSkillRouting,
 		MCPServers:               mcpServers,
 		CommandMocks:             effectiveCommandMocks(tc, spec),
 		CommandMocksBaseDir:      r.cfg.SpecDir(),
@@ -2854,7 +2883,7 @@ func (r *EvalRunner) resolveTaskAgent(tc *models.TestCase) (string, *skill.Agent
 	if err != nil {
 		return "", nil, fmt.Errorf("resolving agent working directory: %w", err)
 	}
-	return execution.ResolveAgentDefinition(append([]string{cwd}, r.taskSkillPaths(tc)...), r.cfg.Spec().SkillName)
+	return execution.ResolveAgentDefinition(r.targetDefinitionDirs(tc, cwd), r.cfg.Spec().SkillName)
 }
 
 func (r *EvalRunner) executionTimeout(tc *models.TestCase) (time.Duration, error) {

@@ -1,9 +1,11 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -1028,6 +1030,66 @@ func TestCopilotCreateSession_InjectsSkillSystemMessage(t *testing.T) {
 	require.True(t, resp.Success)
 }
 
+func TestCopilotCreateSession_InjectsAgentFromEvalDir(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	clientMock := newClientMock(ctrl)
+	sessionMock := newSessionMock(ctrl)
+	sourceDir, evalDir := t.TempDir(), t.TempDir()
+	agent := "---\nname: echoer\ndescription: A test\ntools: [view]\n---\nEcho only."
+	require.NoError(t, os.WriteFile(filepath.Join(evalDir, "echoer.agent.md"), []byte(agent), 0644))
+	require.Empty(t, buildSkillSystemMessage([]string{sourceDir}, "echoer", true))
+	expectedSystemMsg := buildSkillSystemMessage([]string{evalDir}, "echoer", true)
+	require.Contains(t, expectedSystemMsg, "Echo only.")
+	clientMock.EXPECT().CreateSession(gomock.Any(), sessionConfigMatcher{t: t, sourceDir: sourceDir, expected: copilot.CreateSessionOptions{
+		Model:         "gpt-4o-mini",
+		SystemMessage: &copilot.SystemMessageConfig{Mode: "append", Content: expectedSystemMsg},
+		Permissions:   copilot.SessionPermissionOptions{OnRequest: allowAllTools},
+		Skills:        copilot.SessionSkillOptions{Directories: []string{sourceDir}}, // eval dir is not an SDK root
+	}}).Return(sessionMock, nil)
+	sessionMock.EXPECT().Disconnect()
+	clientMock.EXPECT().DeleteSession(gomock.Any(), "session-1")
+	sessionMock.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
+	sessionMock.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
+	sessionMock.EXPECT().SessionID().Return("session-1")
+	engine := NewCopilotEngineBuilder("gpt-4o-mini", &CopilotEngineBuilderOptions{
+		NewCopilotClient: func(*copilot.ClientOptions) CopilotClient { return clientMock },
+	}).Build()
+	defer func() { require.NoError(t, engine.Shutdown(context.Background())) }()
+	require.NoError(t, engine.Initialize(context.Background()))
+	resp, err := engine.Execute(context.Background(), &ExecutionRequest{Message: "hello", SkillName: "echoer", SourceDir: sourceDir, EvalDir: evalDir})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+}
+
+func TestTargetDefinitionDirs(t *testing.T) {
+	cwd, evalDir := t.TempDir(), t.TempDir()
+	skills := filepath.Join(cwd, "skills")
+	require.Equal(t, []string{cwd, skills, evalDir}, TargetDefinitionDirs(cwd, []string{" ", skills, skills + string(filepath.Separator)}, evalDir))
+	require.Equal(t, []string{cwd}, TargetDefinitionDirs(cwd, nil, filepath.Join(cwd, ".")))
+	require.Equal(t, []string{cwd + " "}, TargetDefinitionDirs(cwd+" ", nil, ""), "nonblank roots are kept verbatim")
+}
+
+// #1688: the SDK skill tool can invoke only SKILL.md targets.
+func TestTriggerSkillRoutingAvailableRequiresSkillMD(t *testing.T) {
+	agentDir, skillDir := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: echoer\ndescription: test\n---\n"), 0o644))
+	for name, agent := range map[string]string{
+		"valid":     "---\nname: echoer\ndescription: test\ntools: [view]\n---\nEcho only.\n",
+		"malformed": "---\nname: [unterminated\n---\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(agentDir, "echoer.agent.md"), []byte(agent), 0o644), name)
+		require.True(t, TriggerSkillRoutingAvailable(true, []string{agentDir, skillDir}, "echoer"), name)
+	}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	require.NoError(t, os.WriteFile(filepath.Join(agentDir, "echoer.agent.md"), []byte("---\nname: echoer\ndescription: test\n---\n"), 0o644))
+	require.True(t, IsSkillAvailable([]string{agentDir}, "echoer"), "definition lookup keeps the agent fallback")
+	require.False(t, TriggerSkillRoutingAvailable(true, []string{agentDir}, "echoer"))
+	require.Contains(t, logs.String(), "no SKILL.md for the target skill")
+	require.False(t, TriggerSkillRoutingAvailable(false, []string{skillDir}, "echoer"))
+}
 func TestCopilotCreateSession_InjectsTriggerSkillRoutingSystemMessage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	clientMock := newClientMock(ctrl)

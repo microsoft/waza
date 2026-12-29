@@ -3,7 +3,6 @@
 package snapshot
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/microsoft/waza/internal/randname"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,7 +44,7 @@ func materializeWithHooks(snap *Snapshot, required []string, hooks materializeHo
 		return nil, errors.New("snapshot: open materialization parent directory failed")
 	}
 	container := os.NewFile(uintptr(parentFD), "materialization parent")
-	name := ".waza-evidence-" + rand.Text()
+	name := ".waza-evidence-" + randname.Text()
 	root := filepath.Join(cwd, name)
 	if err := unix.Mkdirat(parentFD, name, 0o700); err != nil {
 		problem := errors.New("snapshot: create private materialization directory failed")

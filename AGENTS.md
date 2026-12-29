@@ -208,7 +208,7 @@ Sources: [production-lifecycle regex benchmark](https://github.com/microsoft/waz
 
 ## Building and Testing
 
-> **Requires Go 1.27.4 or later**, matching `go.mod`. Go 1.27 language features and standard library APIs are safe to use. If you want to rely on features or stdlib additions introduced after Go 1.27, first bump the `go` version in `go.mod` to that minimum version.
+> **Requires Go 1.27.5 or later**, matching `go.mod`. Go 1.27 language features and standard library APIs are safe to use. If you want to rely on features or stdlib additions introduced after Go 1.27, first bump the `go` version in `go.mod` to that minimum version.
 
 The ordinary `cmd/waza` tests and `go test ./...` also require **Node.js 22.18+
 or 24+** on `PATH`. The interoperability conformance test executes the retained
@@ -347,7 +347,8 @@ concurrency group so one group never cancels another. PR pushes without
 tests), which cannot satisfy the required contexts on its own.
 `Lint` keeps its required name; platform and completeness results use suffixed
 names that cannot satisfy their required contexts. On PRs, a head labeled
-`ci:full-suite` runs the full sharded suite and reports those required names.
+`ci:full-suite` runs the full sharded suite and reports those required names;
+adding the label to an open PR starts that run on its current head.
 
 The [independent review check pilot](docs/CI-CD-GUIDE.md#independent-review-check-pilot-planned)
 is not active until its App checks are verified on both the PR test-merge
@@ -457,8 +458,11 @@ The learning-material handoff is nonblocking and may be split into
 authorized linked PRs, but the handoff must record the exact generator merge
 SHA and state that a source-only PR did not regenerate the `.pptx`.
 
-Before qualification, settle the milestone and backlog, then make the dated
-release-metadata change the exact commit intended for the tag. Keep
+Before qualification, settle the milestone and backlog, approve the release
+tracker with `release:ready`, then make the dated release-metadata change the
+exact commit intended for the tag; tag admission requires the approval that the
+candidate run's readiness receipt recorded, or an admin or maintainer override
+on the tracker for that commit and scope (see docs/RELEASE.md). Keep
 `version.txt`, `extension.yaml`, changelog, README, release pages, samples,
 documentation tests, and e2e expectations consistent. Use the same full
 40-character source frontier in the changelog and release article; preserve
@@ -475,8 +479,13 @@ Before dispatching Release Qualification, verify that the committed
 `version.txt` and `extension.yaml` agree. The manual path in
 `.github/workflows/release-qualification.yml` takes only `candidate_sha` and
 reads the candidate version from that commit's `version.txt`; there is no
-separate manual version to update. Dispatch for the exact current `main` SHA
-and tag only that qualified commit. Any later source change invalidates that evidence.
+separate manual version to update. Dispatch for the exact current `main` SHA, or,
+after `main` moves on, for the release-metadata commit from a pinned
+`release-candidate/vX.Y.Z` branch (see
+[candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)),
+and tag only that qualified commit; `release.yml` tag admission refuses any other.
+Evidence covers only that commit: changing the
+candidate's source, or newer release metadata on `main`, requires a new candidate.
 Inspect each publisher and its artifacts independently: a failed overall
 workflow can follow successful external publication. For policy-denied
 registry-sync PR creation, follow the run/attempt-bound handoff artifact while
@@ -495,8 +504,8 @@ conditions are documented in [docs/RELEASE.md](docs/RELEASE.md).
 
 Main is squash-only; required checks must pass on the current PR head. PR
 pushes without `ci:full-suite` run the fast tier; at merge-lane admission the
-lane adds the label and then makes its one refresh push, so the merging head
-runs the full suite (see
+lane adds the label, which starts the full suite on the current head without
+a push (see
 [the fast tier guide](docs/CI-CD-GUIDE.md#fast-pr-tier-and-the-full-suite-at-merge-lane-admission)).
 Once the native merge queue is live on `main`, sessions enqueue an approved PR
 whose head is green on the full tier (still promoted with `ci:full-suite`)

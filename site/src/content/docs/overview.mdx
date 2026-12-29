@@ -12,9 +12,9 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 Define repository, CLI or MCP scenarios in YAML, run graded trials and inspect
 the recorded evidence. Existing skill suites remain supported.
 
-**New in v0.42.0:** Provenance. Keyless signing: opt-in; trusted roots.
-Windows peak memory unsupported. No sandbox or deployment approval.
-[Release article](/waza/releases/v0-42-0/).
+**New in v0.42.9:** On Windows, queued usage telemetry is dropped after a
+recorded reset or disable; a request already in flight cannot be recalled.
+[Release article](/waza/releases/v0-42-9/).
 
 Perfect for skill authors, platform teams, and developers building AI-powered applications.
 
@@ -44,7 +44,7 @@ Perfect for skill authors, platform teams, and developers building AI-powered ap
 ## Quick Start
 
 Start credential-free with the [offline Quick Start](/waza/quick-start/).
-After installing v0.42.5 or building from source as described there:
+After installing v0.42.9 or building from source as described there:
 
 ```bash
 waza init my-eval-suite --no-skill

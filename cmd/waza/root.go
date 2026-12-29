@@ -30,6 +30,8 @@ It provides tools to run benchmarks, validate agent behavior, and measure
 performance against predefined test cases.`,
 		Version:      version,
 		SilenceUsage: true,
+		// reportExit alone prints errors, so none print twice (#1648).
+		SilenceErrors: true,
 	}
 
 	logLevel := &slog.LevelVar{}
@@ -109,9 +111,17 @@ func execute(diagnostics io.Writer, args []string) (*cobra.Command, bool, error)
 	rootCmd := newRootCommand()
 	rootCmd.SetErr(diagnostics)
 	rootCmd.SetArgs(args)
+	helpError := configureCommandHelp(rootCmd)
+	rootCmd.InitDefaultCompletionCmd(args...)
+	if err := leadingFlagError(rootCmd, args); err != nil {
+		return rootCmd, false, err
+	}
 	entered := false
 	markCommandEntry(rootCmd, &entered)
 	cmd, err := rootCmd.ExecuteC()
+	if err == nil {
+		err = helpError()
+	}
 	return cmd, entered, err
 }
 
@@ -166,14 +176,30 @@ func commandOutcome(err error, code int, entered bool) string {
 		return usagetelemetry.CommandCancelled
 	case !entered:
 		return usagetelemetry.CommandSetupError
-	case code == ExitTestFailed:
+	case isVerdict(err, code):
 		return usagetelemetry.CommandTestFailed
 	}
 	return usagetelemetry.CommandRuntimeError
 }
 
+// commandErrorClassifiers maps each command with its own taxonomy classifier.
+var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
+	"run":             withProjectConfigCode(usagetelemetry.ErrorRunConfigInvalid, classifyRunError),
+	"quality":         withProjectConfigCode(usagetelemetry.ErrorQualityConfigInvalid, classifyQualityError),
+	"grade":           classifyGradeError,
+	"adversarial":     withProjectConfigCode(usagetelemetry.ErrorAdversarialProjectConfigInvalid, classifyAdversarialError),
+	"new eval":        classifyNewEvalError,
+	"check":           withProjectConfigCode(usagetelemetry.ErrorCheckConfigInvalid, classifyCheckError),
+	"spec verify":     classifySpecError,
+	"coverage":        withProjectConfigCode(usagetelemetry.ErrorCoverageConfigInvalid, classifyCoverageError),
+	"init":            withProjectConfigCode(usagetelemetry.ErrorInitConfigInvalid, nil),
+	"registry search": withProjectConfigCode(usagetelemetry.ErrorRegistrySearchConfigInvalid, nil),
+	"results list":    withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
+	"results compare": withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
+}
+
 // commandErrorCode classifies a command failure only by its exact command and
-// an errors.Is sentinel; every other failure stays unclassified.
+// a sentinel or typed error; every other failure stays unclassified.
 func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
 	if err == nil || !entered || errors.Is(err, context.Canceled) {
 		return usagetelemetry.NoErrorCode
@@ -183,8 +209,11 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.ErrorAggregateInvalidInput
 	case command == "isolation preflight" && errors.Is(err, executionisolation.ErrInvalid):
 		return usagetelemetry.ErrorIsolationInvalidInput
-	case command == "run":
-		return classifyRunError(err)
+	case strings.HasPrefix(command, "tokens "):
+		return classifyTokensError(command, err)
+	}
+	if classify, ok := commandErrorClassifiers[command]; ok {
+		return classify(err)
 	}
 	return usagetelemetry.NoErrorCode
 }

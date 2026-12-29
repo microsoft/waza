@@ -21,7 +21,8 @@ Changes larger than the 400-line default PR size ship as stacked layers; see
 
 Waza's single `go-ci.yml` workflow runs on pull requests targeting any base
 branch, including feature branches used by stacked PRs. It retains the
-`opened`, `synchronize`, and `reopened` activity types plus `edited`, without PR
+`opened`, `synchronize`, and `reopened` activity types plus `edited` and
+`labeled` (only a `ci:full-suite` label validates), without PR
 branch or path filters. Push triggers cover `main`, `develop`, `dev`, and `insider`.
 The former `squad-ci.yml` duplicated the same validation and has been removed.
 Superseded PR runs are cancelled within the same workflow/event/ref. Push
@@ -39,8 +40,12 @@ concurrency group and the new head's run stays pending (#1441).
 
 An `edited` event that changes the base (`github.event.changes.base`) is a full
 validation run in the PR group, so retargeting a PR reruns the gate and cancels
-the superseded run. A body- or title-only edit uses its own run-ID group and
-cannot cancel validation. Validation jobs are skipped on that run. GitHub records
+the superseded run. Adding `ci:full-suite` to an open PR (a `labeled` event,
+compared case-insensitively) is also a validation run in the PR group: it runs
+the full tier on the unchanged head and cancels the in-flight fast run. A body-
+or title-only edit, or adding any other label, uses its own run-ID group and
+cannot cancel validation. Validation jobs are skipped on that run. Removing a
+label (`unlabeled`) starts no run. GitHub records
 the three original required validation jobs under their unevaluated conditional
 name expressions, not the `PR metadata (<check> not selected)` strings declared
 inside those expressions. These skipped entries are distinct from the required
@@ -58,7 +63,10 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
   rather than run number, and waits until it finishes, up to 100 minutes.
   If eligible validation runs tie at the newest start time, selection fails
   closed because second-resolution timestamps cannot order their attempts.
-  Metadata-only runs are excluded before checking for that ambiguity.
+  Metadata-only runs are excluded before checking for that ambiguity, and so
+  are tied runs that completed as cancelled, such as the run concurrency
+  cancels when a PR opens with a label. If exactly one tied run is left, it is
+  the source; otherwise selection still fails closed.
 - It downloads that run's newest unexpired source-bound completeness plan
   (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
   artifacts rather than job attempts: a partial rerun relabels retained jobs
@@ -69,7 +77,8 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
   base that advanced after validation, fails attestation.
 - One `metadata-carry-forward` job per required check takes that check's name
   and mirrors that job's conclusion from the attested run only. A base retarget
-  is a newer validation run, so later edits mirror the retargeted result.
+  or a `ci:full-suite` label is a newer validation run, so later metadata
+  events mirror its result.
 - Failed, cancelled, skipped, missing, unattested, or unfinished validation
   fails the carried check. So does a head push, a base ref or base SHA change,
   or a closed PR. The script never reports success without a successful
@@ -125,8 +134,7 @@ flowchart LR
   PR[PR head pushed] --> Fast[Fast tier: Lint, builds, affected tests]
   Fast --> Review[Approval and resolved threads]
   Review --> Admit[Lane admission: add ci:full-suite label]
-  Admit --> Refresh[Lane refresh push]
-  Refresh --> Full[Full sharded suite on the merging head]
+  Admit --> Full[Full sharded suite on the same head]
   Full -->|required checks pass| Main[Merge to main]
 ```
 
@@ -150,11 +158,16 @@ contexts as expected and cannot merge. `Lint` is identical in both tiers. Metada
 carry-forward re-reports the suffixed names for a fast-tier source, and
 completeness admission rejects a receipt from the other tier.
 
-The label is read from the event payload, and `labeled` is not a trigger.
-Lane admission therefore adds `ci:full-suite` first and then makes the one
-lane refresh push, and the coordinator verifies the plan's tier and exact head
-SHA rather than the live label. Removing the label returns later pushes to the
-fast tier; already reported full-suite results stay on their head.
+The tier is read from the event payload. Adding `ci:full-suite` is itself a
+trigger: the `labeled` run validates the current head on the full tier and
+reports the required names there, so lane admission needs no push (#1449).
+When the label arrives with other labels, each label starts its own run; the
+`ci:full-suite` run validates and the others carry results forward. The
+coordinator verifies the plan's tier and exact head SHA rather than the live
+label. Removing the label starts no run and returns later pushes to the fast
+tier; already reported full-suite results stay on their head. A label added
+with a workflow's `GITHUB_TOKEN` starts no run, so automation that adds
+`ci:full-suite` must use a user or App token.
 
 `.github/scripts/go_affected_packages.py` selects the affected packages
 conservatively: changed Go packages and their reverse test dependencies; for
@@ -240,7 +253,7 @@ freshness. The lint complexity guard compares against the group's
 
 ```mermaid
 flowchart LR
-  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite and push]
+  PR[Approved PR, fast tier green] --> Promote[Add ci:full-suite]
   Promote --> Head[Full tier green on PR head]
   Head --> Enqueue[gh pr merge --auto]
   Enqueue --> Group[merge_group checks_requested]
@@ -257,8 +270,8 @@ entry here must confirm it. Never self-post that context from a workflow.
 Enqueuing still requires the PR rules: approval, resolved threads, the
 other `pull_request` requirements and every required status check on the PR
 head. Fast-tier heads never report `ubuntu-latest`, `windows-latest` or
-`completeness / PR completeness`, so a PR must first be promoted with
-`ci:full-suite` and one push; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
+`completeness / PR completeness`, so a PR must first be promoted by adding
+`ci:full-suite`, which runs the full tier on its current head; the queue then revalidates the combined group. `gh pr merge <n> --auto` enables auto-merge, and
 GitHub adds the PR to the queue once those requirements pass. The queue rule's merge
 method applies, so no strategy flag is needed. `gh pr merge --admin` merges
 directly and skips the queue's merge-group validation; do not use it. GitHub
@@ -346,13 +359,41 @@ are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
 sizes (`null` for an absent side). A PR whose only changes are binary still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
-the complete reviewed text. The publisher rebuilds that text from the bound
-commits and rejects a verdict whose digest differs, so a verdict covers only
-the manifest it reviewed. An incomplete review and a
+the complete diff for verdicts without findings. For verdicts with findings,
+it also binds the ordered findings (without dispositions) and the exact cited
+context sent to the confirmer. The publisher reconstructs the input from the
+bound commits and rejects a verdict whose digest differs. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
+
+**Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
+A MEDIUM or HIGH finding from one model family blocks only after a second
+family confirms it. When the deciding reviewer returns findings, the first
+available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
+author's and the reviewer's families, receives the findings, the same diff,
+and the regular UTF-8 files they cite from the exact test-merge commit
+used for the diff. The reviewer gets no extra files. Context is limited
+to 8 KiB of JSON per file and 81 KiB total. For oversized files, the
+enclosing Git function context is included where it fits, using the
+same test-merge line numbers as the findings.
+Missing files, unavailable context, and omitted citations
+are labeled rather than silently truncated. The confirmer treats all of
+this as untrusted data and answers `confirmed` or `refuted` for each finding.
+Its runtime model must equal the
+requested model. Unavailable and unconfirmed confirmers are recorded, and the next
+one is tried. A reply that is not the contracted JSON object, including prose or
+fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+candidates fall back the same way. If no candidate replies validly, the job fails
+with an explicit error and writes no verdict. Each invalid reply logs one
+fixed-format reason to stderr, and the reply text itself is never logged.
+verdict.json then keeps
+`findings`, each with a `disposition`, and a `confirmer` chain recording the
+second model. The verdict is `pass` only when every finding is `refuted`; the
+publisher reports those findings as advisory in the check output. Any
+`confirmed` finding, or no available confirmer (every finding `unverified`),
+keeps the verdict `findings`, so the gate never weakens silently.
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
@@ -531,6 +572,15 @@ was cancelled before its lint step could report success and upload a receipt.
 The split gives the controls and each platform separate budgets; the old
 combined-job p95 is not a measurement of the new jobs.
 
+Both Go Lint jobs check out only the tested commit and its parents, without
+tags or LFS objects. The checkout's three-minute cap bounds its built-in
+retries; a 30-second Git HTTP low-speed cutoff makes stalled transfers
+retryable. The platform workers fetch only the selected complexity base when
+needed, with one bounded retry; the aggregate job keeps its tested-parent
+receipt checks and bounds their history fallback separately. The
+`TestGoLintUsesBoundedShallowCheckouts` check prevents regression to the
+whole-repository checkout that stalled the merge queue in [#1755](https://github.com/microsoft/waza/issues/1755).
+
 To revise a budget, use `gh run view <run-id> --attempt <n> --json jobs` on
 recent comparable Actions attempts. Record the run IDs, attempt numbers and
 selection criteria; compute p95 from successful `completedAt - startedAt`
@@ -548,8 +598,8 @@ runners. The single required `Lint` job passes only if the entire matrix and
 the lint shell and workflow controls succeed. Both matrix jobs must succeed
 in the same workflow attempt; if lint needs a retry, rerun all jobs. `Lint`
 still publishes the same source-bound completeness receipt for validation PRs.
-Fast and full PR tiers both run lint; metadata-only edits use the existing
-carry-forward checks.
+Fast and full PR tiers both run lint; metadata-only edits and labels other than
+`ci:full-suite` use the existing carry-forward checks.
 
 `bash .github/scripts/lint.sh` requires the exact v2.16.0 binary to validate
 the configuration with its embedded schema, checks the complexity ratchet, and
@@ -608,12 +658,16 @@ pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
-source and snapshot change together. Local checks use `origin/main`;
+source and snapshot change together. Local checks compare against the merge base
+of `HEAD` and `origin/main`, so a branch cut before main lowered or removed an
+entry is not charged for functions it never touched;
 `WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
 CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
 for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
 evidence fails. The initial reviewed bootstrap is allowed only against
-`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7` selected through `WAZA_COMPLEXITY_BASE`;
+a later deletion cannot reactivate it, and a local merge base without the
+baseline fails until the branch merges `origin/main`.
 Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
 ratchet and this base guard. Release checks compare the already-landed source
 baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
@@ -957,8 +1011,33 @@ preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
 Unreviewed issues are not verified `keep` entries and cannot grant or keep
 `release:ready`. A release tracker records each verified member with its
-`updated_at`, so verification survives rotation only while that issue is unchanged;
-every member also needs its live readiness labels. Closure candidates outside the
+`updated_at`, so verification survives rotation only while that issue is unchanged.
+With the same required labels and no blockers, a currently verified member can
+count without `agent:ready` or a priority if GitHub shows a closing PR merged into
+`microsoft/waza:main` and no open closing PR. Verification is current when it was
+recorded at the member's live `updated_at`, or when the member was reviewed this
+run, was unchanged when the run began, and afterwards holds exactly the planner's
+own label, milestone and stack-plan writes. Every other comment must be unchanged
+and must predate the run, and the stack-plan comment must still be the exact
+revision this pass wrote.
+The planner removes `release:ready` from a release tracker before it changes the
+tracker's scope or verified markers, and adds it back only after writing them,
+when the tracker is still ready. After writing new markers it also removes a
+`release:ready` that another actor added while they changed, so when the run
+succeeds the approval event follows the new markers. A failed first removal
+leaves the approved markers unchanged. If a later step fails, the planner has
+not approved the new markers, but a grant another actor made during the run can
+remain until the tracker is re-approved.
+A member the planner left untouched must keep its `updated_at`. Any other change
+during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
+recorded verification, even when gating scheduling later marks the issue ready.
+A recorded verification also waives priority on a later pass that defers the
+member's evidence. This does not add `agent:ready` to the issue or bypass
+open release prerequisites, and apply rejects a `ready` proposal for such landed work.
+A verified, unchanged member of an open release milestone without a `release:`
+label receives that release's label. A focused batch may map an issue to a release
+with an open tracker without a `releases` entry, and never replaces that
+tracker's summary. Closure candidates outside the
 cohort stay listed. Workflow gating issues still receive automatic scheduling
 outside the cohort, without new readiness. A focused dispatch includes comments, closing PR links, and parsed
 decision markers only for the target, with bounded context for other issues.
@@ -1392,7 +1471,8 @@ from another event, run, attempt or merge cannot supply ordinary completeness
 success, and an omitted changed path is rejected. The exported pure `evaluate`
 API remains offline; executing the CLI requires the runner event and checkout.
 
-Body/title-only PR edits must use **distinct check names and concurrency** and
+Body/title-only PR edits and labels other than `ci:full-suite` must use
+**distinct check names and concurrency** and
 must not publish ordinary completeness success or cancel active validation.
 Base-retarget edits require new head/base/tested-merge validation. Pushes and
 manual cold/performance observations must not create a skipped or successful
@@ -2013,6 +2093,22 @@ waza run evals/my-skill/eval.yaml \
 ## Advanced Workflows
 
 ### Approval-Based Releases
+
+The [Release scope guard](../.github/workflows/release-scope-guard.yml)
+reopens issues closed as completed in a `vX.Y.Z` milestone until a non-draft
+GitHub release is published for that exact tag. A published prerelease for the
+exact tag counts; a tag alone or a draft does not. The guard leaves scope drops
+(`not_planned` and `duplicate`) and post-publication closeout untouched.
+Fixing PRs keep `Closes #N`. The guard reopens the issue without removing the
+merged closing PR link, so the planner can count the fix toward `release:ready`
+when that PR merged into `microsoft/waza:main`. Use `Refs #N` for trackers and
+for issues the PR only partly fixes. The guard handles delivered issue-close
+events; GitHub does not start it for closures made with another workflow's
+default `GITHUB_TOKEN`.
+
+The guard requires the latest timeline transition to be a closure whose
+timestamp is within two seconds of the issue's live `closedAt`. If those
+timestamps do not match within that window, the guard fails without reopening.
 
 ```yaml
 - name: Check score before release

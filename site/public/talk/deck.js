@@ -250,7 +250,7 @@
     grade: ["Grade", "Independent graders reach one verdict", "grade"],
     compare: ["Compare", "Judge changes on saved results", "compare-and-evidence"],
     ci: ["CI gates", "Static checks and exit codes gate a change", "ci-and-readiness"],
-    release: ["Release", "What the latest published release changed", "release"],
+    release: ["Release", "What one published release changed", "release"],
   };
 
   // Steps with sound cues: `cue(step)` runs only on forward steps.

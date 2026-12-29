@@ -28,13 +28,13 @@ Global graders can also reference remote config-only presets:
 
 ```yaml
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     config:
       threshold: 0.9
 ```
 
-Run `waza get eval.yaml` after adding a `ref`; it writes `waza.lock` with the commit SHA and content digest. `waza run` expands locked refs from the local module cache and fails if the lock or digest is missing.
+`example.com/acme/fact` is a placeholder; replace it with the `host/owner/repo` of a published module. Run `waza get eval.yaml` after adding a `ref`; it writes `waza.lock` with the commit SHA and content digest. `waza run` expands locked refs from the local module cache and fails if the lock or digest is missing.
 
 ## Challenge the checks, not just the answer
 
@@ -906,8 +906,9 @@ follows `snapshot_path`, or reruns the actor. It verifies original types, digest
 eval/task/run/attempt binding, completeness and the current selection before
 model startup. It uses the recorded task even if task YAML changed. A changed
 rubric is allowed; newly requested files must already be captured. Historical,
-cached, invalid or incomplete bundles fail operationally. Do not mix evidence
-regrading with legacy prompt graders; mechanical graders retain their own inputs.
+cached, invalid or incomplete bundles fail operationally. Legacy prompt graders in
+the same task judge the saved final output, as in `waza run`, so that regrade still
+needs `--workspace`; mechanical graders retain their own inputs.
 Saving cached-source rejection diagnostics does not make that evidence eligible
 for a later regrade.
 
