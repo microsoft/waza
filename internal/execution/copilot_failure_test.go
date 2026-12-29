@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -151,10 +150,9 @@ func TestCopilotExecuteMarksSendFailure(t *testing.T) {
 			resp, err := sendFailureEngine(t, tc.err, tc.disconnect).Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true})
 			require.NoError(t, err)
 			require.Error(t, resp.ExecutionCause)
-			assert.True(t, strings.HasPrefix(resp.ErrorMsg, resp.ExecutionCause.Error()))
-			if tc.disconnect == nil {
-				assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
-			}
+			// A real teardown failure is joined to the cause, so runner markers
+			// see a mixed failure.
+			assert.Equal(t, resp.ExecutionCause.Error(), resp.ErrorMsg)
 			failure, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
 			require.Equal(t, tc.marked, marked)
 			if marked {

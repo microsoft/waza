@@ -102,11 +102,16 @@ func (m *turnFailureMark) apply(resp *ExecutionResponse) {
 }
 
 // noteTeardown records a failed or abandoned session teardown as a sibling
-// cause. The canceled cleanup context alone is not one: a first-event timeout
-// cancels that context itself, so its teardown reports the same cause.
-func (m *turnFailureMark) noteTeardown(err error, abandoned bool) {
-	if abandoned || !onlyCancellation(err) {
-		m.sibling = true
+// cause and joins it to the retained cause, so the runner's own markers see it
+// too. The canceled cleanup context alone is not one: a timeout cancels that
+// context itself, so its teardown reports the same cause.
+func (m *turnFailureMark) noteTeardown(resp *ExecutionResponse, err error, abandoned bool) {
+	if !abandoned && onlyCancellation(err) {
+		return
+	}
+	m.sibling = true
+	if resp.ExecutionCause != nil {
+		resp.ExecutionCause = errors.Join(resp.ExecutionCause, fmt.Errorf("session teardown failed: %w", err))
 	}
 }
 
