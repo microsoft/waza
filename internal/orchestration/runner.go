@@ -1645,37 +1645,14 @@ type TrialTimeoutError struct{ Err error }
 func (e *TrialTimeoutError) Error() string { return e.Err.Error() }
 func (e *TrialTimeoutError) Unwrap() error { return e.Err }
 
-// markTrialTimeout marks the trial's failure, returned or retained, only when
-// its own deadline fired and the run context is live. The engine cannot tell
-// its deadline from the caller's, so only the runner decides this. Controlled
-// executions keep their existing causes, and a timeout joined with another
-// cause, such as a tool-policy denial, stays a mixed failure.
-func markTrialTimeout(runCtx context.Context, execErr error, controlled bool, resp *execution.ExecutionResponse, err error) error {
-	if controlled || runCtx.Err() != nil || !errors.Is(execErr, context.DeadlineExceeded) {
-		return err
-	}
-	if resp != nil && joinsCauses(resp.ExecutionCause) {
-		return err
-	}
-	if resp != nil && resp.ExecutionCause != nil {
-		resp.ExecutionCause = &TrialTimeoutError{Err: resp.ExecutionCause}
-	}
-	if err != nil && !joinsCauses(err) {
-		return &TrialTimeoutError{Err: err}
-	}
-	return err
-}
-
-// joinsCauses reports whether err's single-unwrap chain reaches a join of more
-// than one cause.
-func joinsCauses(err error) bool {
-	for err != nil {
-		if joined, ok := err.(interface{ Unwrap() []error }); ok {
-			return len(joined.Unwrap()) > 1
-		}
-		err = errors.Unwrap(err)
-	}
-	return false
+// trialLedger returns a turn's cause ledger that owns turnCtx's deadline, the
+// trial's own time budget, while the run context is live.
+func trialLedger(runCtx, turnCtx context.Context) *execution.TurnLedger {
+	ledger := &execution.TurnLedger{}
+	timeout := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
+	ledger.Own(func() bool { return errors.Is(turnCtx.Err(), context.DeadlineExceeded) && runCtx.Err() == nil },
+		timeout, &TrialTimeoutError{Err: timeout})
+	return ledger
 }
 
 // IncompleteOperationalCause wraps the retained causes when another errored
@@ -1934,6 +1911,10 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}, err)
 	}
 	execCtx, cancelExec := context.WithTimeout(ctx, timeout)
+	req.Causes = nil
+	if !controlled {
+		req.Causes = trialLedger(ctx, execCtx)
+	}
 	diagnosticCategory = "execution"
 	resp, err = r.executeTracedActor(execCtx, req, telemetry.TurnInfo{
 		Number: 1, Trial: runNum, Kind: "initial",
@@ -1943,7 +1924,6 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		additionalInfrastructureFailure = true
 	}
 	execErr := execCtx.Err()
-	err = markTrialTimeout(ctx, execErr, controlled, resp, err)
 	if controlled && err == nil && execErr != nil {
 		err = fmt.Errorf("controlled execution completed after its deadline or cancellation: %w", execErr)
 	}
@@ -2999,6 +2979,7 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 		}
 		// Follow-ups are sibling turns under the task, starting at turn 2.
 		followCtx, cancelFollow := context.WithTimeout(ctx, timeout)
+		followReq.Causes = trialLedger(ctx, followCtx)
 		followResp, err := r.executeTracedActor(followCtx, followReq, telemetry.TurnInfo{
 			Number:       i + 2,
 			Kind:         "follow_up",
@@ -3007,7 +2988,6 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 			WorkspaceDir: resp.WorkspaceDir,
 			Prompt:       prompt,
 		})
-		err = markTrialTimeout(ctx, followCtx.Err(), false, followResp, err)
 		cancelFollow()
 		mergeLaterTurnResponse(resp, followResp, err)
 		if err != nil {
@@ -3143,6 +3123,7 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 	}
 	// Responder replies are sibling actor turns, excluding classification.
 	followCtx, cancelFollow := context.WithTimeout(ctx, timeout)
+	followReq.Causes = trialLedger(ctx, followCtx)
 	followResp, err := r.executeTracedActor(followCtx, followReq, telemetry.TurnInfo{
 		Number:       turn + 1,
 		Kind:         "responder_reply",
@@ -3151,7 +3132,6 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 		WorkspaceDir: resp.WorkspaceDir,
 		Prompt:       answer,
 	})
-	err = markTrialTimeout(ctx, followCtx.Err(), false, followResp, err)
 	cancelFollow()
 	mergeLaterTurnResponse(resp, followResp, err)
 	if err != nil {

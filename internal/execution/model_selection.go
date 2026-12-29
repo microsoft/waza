@@ -85,16 +85,18 @@ func (e *CopilotEngine) annotateModelSendFailure(ctx context.Context, err error,
 	return addModelUnavailableHint(err, eventMessage, requested, sessionModel, e.provider.enabled())
 }
 
-// sendFailure annotates a send failure and returns the CodeSend marker that
-// applies once the response's causes are final. A model the account or
-// provider lacks gets no marker, since only its text identifies it.
-func (e *CopilotEngine) sendFailure(ctx, sendCtx context.Context, err error, eventMessage, diagnosticMessage, requested, sessionModel string) (func(error) error, error) {
+// sendFailure annotates a send failure and returns its CodeSend marker, which
+// the turn ledger applies only if the send is the turn's single cause. A model
+// the account or provider lacks gets no marker, since only its text
+// identifies it.
+func (e *CopilotEngine) sendFailure(ctx, sendCtx context.Context, err error, eventMessage, diagnosticMessage, requested, sessionModel string) (coded, annotated error) {
 	modelUnavailable := isModelUnavailable(err, eventMessage, requested, sessionModel, e.provider.enabled())
 	err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, requested, sessionModel)
-	if _, marked := copilotSingleFailure(sendCtx, CodeSend, err).(*CopilotFailure); modelUnavailable || !marked { //nolint:errorlint // copilotSingleFailure returns the marker itself.
+	coded = copilotSingleFailure(sendCtx, CodeSend, err)
+	if _, marked := coded.(*CopilotFailure); modelUnavailable || !marked { //nolint:errorlint // copilotSingleFailure returns the marker itself.
 		return nil, err
 	}
-	return func(cause error) error { return &CopilotFailure{Code: CodeSend, Err: cause} }, err
+	return coded, err
 }
 
 // resumeFailure wraps a session resume failure and marks it CodeResume, with
