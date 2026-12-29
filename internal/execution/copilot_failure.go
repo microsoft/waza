@@ -114,7 +114,7 @@ func onlyCancellation(err error) bool {
 	if err == nil {
 		return true
 	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // inspects this join's own parts
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		for _, part := range joined.Unwrap() {
 			if !onlyCancellation(part) {
 				return false
