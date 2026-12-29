@@ -19,42 +19,42 @@ func TestTurnLedgerCodesOnlySingleCauseTurns(t *testing.T) {
 		coded bool
 	}{
 		"send failure alone": {
-			run:   func(l *TurnLedger) { l.observe(sendErr, sendCoded) },
+			run:   func(l *TurnLedger) { l.Observe(sendErr, sendErr, sendCoded) },
 			coded: true,
 		},
 		"1760-a send then failed teardown": {
 			run: func(l *TurnLedger) {
-				l.observe(sendErr, sendCoded)
+				l.Observe(sendErr, sendErr, sendCoded)
 				l.observeTeardown(errors.New("disconnect failed"), false)
 			},
 		},
 		"1760-b send after a denial": {
 			run: func(l *TurnLedger) {
-				l.observe(sendErr, sendCoded)
+				l.Observe(sendErr, sendErr, sendCoded)
 				l.note(errors.New(ToolPolicyViolationMessage(1)))
 			},
 		},
 		"T4 send then teardown canceled independently": {
 			run: func(l *TurnLedger) {
-				l.observe(sendErr, sendCoded)
+				l.Observe(sendErr, sendErr, sendCoded)
 				l.observeTeardown(context.Canceled, false)
 			},
 		},
 		"T6 wrapped mixed teardown": {
 			run: func(l *TurnLedger) {
-				l.observe(sendErr, sendCoded)
+				l.Observe(sendErr, sendErr, sendCoded)
 				l.observeTeardown(fmt.Errorf("disconnect: %w", errors.Join(context.Canceled, errors.New("transport"))), false)
 			},
 		},
 		"send error wrapping a cancellation": {
 			run: func(l *TurnLedger) {
 				err := fmt.Errorf("send: %w", errors.Join(errors.Join(context.Canceled, sendErr)))
-				l.observe(err, &CopilotFailure{Code: CodeSend, Err: err})
+				l.Observe(err, err, &CopilotFailure{Code: CodeSend, Err: err})
 			},
 		},
 		"abandoned teardown": {
 			run: func(l *TurnLedger) {
-				l.observe(sendErr, sendCoded)
+				l.Observe(sendErr, sendErr, sendCoded)
 				l.observeTeardown(nil, true)
 			},
 		},
