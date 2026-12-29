@@ -24,8 +24,9 @@ public issue or PR.
 
 Every PR from a fork runs the advisory **Contributor intake** check. It is
 triage feedback, not a merge requirement: the required checks and code-owner
-review still decide what merges. The check reads your PR through the API and
-reports each rule in its job summary:
+review still decide what merges. The check uses the current rules from the
+default branch, even if your PR targets an older base. It reads your PR through
+the API and reports each rule in its job summary:
 
 | Rule | Passes when |
 |---|---|
