@@ -22,21 +22,29 @@ const SENSITIVE_PATHS = [
   ['telemetry', /telemetry/i],
   ['dependency manifest', /(?:^|\/)(?:go\.(?:mod|sum|work|work\.sum)|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|requirements[^/]*\.txt|pyproject\.toml|Dockerfile)$/],
 ];
-const NETWORK_CLIENT = /\bnet\/http\b|\bhttp\.(?:Get|Post|NewRequest)|\bnet\.Dial|\bfetch\(|\baxios\b|\bXMLHttpRequest\b|\bnew WebSocket\(|\bsendBeacon\(/;
-const URL_HOST = /\bhttps?:\/\/([A-Za-z0-9.-]+)/g;
+const NETWORK_CLIENT = new RegExp([
+  '\\bnet\\/http\\b', '\\bhttp\\.(?:Get|Head|Post|PostForm|NewRequest(?:WithContext)?)\\(', '\\bhttp\\.(?:DefaultClient|Client\\b)',
+  '\\bnet\\.Dial', '\\bfetch\\(', '\\baxios\\b', '\\bXMLHttpRequest\\b', '\\bnew WebSocket\\(', '\\bsendBeacon\\(',
+  '\\bhttps?\\.(?:request|get)\\(', '\\b(?:net|tls)\\.connect\\(', '\\brequests\\.(?:get|post|put|patch|delete|request|Session)\\b',
+  '\\burllib\\b', '\\bhttpx\\b',
+].join('|'));
+// Scheme is case-insensitive and userinfo (user:pass@) is skipped so it cannot hide the host.
+const URL_HOST = /\bhttps?:\/\/(?:[^\s/?#@'"<>`]*@)?([A-Za-z0-9.-]+)/gi;
+const NOREPLY = /^(?:no-?reply)@|@(?:users\.)?noreply\.github\.com$/i;
 
 function emails(line) {
   return [...line.matchAll(/(?<![\w.%+\/:-])[A-Za-z0-9][A-Za-z0-9._%+-]*@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g)]
-    .filter(([address, domain]) => !/noreply/i.test(address) && !EXAMPLE_DOMAIN.test(domain) && !/^git@/i.test(address));
+    .filter(([address, domain]) => !NOREPLY.test(address) && !EXAMPLE_DOMAIN.test(domain) && !/^git@/i.test(address));
 }
 
-// Private, loopback, link-local and documentation ranges are not personal data.
+// Private, shared, loopback, link-local, benchmarking and documentation ranges are not personal data.
 function publicIPv4s(line) {
   return [...line.matchAll(/(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])/g)].filter(([, ...parts]) => {
     const [a, b, c] = parts.map(Number);
     if (parts.some(part => Number(part) > 255 || (part.length > 1 && part.startsWith('0')))) return false;
     return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) ||
+      (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) ||
+      (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) ||
       (a === 203 && b === 0 && c === 113) || (a === 100 && b >= 64 && b <= 127));
   });
 }
@@ -100,7 +108,7 @@ function scanFiles(files, knownHosts = new Set()) {
 
 // Hosts already referenced anywhere in the checked-out (base) tree.
 function treeHosts(cwd = process.cwd()) {
-  const output = execFileSync('git', ['grep', '-h', '-o', '-I', '-E', 'https?://[A-Za-z0-9.-]+'],
+  const output = execFileSync('git', ['grep', '-h', '-o', '-I', '-i', '-E', 'https?://([^[:space:]/?#@\'"<>`]*@)?[A-Za-z0-9.-]+'],
     { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   return new Set(urlHosts(output));
 }

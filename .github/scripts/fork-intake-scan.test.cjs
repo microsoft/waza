@@ -30,6 +30,9 @@ test('ordinary code, placeholders and reserved ranges are not flagged', () => {
     'ratio := 3.14159', 'https://user@example.com/path', 'sk-short', 'id 425-555-01000', '999.1.1.1');
   assert.deepEqual(blocking, []);
   assert.deepEqual(emails('a@b.co x@y.example').map(match => match[0]), ['a@b.co']);
+  assert.deepEqual(emails('jane+noreply@contoso.com noreply@contoso.com 1+x@users.noreply.github.com').map(m => m[0]),
+    ['jane+noreply@contoso.com'], 'only real no-reply formats are exempt');
+  assert.deepEqual(publicIPv4s('192.0.0.8 192.88.99.1 198.18.0.1 198.19.255.1 198.20.0.1').map(m => m[0]), ['198.20.0.1']);
   assert.equal(publicIPv4s('8.8.8.8 10.1.2.3 01.2.3.4').length, 1);
 });
 
@@ -68,6 +71,12 @@ test('untrusted file names are only reported in a plain path alphabet', () => {
 
 test('URL hosts are normalized and the base tree hosts are discoverable', () => {
   assert.deepEqual(urlHosts('http://WWW.Contoso.com:8080/a https://localhost/x http://127.0.0.1/ https://api.example.com'), ['contoso.com']);
+  assert.deepEqual(urlHosts('HTTPS://user:pass@Collector.Evil.io/x https://@a.io'), ['collector.evil.io', 'a.io']);
+  for (const line of ['resp, err := http.DefaultClient.Do(req)', 'c := &http.Client{}', 'r = requests.get(url)',
+    "https.request(options, cb)", 'import httpx', 'tls.connect(443, host)']) {
+    const { review } = scanFiles([{ filename: 'x/y.go', additions: 1, patch: patchOf(line) }]);
+    assert.deepEqual(review, ['x/y.go adds network client code.'], line);
+  }
   const hosts = treeHosts();
   assert.ok(hosts.has('github.com'), 'the repository references github.com');
   assert.ok(hosts.size > 10);
