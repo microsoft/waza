@@ -105,11 +105,30 @@ function evaluate({ files, body, expectedFiles }) {
 async function check({ github, context, core }) {
   const pr = context.payload.pull_request;
   if (!pr) throw new Error('PR size check requires a pull_request event.');
+  let body = pr.body;
+  let expectedFiles = pr.changed_files;
+  let fallbackWarning = null;
+  if (typeof github?.rest?.pulls?.get === 'function') {
+    try {
+      const response = await github.rest.pulls.get({
+        owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number,
+      });
+      if (response?.data) {
+        body = response.data.body;
+        if (response.data.changed_files !== undefined) expectedFiles = response.data.changed_files;
+      }
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      fallbackWarning = `Failed to fetch live PR #${pr.number} metadata (${detail}); evaluating event payload data instead.`;
+      if (typeof core.warning === 'function') core.warning(fallbackWarning);
+    }
+  }
   const files = await github.paginate(github.rest.pulls.listFiles, {
     owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100,
   });
-  const result = evaluate({ files, body: pr.body, expectedFiles: pr.changed_files });
-  await core.summary.addHeading('PR size', 2).addRaw(result.message, true).write();
+  const result = evaluate({ files, body, expectedFiles });
+  const summaryMessage = fallbackWarning ? `${result.message}\n\nWarning: ${fallbackWarning}` : result.message;
+  await core.summary.addHeading('PR size', 2).addRaw(summaryMessage, true).write();
   if (result.ok) core.notice(result.message);
   else core.setFailed(result.message);
   return result;
