@@ -3,8 +3,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
-  ACCEPTED_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
-  check, evaluateCap, evaluateForkSize, evaluateIssue, isOutsideFork, issueReferences,
+  ACCEPTED_LABEL, MISSING_ISSUE_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
+  check, evaluateCap, evaluateForkSize, evaluateIssue, isOutsideFork, issueReferences, syncLabel,
 } = require('./fork-intake.cjs');
 
 const REPO = 'microsoft/waza';
@@ -143,4 +143,35 @@ test('check fails on a seeded secret, warns for review items, and defers to a ne
   };
   assert.equal((await moving.run()).stale, true);
   assert.match(moving.output.failed, /head changed/);
+});
+
+test('syncLabel adds and removes only the missing-issue label for live, open fork PRs', async () => {
+  const run = async ({ pr, issues = {}, eventSha = pr.head.sha }) => {
+    const calls = [];
+    const github = { rest: {
+      pulls: { get: async () => ({ data: pr }) },
+      issues: {
+        get: async ({ issue_number }) => {
+          if (!issues[issue_number]) throw Object.assign(new Error('Not Found'), { status: 404 });
+          return { data: issues[issue_number] };
+        },
+        addLabels: async args => calls.push(['add', args.labels]),
+        removeLabel: async args => calls.push(['remove', args.name]),
+      },
+    } };
+    const context = { payload: { pull_request: { number: pr.number, head: { sha: eventSha } } }, repo: { owner: 'microsoft', repo: 'waza' } };
+    const result = await syncLabel({ github, context, core: { notice() {} } });
+    return { result, calls };
+  };
+  const head = { sha: 'a', repo: { full_name: 'someone/waza' } };
+  const missing = { name: MISSING_ISSUE_LABEL };
+  assert.deepEqual((await run({ pr: fork(1, { state: 'open', head, body: 'Fixes #9' }) })).calls, [['add', [MISSING_ISSUE_LABEL]]]);
+  assert.deepEqual((await run({ pr: fork(1, { state: 'open', head, body: 'Fixes #5', labels: [missing] }), issues: { 5: issue(5) } })).calls,
+    [['remove', MISSING_ISSUE_LABEL]]);
+  assert.deepEqual((await run({ pr: fork(1, { state: 'open', head, body: '', labels: [missing] }) })).calls, [], 'already labeled');
+  assert.deepEqual((await run({ pr: fork(1, { state: 'open', head, body: 'Refs #5' }), issues: { 5: issue(5) } })).calls, []);
+  for (const pr of [fork(1, { state: 'open', head, author_association: 'MEMBER' }), fork(1, { state: 'closed', head })]) {
+    assert.deepEqual((await run({ pr })).calls, []);
+  }
+  assert.deepEqual((await run({ pr: fork(1, { state: 'open', head }), eventSha: 'old' })).calls, [], 'stale event');
 });

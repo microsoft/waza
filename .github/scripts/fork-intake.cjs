@@ -6,6 +6,7 @@ const { scanFiles, treeHosts } = require('./fork-intake-scan.cjs');
 
 const ACCEPTED_LABEL = 'contributor:accepted';
 const SIZE_APPROVED_LABEL = 'contributor:size-approved';
+const MISSING_ISSUE_LABEL = 'contributor:needs-accepted-issue';
 const OPEN_PR_CAP = 3;
 const MAX_REFERENCES = 10;
 // author_association values GitHub assigns to people with repository access; their PRs are exempt.
@@ -142,7 +143,35 @@ async function check({ github, context, core, knownHosts }) {
   return result;
 }
 
+// Runs from the base branch under pull_request_target: reads the PR body and linked issues as data,
+// never checks out or runs fork code, and only adds or removes MISSING_ISSUE_LABEL.
+async function syncLabel({ github, context, core }) {
+  const event = context.payload.pull_request;
+  if (!event?.number) throw new Error('Contributor intake labeling requires a pull_request_target event.');
+  const { owner, repo } = context.repo;
+  const repository = `${owner}/${repo}`;
+  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number });
+  if (!isOutsideFork(pr, repository) || pr.state !== 'open') return { skipped: true };
+  if (pr.head?.sha !== event.head?.sha) {
+    core.notice('The PR head moved; the event for the newer head updates the label.');
+    return { skipped: true };
+  }
+  const references = issueReferences(pr.body, repository);
+  const accepted = evaluateIssue(references, await fetchIssues(github, owner, repo, references)).ok;
+  const labeled = labelNames(pr.labels).includes(MISSING_ISSUE_LABEL);
+  if (!accepted && !labeled) {
+    await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [MISSING_ISSUE_LABEL] });
+  } else if (accepted && labeled) {
+    try {
+      await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: MISSING_ISSUE_LABEL });
+    } catch (err) {
+      if (err?.status !== 404) throw err;
+    }
+  }
+  return { accepted, changed: accepted === labeled };
+}
+
 module.exports = {
-  ACCEPTED_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
-  check, evaluateCap, evaluateForkSize, evaluateIntake, evaluateIssue, isOutsideFork, issueReferences,
+  ACCEPTED_LABEL, MISSING_ISSUE_LABEL, OPEN_PR_CAP, SIZE_APPROVED_LABEL,
+  check, evaluateCap, evaluateForkSize, evaluateIntake, evaluateIssue, isOutsideFork, issueReferences, syncLabel,
 };

@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in waza does not work as documented.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Outside contributors: a maintainer must add `contributor:accepted` before a PR for this issue is
+        reviewed (see CONTRIBUTING.md). Report security vulnerabilities through SECURITY.md, not here.
+        Remove personal or machine data (local paths, emails, tokens, host names) from logs before pasting.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Two to four sentences describing the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest command, eval or task YAML that shows the problem.
+      placeholder: "1. waza run ...\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Current and expected behavior
+      description: What happens, including error output, and what should happen instead.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, waza version or commit, and Go version if building from source.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How a reviewer can verify the fix, ideally as a test that fails today.
+      value: "- [ ] "

@@ -1,0 +1,41 @@
+name: Contributor intake label
+
+# Trusted half of the contributor intake check (#1768; rules in CONTRIBUTING.md). pull_request_target
+# runs the base branch's copy of this file and its scripts. It must never check out, build or run fork
+# code: it reads the PR body and linked issues through the API and only adds or removes
+# contributor:needs-accepted-issue.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: contributor-intake-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    name: Contributor intake label
+    if: github.repository == 'microsoft/waza' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    steps:
+      - name: Checkout trusted intake tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Sync the missing-issue label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { syncLabel } = require('./.github/scripts/fork-intake.cjs');
+            await syncLabel({ github, context, core });
