@@ -191,7 +191,7 @@ var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
 	"new eval":        classifyNewEvalError,
 	"check":           withProjectConfigCode(usagetelemetry.ErrorCheckConfigInvalid, classifyCheckError),
 	"spec verify":     classifySpecError,
-	"coverage":        classifyCoverageError,
+	"coverage":        withProjectConfigCode(usagetelemetry.ErrorCoverageConfigInvalid, classifyCoverageError),
 	"init":            withProjectConfigCode(usagetelemetry.ErrorInitConfigInvalid, nil),
 	"registry search": withProjectConfigCode(usagetelemetry.ErrorRegistrySearchConfigInvalid, nil),
 	"results list":    withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),

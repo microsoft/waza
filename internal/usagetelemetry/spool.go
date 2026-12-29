@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/microsoft/waza/internal/randname"
 )
 
 const (
@@ -68,9 +71,12 @@ func (c *client) savePending(deadline time.Time) {
 		return
 	}
 	path := spoolPath(c.policy.settingsPath)
-	// No contention wait at exit. The settings lock serializes publication with reset and opt-out.
+	publish := func() bool { return permitted(c.policy, id, since) }
+	// No contention wait at exit. The settings lock serializes this writer with
+	// reset and opt-out; the deadline keeps it inside that lock's lease, and
+	// the publish check stops a writer that a revocation already reached.
 	_ = withSettingsLockWait(c.policy.settingsPath, 0, func() error {
-		if !permitted(c.policy, id, since) {
+		if !publish() {
 			return nil
 		}
 		spool := loadSpool(path)
@@ -79,29 +85,40 @@ func (c *client) savePending(deadline time.Time) {
 		}
 		spool.Events = append(spool.Events, pending...)
 		spool.trim(time.Now())
-		return writeSpool(path, spool, deadline)
+		return writeSpool(path, spool, deadline, publish)
 	})
 }
 
-func writeSpool(path string, spool eventSpool, deadline time.Time) error {
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+// writeSpool stages spool under a private name and renames it into place only
+// before deadline and while publish reports true. A zero deadline publishes
+// nothing. Disable and ResetID save the revocation before removeSpool, so a
+// writer checking after that removes its own staged file.
+func writeSpool(path string, spool eventSpool, deadline time.Time, publish func() bool) error {
+	if !time.Now().Before(deadline) {
 		return os.ErrDeadlineExceeded
 	}
 	data, err := json.Marshal(spool)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".telemetry-spool-*")
+	// Each writer stages under its own name, so its cleanup can never remove a
+	// successor's file; disable and reset remove every staged copy.
+	name := path + stagingInfix + randname.Text()
+	tmp, err := createSpoolFile(name)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
 	_, writeErr := tmp.Write(data)
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(name))
 	}
-	if !deadline.IsZero() && !time.Now().Before(deadline) {
+	// A writer past this check still holds a lock no cleaner can break: its
+	// deadline is within ShutdownTimeout, far short of staleLockAge.
+	if !time.Now().Before(deadline) {
 		return errors.Join(os.ErrDeadlineExceeded, os.Remove(name))
+	}
+	if !publish() {
+		return os.Remove(name)
 	}
 	if err := os.Rename(name, path); err != nil {
 		return errors.Join(err, os.Remove(name))
@@ -109,10 +126,28 @@ func writeSpool(path string, spool eventSpool, deadline time.Time) error {
 	return nil
 }
 
+// stagingInfix precedes the random suffix of a spool staging file.
+const stagingInfix = ".tmp-"
+
+// removeSpool deletes staged copies before the spool, so a writer that passed
+// its publish check just before revocation either renamed already, and its
+// spool is deleted here, or finds its staged file gone. An unlistable
+// directory is not an error: the opt-out is already saved, and any writer
+// that has not renamed yet fails its publish check.
 func removeSpool(settings string) error {
-	err := os.Remove(spoolPath(settings))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	spool := spoolPath(settings)
+	var names []string
+	entries, _ := os.ReadDir(filepath.Dir(spool))
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(spool)+stagingInfix) {
+			names = append(names, filepath.Join(filepath.Dir(spool), entry.Name()))
+		}
 	}
-	return err
+	var errs []error
+	for _, name := range append(names, spool) {
+		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
