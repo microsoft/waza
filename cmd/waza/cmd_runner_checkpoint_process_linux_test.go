@@ -345,7 +345,7 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 		if signal == int(syscall.SIGTRAP) || signal == int(syscall.SIGTRAP)|0x80 || signal == int(syscall.SIGSTOP) {
 			signal = 0
 		}
-		require.NoError(t, syscall.PtraceSyscall(tid, signal))
+		require.NoError(t, resumeTracedThread(tid, signal, syscall.PtraceSyscall))
 	}
 	backend, err := artifactmanifest.OpenLocal(directory)
 	require.NoError(t, err)
@@ -394,6 +394,45 @@ func checkpointDigestAtBoundary(t *testing.T, directory, boundary string) string
 	}
 	t.Fatalf("no immutable %s checkpoint", boundary)
 	return ""
+}
+
+func resumeTracedThread(tid, signal int, resume func(int, int) error) error {
+	if err := resume(tid, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+func TestResumeTracedThread(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ignores ESRCH for already exited thread", func(t *testing.T) {
+		t.Parallel()
+		err := resumeTracedThread(1234, 0, func(int, int) error {
+			return syscall.ESRCH
+		})
+		require.NoError(t, err)
+	})
+
+	t.Run("propagates non-ESRCH error", func(t *testing.T) {
+		t.Parallel()
+		err := resumeTracedThread(1234, int(syscall.SIGUSR1), func(int, int) error {
+			return syscall.EPERM
+		})
+		require.ErrorIs(t, err, syscall.EPERM)
+	})
+
+	t.Run("forwards tid and signal on success", func(t *testing.T) {
+		t.Parallel()
+		var gotTID, gotSignal int
+		err := resumeTracedThread(5678, int(syscall.SIGALRM), func(tid, sig int) error {
+			gotTID, gotSignal = tid, sig
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 5678, gotTID)
+		require.Equal(t, int(syscall.SIGALRM), gotSignal)
+	})
 }
 
 func resumeCheckpointProcess(t *testing.T, binary, directory string, wire []byte, digest string, code int) runnercheckpoint.Result {
