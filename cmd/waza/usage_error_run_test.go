@@ -29,6 +29,8 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 	untrusted := &registry.ProgramGraderTrustError{Path: "/home/alice/grader.sh"}
 	auth := &execution.CopilotFailure{Code: execution.CodeAuth, Err: errors.New("copilot is not authenticated")}
 	create := &execution.CopilotFailure{Code: execution.CodeCreate, Err: errors.New("model gpt-private unavailable")}
+	send := &execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("session error: boom")}
+	resume := &execution.CopilotFailure{Code: execution.CodeResume, Err: errors.New("failed to resume session")}
 
 	for name, tc := range map[string]struct {
 		err  error
@@ -55,7 +57,11 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"auth with cleanup error":  {fmt.Errorf("failed to initialize agent: %w", errors.Join(auth, errors.New("stop failed"))), usagetelemetry.NoErrorCode},
 		"every task create failed": {&BenchmarkError{Message: "m", Cause: errors.Join(create, create)}, usagetelemetry.ErrorRunCopilotSessionCreateFailed},
 		"create mixed with other":  {&BenchmarkError{Message: "m", Cause: errors.Join(create, errors.New("send"))}, usagetelemetry.NoErrorCode},
-		"unadmitted copilot code":  {&execution.CopilotFailure{Code: execution.CodeSend, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
+		"unadmitted copilot code":  {&execution.CopilotFailure{Code: execution.CodeExecute, Err: errors.New("x")}, usagetelemetry.NoErrorCode},
+		"every task send failed":   {&BenchmarkError{Message: "m", Cause: errors.Join(send, send)}, usagetelemetry.ErrorRunCopilotSendFailed},
+		"send mixed with resume":   {&BenchmarkError{Message: "m", Cause: errors.Join(send, resume)}, usagetelemetry.NoErrorCode},
+		"resume failed":            {fmt.Errorf("benchmark failed: %w", resume), usagetelemetry.ErrorRunCopilotResumeFailed},
+		"discovery incomplete":     {discoveryIncompleteError(errors.New("some")), usagetelemetry.ErrorRunDiscoveryIncomplete},
 		"setup hook":               {fmt.Errorf("benchmark failed: %w", &orchestration.SetupHookError{Err: errors.New("exit status 1")}), usagetelemetry.ErrorRunSetupHookFailed},
 		"no tasks":                 {fmt.Errorf("benchmark failed: %w", orchestration.ErrNoTestCases), usagetelemetry.ErrorRunNoTasksSelected},
 		"no tasks as text":         {errors.New(orchestration.ErrNoTestCases.Error()), usagetelemetry.NoErrorCode},

@@ -64,9 +64,9 @@ func TestUsageTelemetry_RunInputErrorsUseSchema15OnlyWhenEnabled(t *testing.T) {
 	}
 }
 
-// A --strict rejection is run_discovery_empty only when no discovered skill
-// has an eval; rejecting some of several runnable skills stays uncoded.
-func TestUsageTelemetry_RunStrictDiscoveryCodesOnlyEmpty(t *testing.T) {
+// A --strict rejection is run_discovery_empty when no discovered skill has an
+// eval, and run_discovery_incomplete when some do.
+func TestUsageTelemetry_RunStrictDiscoveryCodes(t *testing.T) {
 	isolateUsageTelemetry(t)
 	collector := newUsageCollector(t)
 	writeSkill := func(root, name string, withEval bool) {
@@ -90,17 +90,14 @@ func TestUsageTelemetry_RunStrictDiscoveryCodesOnlyEmpty(t *testing.T) {
 		root, code string
 	}{
 		"no skill has an eval":     {allMissing, "run_discovery_empty"},
-		"some skills have an eval": {partial, ""},
+		"some skills have an eval": {partial, "run_discovery_incomplete"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := invokeCLI(t, "--no-update-check", "run", "--discover", tc.root, "--strict")
 			assert.NotEqual(t, ExitSuccess, result.code)
 			assert.Contains(t, result.stderr, "--strict: 1 skills lack eval files")
+			assert.Contains(t, result.stderr, faultLine(usagetelemetry.ErrorCode(tc.code)))
 			command := commandCompletedEvent(t, collector.take())
-			if tc.code == "" {
-				assert.NotContains(t, command, "error_code")
-				return
-			}
 			assert.Equal(t, "1.5", command["schema_version"])
 			assert.Equal(t, tc.code, command["error_code"])
 			assert.Equal(t, "input", command["error_stage"])
