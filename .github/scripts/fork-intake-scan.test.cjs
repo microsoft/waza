@@ -93,6 +93,16 @@ test('missing binary and partial patches are incomplete; available lines still g
   assert.equal(review.length, 2);
 });
 
+test('flags global IPv6 literals but not documentation, local or malformed addresses', () => {
+  const { blocking } = scanOne('config.yml', 'host: https://[2606:4700::1111]:443/',
+    'connect to 2a00:1450::200e.', 'examples: 2001:db8::1 3fff:abc::1 3fff:00a::1 3fff::1',
+    'local: fd00::1 fe80::1 ::1', 'bad: 2606:4700:::1111 or 2606:4700::1111zz');
+  assert.deepEqual(blocking, [
+    'config.yml:1 adds what looks like a IP address.',
+    'config.yml:2 adds what looks like a IP address.',
+  ]);
+});
+
 test('URL hosts are normalized and the base tree hosts are discoverable', () => {
   assert.deepEqual(urlHosts('http://WWW.Contoso.com:8080/a https://localhost/x http://127.0.0.1/ https://api.example.com'), ['contoso.com']);
   assert.deepEqual(urlHosts('HTTPS://user:pass@Collector.Evil.io/x https://@a.io'), ['collector.evil.io', 'a.io']);
