@@ -29,11 +29,15 @@ func copilotFailure(ctx context.Context, code DiagnosticCode, err error) error {
 // copilotStartFailure marks a Start failure unless it joins several causes,
 // such as a startup failure and a failed cleanup.
 func copilotStartFailure(ctx context.Context, err error) error {
-	wrapped := fmt.Errorf("copilot failed to start: %w", err)
+	return copilotSingleFailure(ctx, CodeStart, fmt.Errorf("copilot failed to start: %w", err))
+}
+
+// copilotSingleFailure marks err with code only when it has a single cause.
+func copilotSingleFailure(ctx context.Context, code DiagnosticCode, err error) error {
 	if joinsCauses(err) {
-		return wrapped
+		return err
 	}
-	return copilotFailure(ctx, CodeStart, wrapped)
+	return copilotFailure(ctx, code, err)
 }
 
 // joinsCauses reports whether err's tree has more than one leaf cause.
@@ -46,4 +50,21 @@ func joinsCauses(err error) bool {
 		return joinsCauses(node.Unwrap())
 	}
 	return false
+}
+
+// turnFailureMark holds a turn failure's marker until the response's causes
+// are final. Any sibling cause, such as a failed teardown, a rejected user
+// input or a tool-policy denial, withholds it, so a mixed failure stays
+// uncoded. A workspace capture failure needs no flag: ExecutionResponse.Failure
+// already joins it as a sibling.
+type turnFailureMark struct {
+	mark    func(error) error
+	sibling bool
+}
+
+func (m *turnFailureMark) apply(resp *ExecutionResponse) {
+	if resp == nil || resp.ExecutionCause == nil || m.mark == nil || m.sibling {
+		return
+	}
+	resp.ExecutionCause = m.mark(resp.ExecutionCause)
 }

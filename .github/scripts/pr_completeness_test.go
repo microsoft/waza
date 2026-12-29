@@ -931,13 +931,6 @@ type receiptJob struct {
 	guard  string
 }
 
-func receiptCheckoutDepth(family string) string {
-	if family == "lint" {
-		return "0"
-	}
-	return "2"
-}
-
 func checkAuxiliaryReceiptJob(source []byte, family string, spec receiptJob) error {
 	units := spec.units
 	label := family + "/" + strings.Join(units, ",")

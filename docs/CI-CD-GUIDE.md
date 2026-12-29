@@ -359,9 +359,10 @@ are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
 sizes (`null` for an absent side). A PR whose only changes are binary still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
-the complete reviewed text. The publisher rebuilds that text from the bound
-commits and rejects a verdict whose digest differs, so a verdict covers only
-the manifest it reviewed. An incomplete review and a
+the complete diff for verdicts without findings. For verdicts with findings,
+it also binds the ordered findings (without dispositions) and the exact cited
+context sent to the confirmer. The publisher reconstructs the input from the
+bound commits and rejects a verdict whose digest differs. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
@@ -371,11 +372,23 @@ of one API request ending in its final answer. See the
 A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
 available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
-author's and the reviewer's families, receives the findings plus the same
-bound diff (which holds every cited file's changed functions) and answers
-`confirmed` or `refuted` for each one. Its runtime model must equal the
-requested model; unavailable and unconfirmed confirmers are recorded and the
-next is tried, and a malformed answer fails the job. verdict.json then keeps
+author's and the reviewer's families, receives the findings, the same diff,
+and the regular UTF-8 files they cite from the exact test-merge commit
+used for the diff. The reviewer gets no extra files. Context is limited
+to 8 KiB of JSON per file and 81 KiB total. For oversized files, the
+enclosing Git function context is included where it fits, using the
+same test-merge line numbers as the findings.
+Missing files, unavailable context, and omitted citations
+are labeled rather than silently truncated. The confirmer treats all of
+this as untrusted data and answers `confirmed` or `refuted` for each finding.
+Its runtime model must equal the
+requested model. Unavailable and unconfirmed confirmers are recorded, and the next
+one is tried. A reply that is not the contracted JSON object, including prose or
+fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+candidates fall back the same way. If no candidate replies validly, the job fails
+with an explicit error and writes no verdict. Each invalid reply logs one
+fixed-format reason to stderr, and the reply text itself is never logged.
+verdict.json then keeps
 `findings`, each with a `disposition`, and a `confirmer` chain recording the
 second model. The verdict is `pass` only when every finding is `refuted`; the
 publisher reports those findings as advisory in the check output. Any
@@ -558,6 +571,15 @@ the controls took 5m08s and both lint targets printed success, but the job
 was cancelled before its lint step could report success and upload a receipt.
 The split gives the controls and each platform separate budgets; the old
 combined-job p95 is not a measurement of the new jobs.
+
+Both Go Lint jobs check out only the tested commit and its parents, without
+tags or LFS objects. The checkout's three-minute cap bounds its built-in
+retries; a 30-second Git HTTP low-speed cutoff makes stalled transfers
+retryable. The platform workers fetch only the selected complexity base when
+needed, with one bounded retry; the aggregate job keeps its tested-parent
+receipt checks and bounds their history fallback separately. The
+`TestGoLintUsesBoundedShallowCheckouts` check prevents regression to the
+whole-repository checkout that stalled the merge queue in [#1755](https://github.com/microsoft/waza/issues/1755).
 
 To revise a budget, use `gh run view <run-id> --attempt <n> --json jobs` on
 recent comparable Actions attempts. Record the run IDs, attempt numbers and
@@ -998,6 +1020,14 @@ run, was unchanged when the run began, and afterwards holds exactly the planner'
 own label, milestone and stack-plan writes. Every other comment must be unchanged
 and must predate the run, and the stack-plan comment must still be the exact
 revision this pass wrote.
+The planner removes `release:ready` from a release tracker before it changes the
+tracker's scope or verified markers, and adds it back only after writing them,
+when the tracker is still ready. After writing new markers it also removes a
+`release:ready` that another actor added while they changed, so when the run
+succeeds the approval event follows the new markers. A failed first removal
+leaves the approved markers unchanged. If a later step fails, the planner has
+not approved the new markers, but a grant another actor made during the run can
+remain until the tracker is re-approved.
 A member the planner left untouched must keep its `updated_at`. Any other change
 during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
 recorded verification, even when gating scheduling later marks the issue ready.

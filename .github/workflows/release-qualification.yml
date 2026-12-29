@@ -500,6 +500,36 @@ jobs:
           printf 'Candidate qualification completed for `%s`.\n\nNo version tag, GitHub Release, or public registry image was created.\n\nEvidence artifact: %s\n\nAssurance package artifact: `%s`\n' \
             "$SOURCE_SHA" "$EVIDENCE_URL" "$PACKAGE_NAME" >> "$GITHUB_STEP_SUMMARY"
 
+  # The readiness receipt binds the release tracker's approved scope to this candidate.
+  readiness:
+    name: Record release readiness
+    needs: [source]
+    if: needs.source.outputs.release_stage == 'candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Check out workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read the release tracker
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          VERSION: ${{ needs.source.outputs.version }}
+        run: bash .github/scripts/release_readiness.sh receipt "$VERSION" "$SOURCE_SHA" "$RUNNER_TEMP/release-readiness.json"
+      - name: Upload readiness receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-readiness-${{ needs.source.outputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-readiness.json
+          if-no-files-found: error
+          retention-days: 90
+
   # release.yml's extension preparation before any tag exists; it creates no tag
   # or release and calls the same script.
   extension-dry-run:

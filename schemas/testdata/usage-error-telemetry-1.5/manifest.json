@@ -6,11 +6,11 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "4dbea74f1a91ae0f3dc0c9f2c4ef0c02589be9cb831f9ff77dce62e4a7a564aa"
+      "sha256": "21674cb9aa71dc5e8f26bf7a1e6fc390126385ab9f0f2d513e3b4aa21e79f538"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
-      "sha256": "a17ab27246e8b91d4afb372dc1db54f100bd859f2e9ee54d09c2a86cd11978c4"
+      "sha256": "3854840b8ac2bb533d5f9f04c874d70c6c256b40350be002e358d8033dae081f"
     }
   ],
   "fixtures": [
@@ -70,6 +70,11 @@
       "sha256": "07ad11d5014cd49dbc8ea721aebcc322cf82ee54a7efaf730dd00b95fb6fe57e"
     },
     {
+      "path": "invalid-mismatch-adversarial-project-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "d4090114bbee91b9f34e33676e17c927d3f8afd436c9ed0a4c682d42aff3989e"
+    },
+    {
       "path": "invalid-mismatch-adversarial-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "3796fe3d261ed347c083d5720409a23d29b0e5e8192560dea276a12ee2fe3447"
@@ -88,6 +93,11 @@
       "path": "invalid-mismatch-assure-calibrate-output-unsupported.json",
       "expected": "invalid",
       "sha256": "9c508236e6f8b204e8f7392a1731d4c4e87efb364e47fae6d898be36eacb8038"
+    },
+    {
+      "path": "invalid-mismatch-check-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "d60d5fa34c2b48c85643979858a1892581b51e8c1191287df0737f7ef19ab082"
     },
     {
       "path": "invalid-mismatch-check-cwd-unavailable.json",
@@ -255,6 +265,11 @@
       "sha256": "3663e032d7badb46a6288815f79089cbb58a548f2558bdf9c91e4c04ca599223"
     },
     {
+      "path": "invalid-mismatch-init-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "975632b258e7c3728e1749c61304fb202ac247d3d47ea90188de7b4d0e8780bf"
+    },
+    {
       "path": "invalid-mismatch-new-eval-invalid-options.json",
       "expected": "invalid",
       "sha256": "3bcc38fca3dc0c6c8b8032a34870c996e5d7dbb25e359140c85d8c84d2656e1e"
@@ -278,6 +293,11 @@
       "path": "invalid-mismatch-new-eval-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "fbe84dfa89b94b05881bc1dfaca9cd29594400d3c13ec14e5ffef633d1f32f7f"
+    },
+    {
+      "path": "invalid-mismatch-quality-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "8234ce9cd6ffadb5ebe98c5c8c3571122867db83588f239e758b4eccc737ce9a"
     },
     {
       "path": "invalid-mismatch-quality-invalid-options.json",
@@ -318,6 +338,21 @@
       "path": "invalid-mismatch-quality-skill-unavailable.json",
       "expected": "invalid",
       "sha256": "84cc2acb6bcf8d3bbf0eb35d505bd23a7398d17910984885b98ae0a5cffbb442"
+    },
+    {
+      "path": "invalid-mismatch-registry-search-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "4814179f6afb1f24fe9f440ae329bd0e0f1948c2227f21cbd4cf93c11a785724"
+    },
+    {
+      "path": "invalid-mismatch-results-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "12e4263d06fb226c58d6013648a051be6923e5d439f31b8d66027009b156350e"
+    },
+    {
+      "path": "invalid-mismatch-run-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "322d852add031c4add246cdb86285deb797275f6d88a52c52570c63ddeb0e161"
     },
     {
       "path": "invalid-mismatch-run-copilot-first-event-timeout.json",
@@ -385,6 +420,166 @@
       "sha256": "68b2a345ecf8ad8f0240a86159e4c55f8d4b85f467914e7b2c287d3f472dbca0"
     },
     {
+      "path": "invalid-mismatch-spec-copilot-auth-failed.json",
+      "expected": "invalid",
+      "sha256": "debc1a304b40598a18db08e4e52dbd10ca6485f1092316702b8117eb4491dacc"
+    },
+    {
+      "path": "invalid-mismatch-spec-copilot-provider-failed.json",
+      "expected": "invalid",
+      "sha256": "0e05151d94996e5f83492b76b41e9d55ed9f8af0602c3a1e5d5efb8c18f5a8c3"
+    },
+    {
+      "path": "invalid-mismatch-spec-copilot-session-create-failed.json",
+      "expected": "invalid",
+      "sha256": "dc407c977abf8024ec72b475eca8dea96be5df28ccc86f09bc2699a2184491c7"
+    },
+    {
+      "path": "invalid-mismatch-spec-copilot-start-failed.json",
+      "expected": "invalid",
+      "sha256": "68a54b34faa59c6048004fc5b2d8501d06c80a7c6e146d859099c230b9eae0c6"
+    },
+    {
+      "path": "invalid-mismatch-spec-cwd-unavailable.json",
+      "expected": "invalid",
+      "sha256": "71be568e526e4d492e76f99f0ec66f03089f856d8cda7a16b9c4c1b279efc6a2"
+    },
+    {
+      "path": "invalid-mismatch-spec-dataset-invalid.json",
+      "expected": "invalid",
+      "sha256": "cf52fa8b5aa36d6446efb6b709bc57a866e3687d000d38a027eb58e3c58dea9d"
+    },
+    {
+      "path": "invalid-mismatch-spec-eval-invalid.json",
+      "expected": "invalid",
+      "sha256": "949500f24fabefdb6558cfdfb9d7446cf7293d90516f43bc23742019b36f76a1"
+    },
+    {
+      "path": "invalid-mismatch-spec-eval-not-found.json",
+      "expected": "invalid",
+      "sha256": "a28bfdcbdcbd56302d10e24c02e94d7afc33722d7b9bc9117ad075d075f70688"
+    },
+    {
+      "path": "invalid-mismatch-spec-input-unreadable.json",
+      "expected": "invalid",
+      "sha256": "f4ceaf56d4a2f17402232bcc19e47a25cd8204e687d39f576cd56912bb4c6471"
+    },
+    {
+      "path": "invalid-mismatch-spec-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "bca4a488d74b2b5333fbb0516ea920e06f5a8961105444480d9c5b4a8b94a4b8"
+    },
+    {
+      "path": "invalid-mismatch-spec-judge-model-missing.json",
+      "expected": "invalid",
+      "sha256": "2730f42d49a90d60c152372786126fe0b7bf4a9cc9d1373a8d8eaff5a17cfa7a"
+    },
+    {
+      "path": "invalid-mismatch-spec-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "5fdd1427549ace878b6e4c11fd63e26bcf9a2025faff3ef9ece3f7c56093df72"
+    },
+    {
+      "path": "invalid-mismatch-spec-skill-ambiguous.json",
+      "expected": "invalid",
+      "sha256": "431adc4c05acd74cbbc98a3339c47f03015c758dfa021823e5a617dfd9510b14"
+    },
+    {
+      "path": "invalid-mismatch-spec-skill-invalid.json",
+      "expected": "invalid",
+      "sha256": "f76363e86fa69df5985d12f64bb694badb2f91ea70bc76d5717a53a295e389db"
+    },
+    {
+      "path": "invalid-mismatch-spec-skill-not-found.json",
+      "expected": "invalid",
+      "sha256": "4850948400543de6a68a6445762c9821ab0c385fc330cdde7e2a94ef983133bc"
+    },
+    {
+      "path": "invalid-mismatch-spec-task-invalid.json",
+      "expected": "invalid",
+      "sha256": "21c0714166d87735672e581074610e4182d3c87d3d52ebe2e0fbe450e4ba5860"
+    },
+    {
+      "path": "invalid-mismatch-spec-tasks-missing.json",
+      "expected": "invalid",
+      "sha256": "b5738e5ea3ed9ab42f2dd9ef62263de35d626a16444c8eb3c4950b7aea39de42"
+    },
+    {
+      "path": "invalid-mismatch-tokens-compare-not-git.json",
+      "expected": "invalid",
+      "sha256": "7f77f6be13f5581fd8d4ef10dbf52407a570313d3677a90f98c2b997130cc20c"
+    },
+    {
+      "path": "invalid-mismatch-tokens-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "be6b512e2e4c41e7d30fd859857d89d6a221100f6195d2b5f28786cfb4572af9"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-auth-failed.json",
+      "expected": "invalid",
+      "sha256": "20297c0c2f34d0dd108ad922c456009b761867ab04436518837a03100d914d5a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-provider-failed.json",
+      "expected": "invalid",
+      "sha256": "e6e29b10a7a19deb5c7a525362eec0bf504db98b67a35ef5bad13f5c68c9f91a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-session-create-failed.json",
+      "expected": "invalid",
+      "sha256": "d3f76d651a3f85f2acf7f7d614a143b3c3ea16289f467e7bc3b1c878be0c9283"
+    },
+    {
+      "path": "invalid-mismatch-tokens-copilot-start-failed.json",
+      "expected": "invalid",
+      "sha256": "c8e6a99a086294a156efb9aee79babe6c1023653e1ecdd025b7f7caf6c308352"
+    },
+    {
+      "path": "invalid-mismatch-tokens-cwd-unavailable.json",
+      "expected": "invalid",
+      "sha256": "06ec37a0db001aa2e67e2c0580f415b51c244abddec51bc5c0d9d904bec3e0c9"
+    },
+    {
+      "path": "invalid-mismatch-tokens-git-ref-invalid.json",
+      "expected": "invalid",
+      "sha256": "a275e538fc55729fca112fd4b3f5f13c53db9835916e576ff661697701e9b1e2"
+    },
+    {
+      "path": "invalid-mismatch-tokens-git-unavailable.json",
+      "expected": "invalid",
+      "sha256": "43ffba401ba2bc5d723e19edf2a9e98171af4c99bbcbcf8757538a12631f3f8a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-input-unreadable.json",
+      "expected": "invalid",
+      "sha256": "b6d50983781b02756afc2741fe58b4936cf7f1a921877e5ee33e72b6d03e8b40"
+    },
+    {
+      "path": "invalid-mismatch-tokens-invalid-options.json",
+      "expected": "invalid",
+      "sha256": "41b0718854daa0106f83419ee2327fcca8f291c07185e74901d710da0755db28"
+    },
+    {
+      "path": "invalid-mismatch-tokens-limits-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "6c7c823cd772438543b6b6f7640f6e63d09334e5a9e866e8a5665921a1df90ce"
+    },
+    {
+      "path": "invalid-mismatch-tokens-output-write-failed.json",
+      "expected": "invalid",
+      "sha256": "38bfa08f252a5d48c2de24d831d37856933f7877467dd0f60c2f89cb0f4ea56c"
+    },
+    {
+      "path": "invalid-mismatch-tokens-path-not-found.json",
+      "expected": "invalid",
+      "sha256": "73fbbbfc57af79d68431a03cc93d64df5d887b3a42996d272d0aed447b31213a"
+    },
+    {
+      "path": "invalid-mismatch-tokens-skill-not-found.json",
+      "expected": "invalid",
+      "sha256": "89db7abc75bc5cc2ef1a70a9fba0521dd6e7029507f2f78fa1eed03bbb00048a"
+    },
+    {
       "path": "invalid-missing-installation-id.json",
       "expected": "invalid",
       "sha256": "29288492a2795d5fc500085e6a75680dd114758ff18f6fb77730e18b50b783cd"
@@ -393,6 +588,11 @@
       "path": "invalid-model-name.json",
       "expected": "invalid",
       "sha256": "baae92545e1fc46cde940a912ba82892eb9fff8fc9977f46d58267322066c0d4"
+    },
+    {
+      "path": "invalid-outcome-run-config-invalid.json",
+      "expected": "invalid",
+      "sha256": "191ce392387f0e813bfba484c7986bade54b12a5f449e976f1bf9f1f61633015"
     },
     {
       "path": "invalid-schema-1.4-run-code.json",
@@ -450,6 +650,11 @@
       "sha256": "468dedc44e4bf041fdac45c9e6927d574c3afa456e923be2bf6c6e756bf840ff"
     },
     {
+      "path": "valid-adversarial-project-config-invalid.json",
+      "expected": "valid",
+      "sha256": "0e1db89629af3cf163292526433257c9354ad5709807929563c4f459b72389a1"
+    },
+    {
       "path": "valid-adversarial-skill-unavailable.json",
       "expected": "valid",
       "sha256": "5883b5f5db3f8b8893ca55d287ade7e82850a7981bf923ce7d27e53ab84cd30c"
@@ -468,6 +673,11 @@
       "path": "valid-assure-calibrate-output-unsupported.json",
       "expected": "valid",
       "sha256": "781de97b75a9a94777e91de3740bedc6d4af31a529812e39bb9b2e7f9837fb0d"
+    },
+    {
+      "path": "valid-check-config-invalid.json",
+      "expected": "valid",
+      "sha256": "7f59938bab93b44ee210b4a2e33ea7ee1c644464112a8015fa5cb2670ad66111"
     },
     {
       "path": "valid-check-cwd-unavailable.json",
@@ -635,6 +845,11 @@
       "sha256": "36691acfa1b8143acc7cb8bd0255c6296e14d6c1651cec900b264319830bb40e"
     },
     {
+      "path": "valid-init-config-invalid.json",
+      "expected": "valid",
+      "sha256": "a0624d7a9e5c132fcf2b9b9270ec5686e96f5ae938825dd5ad9efd2e005d0144"
+    },
+    {
       "path": "valid-new-eval-invalid-options.json",
       "expected": "valid",
       "sha256": "0de30ac16ec3c875b3264e5df570686362d4c3e62f0a1b332a6a4177dc52669c"
@@ -658,6 +873,11 @@
       "path": "valid-new-eval-skill-unavailable.json",
       "expected": "valid",
       "sha256": "4758793858693f95fa2c6f0748ac7fbb50137eeed46581189df4c786829b506b"
+    },
+    {
+      "path": "valid-quality-config-invalid.json",
+      "expected": "valid",
+      "sha256": "afcc77dd315f0ab048927c2b01b50724525ec7d4fb91da6141920bf3ae0ea6d2"
     },
     {
       "path": "valid-quality-invalid-options.json",
@@ -698,6 +918,21 @@
       "path": "valid-quality-skill-unavailable.json",
       "expected": "valid",
       "sha256": "361b46b2f0d452c615114d7bec8ae86387cf2950d99297530ff567319d2e5420"
+    },
+    {
+      "path": "valid-registry-search-config-invalid.json",
+      "expected": "valid",
+      "sha256": "0a45ebae6d23dde9e0ff3c503ec8ea4adc7dafdecfe8c5d0322a85a70e02cf8a"
+    },
+    {
+      "path": "valid-results-config-invalid.json",
+      "expected": "valid",
+      "sha256": "098834f59384927f684afa00e880eabf121d362ccf2bcc349f1c6041599377de"
+    },
+    {
+      "path": "valid-run-config-invalid.json",
+      "expected": "valid",
+      "sha256": "fafe7b86da2dbd99a61c67685a25ed7b50769d85e1dafa5e90af71dc94fcb979"
     },
     {
       "path": "valid-run-copilot-first-event-timeout.json",
@@ -763,6 +998,166 @@
       "path": "valid-run-workspace-no-eval.json",
       "expected": "valid",
       "sha256": "4b37f4365be886251d34c508a4e831e9e28637ddb656614cbca88f79544d70ed"
+    },
+    {
+      "path": "valid-spec-copilot-auth-failed.json",
+      "expected": "valid",
+      "sha256": "85db9f484c70eccfa8ce9bb193e2348ea505d85f15eeca276d73d0fc53f776e5"
+    },
+    {
+      "path": "valid-spec-copilot-provider-failed.json",
+      "expected": "valid",
+      "sha256": "b3cd49d0c13e54b9508e91ae3aaf979e3a8ed3953814ee97a9a88dc270881e02"
+    },
+    {
+      "path": "valid-spec-copilot-session-create-failed.json",
+      "expected": "valid",
+      "sha256": "90ef519e6546a764e9a3dee20a7e006358b13cb127813b601dd1cf03b7f461cc"
+    },
+    {
+      "path": "valid-spec-copilot-start-failed.json",
+      "expected": "valid",
+      "sha256": "05116bfecd977bb87e7eb948adf1d493dc918c831df60125670f4a9e37b90b4a"
+    },
+    {
+      "path": "valid-spec-cwd-unavailable.json",
+      "expected": "valid",
+      "sha256": "fdb4e7536e5215b91e117e34b0136cf692ff8b4d11bbc98412ba0db00f9047b6"
+    },
+    {
+      "path": "valid-spec-dataset-invalid.json",
+      "expected": "valid",
+      "sha256": "255da08aefda712cb1a51432b8d8643692d10cda347d9d1e4831867b9a1484d1"
+    },
+    {
+      "path": "valid-spec-eval-invalid.json",
+      "expected": "valid",
+      "sha256": "cbefa57c003f8102d1c11f3f11f9c5b241046fa01df41a04b7cf7df3f57dd0b1"
+    },
+    {
+      "path": "valid-spec-eval-not-found.json",
+      "expected": "valid",
+      "sha256": "c00c7bea12b7011a0795f1052bbe008226509baf37ff499b2e2d7c9709c7ea06"
+    },
+    {
+      "path": "valid-spec-input-unreadable.json",
+      "expected": "valid",
+      "sha256": "cbad16ebbe887dd79761ecc6e44e7f2034c8168054d77f51bd8aa40023b52510"
+    },
+    {
+      "path": "valid-spec-invalid-options.json",
+      "expected": "valid",
+      "sha256": "98e30fc2a56fecd0873b6bb4f4e13891e722a01bbb1a7b53fdc7feb69af95561"
+    },
+    {
+      "path": "valid-spec-judge-model-missing.json",
+      "expected": "valid",
+      "sha256": "9583ff0bae15cb85c792130c3a9db079738d79702781ef67d6043e28d3efa83f"
+    },
+    {
+      "path": "valid-spec-output-write-failed.json",
+      "expected": "valid",
+      "sha256": "2401468ce8fad8147e0fd972517496ded71373be97062feb47675a7c0a0236cc"
+    },
+    {
+      "path": "valid-spec-skill-ambiguous.json",
+      "expected": "valid",
+      "sha256": "0c9719da3e35b5855d088ce58cbab08c53554141b66eac2c3ee7ced1122ca2b4"
+    },
+    {
+      "path": "valid-spec-skill-invalid.json",
+      "expected": "valid",
+      "sha256": "c6bceab04f0baa5a423956268c25d6d0c37a3d63ae5054834c1751ea4f35d641"
+    },
+    {
+      "path": "valid-spec-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "8c2e6f93feb8a11699b5b6d711e8020357a46fbe39784274b041fa44d2ad9cf9"
+    },
+    {
+      "path": "valid-spec-task-invalid.json",
+      "expected": "valid",
+      "sha256": "5a59e7ce25457ddb1e06981a7600285e2d500264189a5be2c1b4a782f7078b7c"
+    },
+    {
+      "path": "valid-spec-tasks-missing.json",
+      "expected": "valid",
+      "sha256": "ca15bc755284f8f408183dffb553eb48910c897d344ffe373abb1fa1c2737de1"
+    },
+    {
+      "path": "valid-tokens-compare-not-git.json",
+      "expected": "valid",
+      "sha256": "06b12a2ee279f7eee19c337d87e731eae0b5ab47733be9ff85e7116406dfb880"
+    },
+    {
+      "path": "valid-tokens-config-invalid.json",
+      "expected": "valid",
+      "sha256": "653a6eb139c10ecb2d797250d37162db918fe171cb3883ae6f2d817f6422d698"
+    },
+    {
+      "path": "valid-tokens-copilot-auth-failed.json",
+      "expected": "valid",
+      "sha256": "319063b08dbe3e5d6b8fcbf36767bd6b71d3e79960629b2b1c30dae9a2bdc261"
+    },
+    {
+      "path": "valid-tokens-copilot-provider-failed.json",
+      "expected": "valid",
+      "sha256": "085e5cc0e3405f09186f49f69116163b7ebdf4bcb584ecf7842e04f77bc97301"
+    },
+    {
+      "path": "valid-tokens-copilot-session-create-failed.json",
+      "expected": "valid",
+      "sha256": "c513cea74de3866fa2f4f84c2fd106c712f9312c4f7e739cf7206bf03956c7af"
+    },
+    {
+      "path": "valid-tokens-copilot-start-failed.json",
+      "expected": "valid",
+      "sha256": "3dd859370b12304225cd9e6e66bf254de51644400f60681244e2bbb222dbb6a7"
+    },
+    {
+      "path": "valid-tokens-cwd-unavailable.json",
+      "expected": "valid",
+      "sha256": "392c87a67eeb189a5e26f52b24a0c5d2acbed648ef4894617a5d4dfd3e4fce5b"
+    },
+    {
+      "path": "valid-tokens-git-ref-invalid.json",
+      "expected": "valid",
+      "sha256": "ca5ef6c37bdbe42735ab7eb941d5382b3e24fed67490da57258844d4123508bf"
+    },
+    {
+      "path": "valid-tokens-git-unavailable.json",
+      "expected": "valid",
+      "sha256": "22dd3f493102bd96f52e7dd3bbf6dc6e4115ff1112ae58c53316e3bfeba186c6"
+    },
+    {
+      "path": "valid-tokens-input-unreadable.json",
+      "expected": "valid",
+      "sha256": "f557835c7f9e611010291a184c54c3b1c07fb2ea7107aac1d969632420970913"
+    },
+    {
+      "path": "valid-tokens-invalid-options.json",
+      "expected": "valid",
+      "sha256": "f99ed1ca4133b2fd765530674903d703e28b08642dd2b3b6f98759d2ab2dcc8d"
+    },
+    {
+      "path": "valid-tokens-limits-config-invalid.json",
+      "expected": "valid",
+      "sha256": "610b3e52f8087f2443ba068e285f504a81a6875185ee1806f161ff46ea338e57"
+    },
+    {
+      "path": "valid-tokens-output-write-failed.json",
+      "expected": "valid",
+      "sha256": "16af379ecb19ec3dba11b9409fde8d7b35cca729f272595ba055493723a333c1"
+    },
+    {
+      "path": "valid-tokens-path-not-found.json",
+      "expected": "valid",
+      "sha256": "c6a1e996062115d7e3d2b25ec57e34d820166ddb7fef4949d06706d018db9299"
+    },
+    {
+      "path": "valid-tokens-skill-not-found.json",
+      "expected": "valid",
+      "sha256": "641c122b41451bbe52f970984319b87f44ce464b084721ebd9a191d42d3eac3a"
     }
   ]
 }
