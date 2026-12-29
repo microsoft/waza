@@ -38,7 +38,7 @@ jobs:
           node-version: '22'
 
       - name: Test intake rules
-        run: node --test .github/scripts/fork-intake.test.cjs
+        run: node --test .github/scripts/fork-intake.test.cjs .github/scripts/fork-intake-scan.test.cjs
 
       - name: Check contributor intake
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

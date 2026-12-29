@@ -2,6 +2,7 @@
 
 // Advisory intake rules for outside-contributor fork PRs (#1768). Documented in CONTRIBUTING.md.
 const { LIMIT, evaluate: evaluateSize, visibleLines } = require('./pr-size.cjs');
+const { scanFiles, treeHosts } = require('./fork-intake-scan.cjs');
 
 const ACCEPTED_LABEL = 'contributor:accepted';
 const SIZE_APPROVED_LABEL = 'contributor:size-approved';
@@ -80,13 +81,26 @@ function evaluateForkSize(files, expectedFiles, labels) {
     `issue, or ask a maintainer on the issue for the \`${SIZE_APPROVED_LABEL}\` label.`);
 }
 
-function evaluateIntake({ pr, repository, references, issues, openPulls, files }) {
+function boundedFindings(findings) {
+  const limit = 20;
+  return findings.length <= limit ? findings : [...findings.slice(0, limit), `${findings.length - limit} more findings omitted.`];
+}
+
+function evaluateIntake({ pr, repository, references, issues, openPulls, files, scan }) {
   const results = [
     { rule: 'Accepted issue', ...evaluateIssue(references, issues) },
     { rule: 'Open PR cap', ...evaluateCap(openPulls, pr, repository) },
     { rule: 'Size', ...evaluateForkSize(files, pr.changed_files, pr.labels) },
   ];
-  return { ok: results.every(result => result.ok), results };
+  if (scan) {
+    const message = [];
+    if (scan.blocking.length) message.push(...boundedFindings(scan.blocking),
+      'Remove sensitive values and revoke or rotate any real exposed credentials; removal does not erase commit history.');
+    if (scan.incomplete) message.push(`Scan incomplete for ${scan.incomplete} file(s); maintainer review is needed.`);
+    results.push({ rule: 'Personal data and secrets', ok: message.length === 0,
+      message: message.join(' ') || 'No personal data or secret patterns found in added lines.' });
+  }
+  return { ok: results.every(result => result.ok), results, review: boundedFindings(scan?.review ?? []) };
 }
 
 async function fetchIssues(github, owner, repo, repositoryUrl, references) {
@@ -104,8 +118,9 @@ async function fetchIssues(github, owner, repo, repositoryUrl, references) {
   return issues;
 }
 
-async function check({ github, context, core }) {
-  const number = context.payload.pull_request?.number;
+async function check({ github, context, core, knownHosts }) {
+  const event = context.payload.pull_request;
+  const number = event?.number;
   if (!number) throw new Error('Fork intake check requires a pull_request event.');
   const { owner, repo } = context.repo;
   const repository = `${owner}/${repo}`;
@@ -114,14 +129,27 @@ async function check({ github, context, core }) {
     core.notice('Not an outside-contributor fork PR; intake rules do not apply.');
     return { ok: true, skipped: true, results: [] };
   }
+  const sameRevision = current => Boolean(event.head?.sha && event.base?.sha &&
+    current.head?.sha === event.head.sha && current.base?.sha === event.base.sha);
+  const stale = () => {
+    core.setFailed('The PR head or base changed; run contributor intake again for the current revision.');
+    return { ok: false, stale: true, results: [], review: [] };
+  };
+  if (!sameRevision(pr)) return stale();
   const references = issueReferences(pr.body, repository);
   const issues = await fetchIssues(github, owner, repo, context.payload.repository?.url, references);
   const openPulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
   const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
-  const result = evaluateIntake({ pr, repository, references, issues, openPulls, files });
+  const { data: after } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+  if (!sameRevision(after)) return stale();
+  const scan = scanFiles(files, knownHosts ?? treeHosts());
+  const result = evaluateIntake({ pr, repository, references, issues, openPulls, files, scan });
   const lines = result.results.map(item => `- ${item.ok ? 'PASS' : 'FAIL'} **${item.rule}**: ${item.message}`);
+  const review = result.review.map(item => `- ${item}`);
   await core.summary.addHeading('Contributor intake', 2)
-    .addRaw(`${lines.join('\n')}\n\nSee CONTRIBUTING.md for the outside-contribution rules.`, true).write();
+    .addRaw(`${lines.join('\n')}\n\n${review.length ? `Maintainer review (advisory):\n${review.join('\n')}\n\n` : ''}` +
+      'See CONTRIBUTING.md for the outside-contribution rules.', true).write();
+  for (const item of result.review) core.warning(`Maintainer review: ${item}`);
   for (const item of result.results) {
     if (item.ok) core.notice(`${item.rule}: ${item.message}`);
     else core.error(`${item.rule}: ${item.message}`);
