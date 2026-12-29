@@ -902,9 +902,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	cancelSendCtx := func(error) {}
 	cancelSkillCtx := func() {}
 	var canceledForSkill atomic.Bool
-	var turnMark turnFailureMark
+	turn := req.turnLedger()
 	// Registered before the teardown defer so it runs after it on every path.
-	defer func() { turnMark.apply(resp) }()
+	defer func() { turn.settle(resp, e.exposedExecutionCause) }()
 	defer func() {
 		defer cancelSkillCtx()
 		defer cancelSendCtx(nil)
@@ -921,7 +921,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}()
 		if sessionAbandoned {
-			turnMark.sibling = true
+			turn.note(errors.New("abandoned unresponsive Copilot session after force stop"))
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
 		}
@@ -968,7 +968,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				cleanupErr = errors.New("session cleanup abandoned after cancellation grace")
 			}
 			resp.Success = false
-			turnMark.sibling = true
+			turn.observeTeardown(err, abandoned)
 			cleanupMsg := fmt.Sprintf("session teardown failed: %v", cleanupErr)
 			if resp.ErrorMsg == "" {
 				resp.ErrorMsg = cleanupMsg
@@ -1165,6 +1165,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		var cancelFirst context.CancelCauseFunc
 		sendCtx, cancelFirst = context.WithCancelCause(ctx)
 		cancelSendCtx = func(err error) { cancelFirst(err) }
+		turn.ownFirstEventWatchdog(sendCtx, req.FirstEventTimeout)
 		timer := time.AfterFunc(req.FirstEventTimeout, func() {
 			cancelFirst(errFirstEventTimeout)
 		})
@@ -1260,13 +1261,18 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
+			raw := err
 			err = fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
 			errMsg = err.Error()
+			turn.Observe(raw, err, nil)
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
+			turn.Observe(err, err, nil)
 		} else if errors.Is(sendErr, context.DeadlineExceeded) {
+			raw := err
 			err = fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
 			errMsg = err.Error()
+			turn.Observe(raw, err, nil)
 		} else {
 			// errors that are returned inline, as part of the conversation, also come back
 			// in the returned error. Rather than having one of those fun functions that returns
@@ -1275,8 +1281,10 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			eventMessage := eventsCollector.ErrorMessage()
 			diagnosticMessage := diagnosticEventMessage
 			eventsMu.Unlock()
-			turnMark.mark, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
+			var sendCoded error
+			sendCoded, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
+			turn.Observe(err, err, sendCoded)
 		}
 		if err != nil && e.diagnostics != nil {
 			op := operationFrom(ctx)
@@ -1320,6 +1328,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			err = fmt.Errorf("%s: %w", cleanupCancellation(sendCtx), sendCtx.Err())
 		}
 		errMsg = err.Error()
+		turn.Observe(sendCtx.Err(), err, nil)
 	}
 	usage := usageCollector.UsageStats()
 	e.provider.applyToUsage(usage)
@@ -1344,7 +1353,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		DurationMs:            duration.Milliseconds(),
 		ToolCalls:             toolCalls,
 		ErrorMsg:              errMsg,
-		ExecutionCause:        e.exposedExecutionCause(err),
+		ExecutionCause:        e.exposedExecutionCause(turn.Cause()),
 		Success:               err == nil && workspaceCaptureErr == nil,
 		ExecutionSucceeded:    err == nil,
 		WorkspaceDir:          workspaceDir,
@@ -1362,7 +1371,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 	if rejected := req.UserInput.rejectionsSince(userInputRejectionMark); rejected != nil {
 		resp.ExecutionSucceeded = false
-		turnMark.sibling = true
+		turn.note(rejected)
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = rejected.Error()
@@ -1374,7 +1383,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	if denials := policyRecorder.snapshot(); len(denials) > 0 {
 		resp.ExecutionSucceeded = false
-		turnMark.sibling = true
+		turn.record(errors.New(ToolPolicyViolationMessage(len(denials))), &ToolPolicyViolationError{Count: len(denials)})
 		resp.ToolPolicyDenials = denials
 		for _, d := range denials {
 			if e.diagnostics != nil {

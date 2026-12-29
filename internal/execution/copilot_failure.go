@@ -34,37 +34,22 @@ func copilotStartFailure(ctx context.Context, err error) error {
 
 // copilotSingleFailure marks err with code only when it has a single cause.
 func copilotSingleFailure(ctx context.Context, code DiagnosticCode, err error) error {
-	if joinsCauses(err) {
+	if independent, canceled := splitLeaves(err); len(independent) != 1 || canceled {
 		return err
 	}
 	return copilotFailure(ctx, code, err)
 }
 
-// joinsCauses reports whether err's tree has more than one leaf cause.
-func joinsCauses(err error) bool {
-	switch node := err.(type) { //nolint:errorlint // Exact per-node walk; errors.As would skip sibling counts.
-	case interface{ Unwrap() []error }:
-		causes := node.Unwrap()
-		return len(causes) > 1 || len(causes) == 1 && joinsCauses(causes[0])
-	case interface{ Unwrap() error }:
-		return joinsCauses(node.Unwrap())
-	}
-	return false
-}
+// FirstEventTimeoutError marks a turn that produced no event within the
+// first-event timeout while the caller's context was still live. Its text is
+// the wrapped text.
+type FirstEventTimeoutError struct{ Err error }
 
-// turnFailureMark holds a turn failure's marker until the response's causes
-// are final. Any sibling cause, such as a failed teardown, a rejected user
-// input or a tool-policy denial, withholds it, so a mixed failure stays
-// uncoded. A workspace capture failure needs no flag: ExecutionResponse.Failure
-// already joins it as a sibling.
-type turnFailureMark struct {
-	mark    func(error) error
-	sibling bool
-}
+func (e *FirstEventTimeoutError) Error() string { return e.Err.Error() }
+func (e *FirstEventTimeoutError) Unwrap() error { return e.Err }
 
-func (m *turnFailureMark) apply(resp *ExecutionResponse) {
-	if resp == nil || resp.ExecutionCause == nil || m.mark == nil || m.sibling {
-		return
-	}
-	resp.ExecutionCause = m.mark(resp.ExecutionCause)
-}
+// ToolPolicyViolationError marks tool calls the agent's tool policy denied.
+// Its text is ToolPolicyViolationMessage.
+type ToolPolicyViolationError struct{ Count int }
+
+func (e *ToolPolicyViolationError) Error() string { return ToolPolicyViolationMessage(e.Count) }

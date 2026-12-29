@@ -165,6 +165,10 @@ type ExecutionRequest struct {
 	// OnUserInputRequest unregistered. Callers share one script across the
 	// initial and resumed turns of a run so order is preserved.
 	UserInput *UserInputScript `json:"-"`
+
+	// Causes, when set, is the turn's cause ledger. The caller registers the
+	// preemptions it owns, such as the trial deadline. Nil uses a fresh ledger.
+	Causes *TurnLedger `json:"-"`
 }
 
 // ResourceFile represents a file resource

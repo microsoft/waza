@@ -139,17 +139,33 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return usagetelemetry.ErrorRunModuleOfflineMissing, true
 	case *registry.ProgramGraderTrustError:
 		return usagetelemetry.ErrorRunProgramGraderUntrusted, true
-	case *execution.CopilotFailure:
-		return copilotFailureCodes[node.Code], true
-	case *orchestration.SetupHookError:
-		return usagetelemetry.ErrorRunSetupHookFailed, true
-	case *orchestration.IncompleteOperationalCause:
-		return usagetelemetry.NoErrorCode, true
+	}
+	if code, ok := runExecutionNodeCode(err); ok {
+		return code, true
 	}
 	if err == orchestration.ErrNoTestCases { //nolint:errorlint // Exact per-node identity; see classifyRunError.
 		return usagetelemetry.ErrorRunNoTasksSelected, true
 	}
 	return workspaceNodeCode(err, runWorkspaceCodes)
+}
+
+// runExecutionNodeCode classifies the typed causes a task's execution retains.
+func runExecutionNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
+	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifyRunError.
+	case *execution.CopilotFailure:
+		return copilotFailureCodes[node.Code], true
+	case *orchestration.SetupHookError:
+		return usagetelemetry.ErrorRunSetupHookFailed, true
+	case *orchestration.TrialTimeoutError:
+		return usagetelemetry.ErrorRunTaskTimedOut, true
+	case *execution.FirstEventTimeoutError:
+		return usagetelemetry.ErrorRunCopilotFirstEventTimeout, true
+	case *execution.ToolPolicyViolationError:
+		return usagetelemetry.ErrorRunToolPolicyDenied, true
+	case *orchestration.IncompleteOperationalCause:
+		return usagetelemetry.NoErrorCode, true
+	}
+	return usagetelemetry.NoErrorCode, false
 }
 
 var runWorkspaceCodes = map[error]usagetelemetry.ErrorCode{
