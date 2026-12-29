@@ -153,7 +153,7 @@ func spoolOwnerCurrent(settings, id string) bool {
 	return err == nil && !revoked
 }
 
-// mergeSpool is the one spool writer, deadline-bound and fenced by publish; trim orders events by At before it caps, so writers may append in any order.
+// mergeSpool is the one spool writer, deadline-bound and fenced by publish; trim stably orders events by At before it caps, so append order only breaks ties.
 func mergeSpool(path, id string, events []spoolEvent, deadline time.Time, publish func() bool) error {
 	spool := loadSpool(path)
 	if spool.InstallationID != id {
