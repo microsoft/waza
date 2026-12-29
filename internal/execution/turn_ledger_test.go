@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Each row replays a review-thread scenario through the ledger's site helpers
@@ -89,5 +91,107 @@ func TestSplitLeavesWalksEveryLeaf(t *testing.T) {
 		independent, canceled := splitLeaves(tc.err)
 		assert.Len(t, independent, tc.independent, name)
 		assert.Equal(t, tc.canceled, canceled, name)
+	}
+}
+
+// The #1763 thread scenarios that involve an owned preemption. fired reports
+// whether the watchdog or trial deadline has fired when each site observes.
+func TestTurnLedgerAttributesOwnedPreemptions(t *testing.T) {
+	transport := errors.New("transport")
+	timeout := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
+	sendErr := errors.New("send failed")
+	sendCoded := &CopilotFailure{Code: CodeSend, Err: sendErr}
+	for name, tc := range map[string]struct {
+		run   func(l *TurnLedger, fire func())
+		coded error
+	}{
+		"T2 watchdog with an independent send error": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(errors.Join(context.Canceled, transport), timeout, nil)
+		}},
+		"watchdog alone": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(context.Canceled, timeout, nil)
+			l.observeTeardown(context.Canceled, false)
+		}, coded: &FirstEventTimeoutError{}},
+		"T3 rejection and denial": {run: func(l *TurnLedger, _ func()) {
+			l.note(errors.New("user input rejected"))
+			l.record(errors.New(ToolPolicyViolationMessage(1)), &ToolPolicyViolationError{Count: 1})
+		}},
+		"denial alone": {run: func(l *TurnLedger, _ func()) {
+			l.record(errors.New(ToolPolicyViolationMessage(1)), &ToolPolicyViolationError{Count: 1})
+		}, coded: &ToolPolicyViolationError{}},
+		"T5 watchdog then real teardown": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(context.Canceled, timeout, nil)
+			l.observeTeardown(errors.Join(context.Canceled, transport), false)
+		}},
+		"T6 watchdog then wrapped mixed teardown": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(context.Canceled, timeout, nil)
+			l.observeTeardown(fmt.Errorf("disconnect: %w", errors.Join(context.Canceled, transport)), false)
+		}},
+		"T7 deadline then abandoned send": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(context.DeadlineExceeded, timeout, nil)
+			l.note(errors.New("abandoned unresponsive Copilot session after force stop"))
+		}},
+		"T8 deadline during teardown after a good send": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.observeTeardown(context.DeadlineExceeded, false)
+		}, coded: &FirstEventTimeoutError{}},
+		"T9 send failure then deadline in teardown": {run: func(l *TurnLedger, fire func()) {
+			l.Observe(sendErr, sendErr, sendCoded)
+			fire()
+			l.observeTeardown(context.DeadlineExceeded, false)
+		}},
+		"T9b send failure then deadline after teardown": {run: func(l *TurnLedger, fire func()) {
+			l.Observe(sendErr, sendErr, sendCoded)
+			l.observeTeardown(nil, false)
+			fire()
+		}, coded: sendCoded},
+		"T10 deadline in nested single-child joins": {run: func(l *TurnLedger, fire func()) {
+			fire()
+			l.Observe(errors.Join(errors.Join(context.DeadlineExceeded, transport)), timeout, nil)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fired bool
+			ledger := &TurnLedger{}
+			ledger.Own(func() bool { return fired }, timeout, &FirstEventTimeoutError{Err: timeout})
+			tc.run(ledger, func() { fired = true })
+			cause := ledger.Cause()
+			require.Error(t, cause)
+			if tc.coded == nil {
+				assert.NotContains(t, []string{"*execution.FirstEventTimeoutError", "*execution.ToolPolicyViolationError", "*execution.CopilotFailure"}, fmt.Sprintf("%T", cause))
+				return
+			}
+			assert.Equal(t, fmt.Sprintf("%T", tc.coded), fmt.Sprintf("%T", cause))
+		})
+	}
+}
+
+// The watchdog stays the cause once it fired, even if the caller cancels
+// before a site observes the failure; a caller cancel that came first is not
+// the watchdog's.
+func TestFirstEventWatchdogOwnershipIsStable(t *testing.T) {
+	for name, watchdogFirst := range map[string]bool{"watchdog first": true, "caller first": false} {
+		t.Run(name, func(t *testing.T) {
+			caller, cancelCaller := context.WithCancel(t.Context())
+			defer cancelCaller()
+			watchdog, fire := context.WithCancelCause(caller)
+			if watchdogFirst {
+				fire(errFirstEventTimeout)
+				cancelCaller()
+			} else {
+				cancelCaller()
+				fire(errFirstEventTimeout)
+			}
+			ledger := &TurnLedger{}
+			ledger.ownFirstEventWatchdog(watchdog, time.Second)
+			ledger.Observe(context.Canceled, fmt.Errorf("canceled: %w", context.Canceled), nil)
+			_, coded := errors.AsType[*FirstEventTimeoutError](ledger.Cause())
+			assert.Equal(t, watchdogFirst, coded)
+		})
 	}
 }

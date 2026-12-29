@@ -39,3 +39,17 @@ func copilotSingleFailure(ctx context.Context, code DiagnosticCode, err error) e
 	}
 	return copilotFailure(ctx, code, err)
 }
+
+// FirstEventTimeoutError marks a turn that produced no event within the
+// first-event timeout while the caller's context was still live. Its text is
+// the wrapped text.
+type FirstEventTimeoutError struct{ Err error }
+
+func (e *FirstEventTimeoutError) Error() string { return e.Err.Error() }
+func (e *FirstEventTimeoutError) Unwrap() error { return e.Err }
+
+// ToolPolicyViolationError marks tool calls the agent's tool policy denied.
+// Its text is ToolPolicyViolationMessage.
+type ToolPolicyViolationError struct{ Count int }
+
+func (e *ToolPolicyViolationError) Error() string { return ToolPolicyViolationMessage(e.Count) }

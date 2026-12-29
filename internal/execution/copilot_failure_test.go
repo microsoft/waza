@@ -228,7 +228,7 @@ func TestCopilotExecuteWithholdsSendMarkerAfterDenial(t *testing.T) {
 	resp, err := engine.Execute(t.Context(), &ExecutionRequest{Message: "hello", SkipWorkspaceCapture: true, ToolPolicy: NewToolPolicy(&declared)})
 	require.NoError(t, err)
 	require.Len(t, resp.ToolPolicyDenials, 1)
-	require.EqualError(t, resp.ExecutionCause, "boom")
+	require.EqualError(t, resp.ExecutionCause, "boom\n"+ToolPolicyViolationMessage(1))
 	_, marked := errors.AsType[*CopilotFailure](resp.ExecutionCause)
 	assert.False(t, marked)
 }

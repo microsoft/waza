@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 )
@@ -57,9 +58,11 @@ func verdictFreeCode(code usagetelemetry.ErrorCode, err error, exit int) usagete
 	return code
 }
 
-// faultApplies excludes completed verdicts, cancellations and deadlines.
+// faultApplies excludes completed verdicts, cancellations and deadlines other
+// than a task's own timeout, which the turn ledger recorded as its only cause.
 func faultApplies(err error, exit int) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	_, taskTimeout := errors.AsType[*orchestration.TrialTimeoutError](err)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && !taskTimeout {
 		return false
 	}
 	return !isVerdict(err, exit)
