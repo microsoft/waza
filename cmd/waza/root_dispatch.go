@@ -75,10 +75,12 @@ func nearbyCommand(cmd *cobra.Command, name string) string {
 	return ""
 }
 
-func leadingFlagError(root *cobra.Command, args []string) error {
+// checkLeadingFlags reports a provisional root miss. ExecuteC has the final
+// say because it registers the hidden shell completion commands lazily.
+func checkLeadingFlags(root *cobra.Command, args []string) (bool, error) {
 	_, _, lookupErr := root.Find(args)
 	if lookupErr == nil {
-		return nil
+		return false, nil
 	}
 	// Cobra's discovery treats a bare unknown flag as consuming the next
 	// token. Check leading flags before accepting the resulting root miss.
@@ -88,7 +90,7 @@ func leadingFlagError(root *cobra.Command, args []string) error {
 	flags.SetInterspersed(false)
 	defer flags.SetInterspersed(true)
 	if err := root.ParseFlags(args); err != nil {
-		return root.FlagErrorFunc()(root, err)
+		return false, root.FlagErrorFunc()(root, err)
 	}
-	return usageError(root, usagetelemetry.ErrorCLIUnknownCommand, lookupErr)
+	return true, nil
 }

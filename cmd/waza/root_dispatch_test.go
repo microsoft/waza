@@ -8,9 +8,21 @@ import (
 	"testing"
 
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCLIDispatchDynamicCompletion(t *testing.T) {
+	isolateUsageTelemetry(t)
+	t.Setenv("WAZA_NO_UPDATE_CHECK", "1")
+	for _, name := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		result := invokeCLI(t, name, "regi")
+		require.Equal(t, ExitSuccess, result.code, result.stderr)
+		require.Contains(t, result.stdout, "registry")
+		require.Regexp(t, `(?m)^:\d+$`, result.stdout)
+	}
+}
 
 func TestCLIDispatchUnknownSubcommandsAndHelpTopics(t *testing.T) {
 	isolateUsageTelemetry(t)
