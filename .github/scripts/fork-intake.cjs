@@ -166,25 +166,31 @@ async function syncLabel({ github, context, core }) {
   if (!event?.number) throw new Error('Contributor intake labeling requires a pull_request_target event.');
   const { owner, repo } = context.repo;
   const repository = `${owner}/${repo}`;
-  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number });
-  if (!isOutsideFork(pr, repository) || pr.state !== 'open') return { skipped: true };
-  if (pr.head?.sha !== event.head?.sha) {
-    core.notice('The PR head moved; the event for the newer head updates the label.');
-    return { skipped: true };
-  }
-  const references = issueReferences(pr.body, repository);
-  const accepted = evaluateIssue(references, await fetchIssues(github, owner, repo, references)).ok;
-  const labeled = labelNames(pr.labels).includes(MISSING_ISSUE_LABEL);
-  if (!accepted && !labeled) {
-    await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [MISSING_ISSUE_LABEL] });
-  } else if (accepted && labeled) {
-    try {
-      await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: MISSING_ISSUE_LABEL });
-    } catch (err) {
-      if (err?.status !== 404) throw err;
+  const args = { owner, repo, pull_number: event.number };
+  const labelArgs = { owner, repo, issue_number: event.number };
+  let { data: pr } = await github.rest.pulls.get(args);
+  // Pending events can arrive out of order. Always reconcile live state and recheck after issue lookup.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!isOutsideFork(pr, repository) || pr.state !== 'open') return { skipped: true };
+    const references = issueReferences(pr.body, repository);
+    const issues = await fetchIssues(github, owner, repo, context.payload.repository?.url, references);
+    const { data: latest } = await github.rest.pulls.get(args);
+    if (!isOutsideFork(latest, repository) || latest.state !== 'open') return { skipped: true };
+    if (latest.head?.sha !== pr.head?.sha || latest.base?.sha !== pr.base?.sha || latest.body !== pr.body) {
+      pr = latest;
+      continue;
     }
+    const accepted = evaluateIssue(references, issues).ok;
+    const labeled = labelNames(latest.labels).includes(MISSING_ISSUE_LABEL);
+    if (!accepted && !labeled) {
+      await github.rest.issues.addLabels({ ...labelArgs, labels: [MISSING_ISSUE_LABEL] });
+    } else if (accepted && labeled) {
+      await github.rest.issues.removeLabel({ ...labelArgs, name: MISSING_ISSUE_LABEL });
+    }
+    return { accepted, changed: accepted === labeled };
   }
-  return { accepted, changed: accepted === labeled };
+  core.setFailed('The PR kept changing during linked-issue verification; no label change was made.');
+  return { skipped: true };
 }
 
 module.exports = {

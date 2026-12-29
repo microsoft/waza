@@ -42,13 +42,15 @@ it.
 The check also lists **maintainer review** items without failing: changes under
 `.github/`, telemetry code, dependency manifests (`go.mod`, `go.sum`,
 `package.json` and lockfiles), new network client code, outbound URL hosts the
-repository does not already reference, and files it could not scan (binary or
-very large). Expect closer review and questions on these.
+repository does not already reference. A missing or truncated patch also
+fails the advisory scan as incomplete; a maintainer must inspect it manually.
 
 The scan is a deterministic pattern check, not proof that a change is safe or
 correct, and it never prints the values it matched. If it flags a value that is
 not real personal data, replace it with a placeholder such as
-`user@example.com` or `192.0.2.1` rather than asking for an exception.
+`user@example.com` or `192.0.2.1` rather than asking for an exception. Revoke or
+rotate any real exposed credential: removing it from the diff does not erase
+it from public commit history.
 
 ## Meet the project's standards
 
