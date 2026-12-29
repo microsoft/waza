@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -307,37 +308,30 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 		}
 	}()
 	var initial syscall.WaitStatus
+	trace := checkpointTrace{target: boundary, tid: child.Process.Pid}
 	_, err := syscall.Wait4(child.Process.Pid, &initial, 0, nil)
-	require.NoError(t, err)
+	trace.status = initial
+	require.NoError(t, trace.check(ctx, "initial wait", err, false))
 	require.True(t, initial.Stopped())
-	require.NoError(t, syscall.PtraceSetOptions(child.Process.Pid, unix.PTRACE_O_TRACESYSGOOD|unix.PTRACE_O_TRACECLONE))
-	require.NoError(t, syscall.PtraceSyscall(child.Process.Pid, 0))
+	err = syscall.PtraceSetOptions(child.Process.Pid, unix.PTRACE_O_TRACESYSGOOD|unix.PTRACE_O_TRACECLONE)
+	require.NoError(t, trace.check(ctx, "set ptrace options", err, false))
+	err = syscall.PtraceSyscall(child.Process.Pid, 0)
+	require.NoError(t, trace.check(ctx, "initial resume", err, false))
 	var digest string
 	var source *executioncheckpoint.Checkpoint
 	for source == nil {
 		var status syscall.WaitStatus
 		tid, err := syscall.Wait4(-child.Process.Pid, &status, unix.WALL, nil)
-		require.NoError(t, err)
-		require.NoError(t, ctx.Err())
+		if err == nil {
+			trace.tid, trace.status = tid, status
+		}
+		require.NoError(t, trace.check(ctx, "wait for trace event", err, false))
 		if !status.Stopped() {
-			require.NotEqual(t, child.Process.Pid, tid, "CLI exited before the requested boundary")
+			require.NotEqual(t, child.Process.Pid, tid, "CLI exited before %s; observed %v (wait status %#x)", trace.target, trace.observed, trace.status)
 			continue
 		}
-		entries, err := os.ReadDir(directory)
-		require.NoError(t, err)
-		for _, entry := range entries {
-			if !strings.HasPrefix(entry.Name(), "blob-") {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join(directory, entry.Name()))
-			if err != nil || !bytes.Contains(data, []byte(`"kind":"waza.execution-checkpoint"`)) {
-				continue
-			}
-			checkpoint, err := executioncheckpoint.Parse(data)
-			if err == nil && checkpoint.Boundary == boundary {
-				digest, source = artifactmanifest.Hash(data), checkpoint
-			}
-		}
+		digest, source, err = trace.scan(directory)
+		require.NoError(t, trace.check(ctx, "scan checkpoint store", err, false))
 		if source != nil {
 			break
 		}
@@ -345,7 +339,8 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 		if signal == int(syscall.SIGTRAP) || signal == int(syscall.SIGTRAP)|0x80 || signal == int(syscall.SIGSTOP) {
 			signal = 0
 		}
-		require.NoError(t, syscall.PtraceSyscall(tid, signal))
+		err = syscall.PtraceSyscall(tid, signal)
+		require.NoError(t, trace.check(ctx, "resume tracee", err, true))
 	}
 	backend, err := artifactmanifest.OpenLocal(directory)
 	require.NoError(t, err)
@@ -353,10 +348,10 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 	require.NoError(t, err)
 	if boundary == executioncheckpoint.BeforeUnit {
 		_, err = executioncheckpoint.ReadBefore(ctx, ledger, *source, source.Compatibility)
-		require.NoError(t, err, "live stopped publisher must retain reserved/undispatched/incomplete source")
+		require.NoError(t, trace.check(ctx, "verify stopped publisher", err, false), "live stopped publisher must retain reserved/undispatched/incomplete source")
 	} else {
 		completed, readErr := executioncheckpoint.ReadStoredFinalized(ctx, ledger, *source, source.Compatibility)
-		require.NoError(t, readErr, "live stopped publisher must already retain verified finalized evidence")
+		require.NoError(t, trace.check(ctx, "verify stopped publisher", readErr, false), "live stopped publisher must already retain verified finalized evidence")
 		require.NotEmpty(t, completed.Publication.ArtifactBytes[completed.Publication.Manifest.TerminalArtifact])
 	}
 	require.NoError(t, backend.Close())
@@ -375,6 +370,86 @@ func killCheckpointProcessAtBoundary(t *testing.T, binary, directory string, wir
 		require.Equal(t, fmt.Sprintf("checkpoint %s %s\n", executioncheckpoint.BeforeUnit, checkpointDigest), diagnostic.String())
 	}
 	return digest, source
+}
+
+type checkpointTrace struct {
+	target   string
+	observed []string
+	tid      int
+	status   syscall.WaitStatus
+}
+
+func (trace *checkpointTrace) scan(directory string) (string, *executioncheckpoint.Checkpoint, error) {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", nil, err
+	}
+	var digest string
+	var source *executioncheckpoint.Checkpoint
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), "blob-") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if err != nil || !bytes.Contains(data, []byte(`"kind":"waza.execution-checkpoint"`)) {
+			continue
+		}
+		checkpoint, err := executioncheckpoint.Parse(data)
+		if err != nil {
+			continue
+		}
+		if !slices.Contains(trace.observed, checkpoint.Boundary) {
+			trace.observed = append(trace.observed, checkpoint.Boundary)
+		}
+		if checkpoint.Boundary == trace.target {
+			digest, source = artifactmanifest.Hash(data), checkpoint
+		}
+	}
+	return digest, source, nil
+}
+
+func (trace checkpointTrace) check(ctx context.Context, operation string, err error, allowVanishedTracee bool) error {
+	if cause := ctx.Err(); cause != nil {
+		err = cause
+	} else if err == nil || (allowVanishedTracee && errors.Is(err, syscall.ESRCH)) {
+		return nil
+	}
+	return fmt.Errorf("%s waiting for %s; observed %v (last tid %d, wait status %#x): %w",
+		operation, trace.target, trace.observed, trace.tid, trace.status, err)
+}
+
+func TestCheckpointTraceErrors(t *testing.T) {
+	expired, cancel := context.WithDeadline(t.Context(), time.Time{})
+	defer cancel()
+	require.ErrorIs(t, expired.Err(), context.DeadlineExceeded)
+	trace := checkpointTrace{
+		target: executioncheckpoint.FinalizedUnit, observed: []string{executioncheckpoint.BeforeUnit},
+		tid: 42, status: 0x857f,
+	}
+	for _, test := range []struct {
+		name, operation string
+		ctx             context.Context
+		err, want       error
+		allowVanished   bool
+	}{
+		{"active resume ESRCH", "resume tracee", t.Context(), syscall.ESRCH, nil, true},
+		{"expired resume ESRCH", "resume tracee", expired, syscall.ESRCH, context.DeadlineExceeded, true},
+		{"expired wait ECHILD", "wait for trace event", expired, syscall.ECHILD, context.DeadlineExceeded, false},
+		{"expired successful wait", "wait for trace event", expired, nil, context.DeadlineExceeded, false},
+		{"active wait ECHILD", "wait for trace event", t.Context(), syscall.ECHILD, syscall.ECHILD, false},
+		{"active initial ESRCH", "initial resume", t.Context(), syscall.ESRCH, syscall.ESRCH, false},
+		{"active resume EPERM", "resume tracee", t.Context(), syscall.EPERM, syscall.EPERM, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := trace.check(test.ctx, test.operation, test.err, test.allowVanished)
+			if test.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, test.want)
+			require.EqualError(t, err, test.operation+" waiting for finalized-unit; observed [before-unit] (last tid 42, wait status 0x857f): "+test.want.Error())
+		})
+	}
 }
 
 func checkpointDigestAtBoundary(t *testing.T, directory, boundary string) string {
