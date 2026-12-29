@@ -43,7 +43,8 @@ func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 		"preflight ---bad=canary":  {"bad flag syntax", usagetelemetry.ErrorCLIUnknownFlag, "waza preflight"},
 		"help nothere":             {`unknown help topic ["nothere"]; see waza --help`, usagetelemetry.ErrorCLIUnknownCommand, "waza"},
 		"new eval":                 {"accepts 1 arg(s), received 0", usagetelemetry.ErrorCLIInvalidArguments, "waza new eval"},
-		"run --workers abc":        {"invalid value for --workers", usagetelemetry.ErrorCLIInvalidFlagValue, "waza run"},
+		"run --workers abc":        {"invalid value for --workers: expected an integer", usagetelemetry.ErrorCLIInvalidFlagValue, "waza run"},
+		"run --harbor-timeout abc": {"invalid value for --harbor-timeout: expected a duration with units (for example, 5s or 2m)", usagetelemetry.ErrorCLIInvalidFlagValue, "waza run"},
 	} {
 		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Fields(args)...)...)
 		require.Equal(t, ExitError, got.code, args)

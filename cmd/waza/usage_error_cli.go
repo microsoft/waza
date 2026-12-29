@@ -67,11 +67,24 @@ func classifyFlagError(cmd *cobra.Command, err error) error {
 		return usageError(cmd, usagetelemetry.ErrorCLIInvalidFlagValue, err)
 	case errors.As(err, &invalid):
 		marked := usageError(cmd, usagetelemetry.ErrorCLIInvalidFlagValue, err)
-		marked.message = "invalid value for --" + invalid.GetFlag().Name
+		marked.message = invalidFlagMessage(invalid.GetFlag())
 		return marked
 	default:
 		return err
 	}
+}
+
+func invalidFlagMessage(flag *pflag.Flag) string {
+	message := "invalid value for --" + flag.Name
+	switch flag.Value.Type() {
+	case "bool":
+		return message + ": expected true or false"
+	case "int", "int8", "int16", "int32", "int64", "count":
+		return message + ": expected an integer"
+	case "duration":
+		return message + ": expected a duration with units (for example, 5s or 2m)"
+	}
+	return message
 }
 
 func nearbyFlag(flags *pflag.FlagSet, name string) string {
