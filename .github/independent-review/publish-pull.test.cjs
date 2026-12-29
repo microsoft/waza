@@ -65,7 +65,7 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   assert.equal(check.output.text, undefined);
   const refuted = { ...verdict, findings: [{ severity: 'medium', path: 'a.go', line: 4, message: 'Unknown key.', disposition: 'refuted' }],
     confirmer: [{ requested: 'claude-sonnet-5.5', model: 'claude-sonnet-5.5', family: 'claude', responseId: 'confirm' }] };
-  const context = '{"head":"bbb","files":[{"path":"a.go","kind":"whole","excerpts":[{"startLine":1,"text":"safe"}]}]}';
+  const context = '{"target":"ccc","files":[{"path":"a.go","kind":"whole","excerpts":[{"startLine":1,"text":"safe"}]}]}';
   assert.equal((await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context)).conclusion, 'failure');
   refuted.source = { ...source, reviewSha256: confirmationSha256('reviewed\n', refuted.findings, context) };
   const advisory = await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context);

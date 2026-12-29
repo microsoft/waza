@@ -24,16 +24,6 @@ function blobAt(git, commit, path) {
   return match ? { blob: match[1], size: Number(match[2]) } : null;
 }
 
-function headLine(line, changes) {
-  let offset = 0;
-  for (const [old, oldCount, next, count] of changes) {
-    if (line < next || (!count && line === next)) break;
-    if (line < next + count) return null;
-    offset += oldCount - count;
-  }
-  return line + offset;
-}
-
 // Perturb just the cited line in scratch so Git can locate its function-context hunk.
 function enclosing(lines, line) {
   if (!Number.isSafeInteger(line) || line < 1 || line > lines.length) return null;
@@ -47,7 +37,6 @@ function enclosing(lines, line) {
     const result = spawnSync('git', ['--no-replace-objects', 'diff', '--no-index', '--no-ext-diff', '--no-textconv',
       '--no-color', '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--unified=0', '--function-context', 'before', 'after'],
     { cwd, encoding: 'utf8', timeout: 15_000, maxBuffer: blobCap * 2 });
-    if (result.error?.code === 'ENOBUFS') return null;
     if (result.error) throw result.error;
     if (result.status !== 1) throw new Error('Could not locate cited function with Git');
     const ranges = hunks(result.stdout);
@@ -58,9 +47,10 @@ function enclosing(lines, line) {
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
 
-function revisionContext(git, meta, cited, mapLine, cap) {
-  const unavailable = reason => ({ blob: meta?.blob ?? null, kind: 'unavailable', reason });
-  if (!meta) return unavailable('not a regular file at this revision');
+function citedFile(git, target, path, cited) {
+  const meta = blobAt(git, target, path);
+  const unavailable = reason => ({ path, blob: meta?.blob ?? null, kind: 'unavailable', reason });
+  if (!meta) return unavailable('not a regular file at the test merge');
   if (meta.size > blobCap) return unavailable('blob exceeds the scan limit');
   const bytes = git('cat-file', 'blob', meta.blob);
   if (bytes.length !== meta.size) throw new Error('Cited blob size does not match its tree entry');
@@ -71,53 +61,32 @@ function revisionContext(git, meta, cited, mapLine, cap) {
     return unavailable('not UTF-8 text');
   }
   const { blob } = meta;
-  const whole = { blob, kind: 'whole', excerpts: [{ startLine: 1, text }] };
-  if (sizeOf(whole) <= cap) return whole;
+  const whole = { path, blob, kind: 'whole', excerpts: [{ startLine: 1, text }] };
+  if (sizeOf(whole) <= fileCap) return whole;
   const lines = text.replace(/\n$/, '').split('\n');
   let excerpts = [], omitted = [...cited];
   for (const line of cited) {
-    const mapped = mapLine(line);
-    if (mapped === null) continue;
-    const excerpt = excerpts.find(item => mapped >= item.startLine && mapped < item.startLine + item.text.split('\n').length)
-      ?? enclosing(lines, mapped);
+    const excerpt = excerpts.find(item => line >= item.startLine && line < item.startLine + item.text.split('\n').length)
+      ?? enclosing(lines, line);
     if (!excerpt) continue;
     const next = excerpts.includes(excerpt) ? excerpts : [...excerpts, excerpt];
     const remaining = omitted.filter(value => value !== line);
-    if (sizeOf({ blob, kind: 'functions', excerpts: next, omitted: remaining }) > cap) continue;
+    if (sizeOf({ path, blob, kind: 'functions', excerpts: next, omitted: remaining }) > fileCap) continue;
     excerpts = next;
     omitted = remaining;
   }
-  return excerpts.length ? { blob, kind: 'functions', excerpts, omitted } : unavailable('no mapped function fits');
+  return excerpts.length ? { path, blob, kind: 'functions', excerpts, omitted } : unavailable('no cited function fits');
 }
 
-function citedFile(git, { head, target }, path, cited) {
-  const headBlob = blobAt(git, head, path), mergedBlob = blobAt(git, target, path);
-  const merged = headBlob?.blob !== mergedBlob?.blob;
-  const cap = fileCap - sizeOf(merged ? { path, head: null, testMerge: null } : { path, head: null });
-  if (!merged) return { path, head: revisionContext(git, headBlob, cited, line => line, cap) };
-  let changes;
-  const toHead = line => {
-    if (!mergedBlob || mergedBlob.size > blobCap) return null;
-    changes ??= hunks(git('diff', '--no-ext-diff', '--no-textconv', '--no-color',
-      '--text', '--no-indent-heuristic', '--diff-algorithm=myers', '--inter-hunk-context=0',
-      '--unified=0', headBlob.blob, mergedBlob.blob, '--').toString());
-    if (!changes.length) throw new Error('Missing line mapping for differing cited blobs');
-    return headLine(line, changes);
-  };
-  const split = Math.floor(cap / 2);
-  return { path, head: revisionContext(git, headBlob, cited, toHead, split),
-    testMerge: revisionContext(git, mergedBlob, cited, line => line, split) };
-}
-
-function citedContext(source, findings, git) {
-  if (!isOid(source.head) || !isOid(source.target)) throw new Error('Invalid citation revisions');
+function citedContext({ target }, findings, git) {
+  if (!isOid(target)) throw new Error('Invalid citation revision');
   const paths = new Map();
   for (const { path, line } of findings) {
     if (!paths.has(path)) paths.set(path, new Set());
     paths.get(path).add(line);
   }
-  const files = [...paths].map(([path, lines]) => citedFile(git, source, path, lines));
-  const context = JSON.stringify({ head: source.head, target: source.target, files });
+  const files = [...paths].map(([path, lines]) => citedFile(git, target, path, lines));
+  const context = JSON.stringify({ target, files });
   if (Buffer.byteLength(context) > sectionCap) throw new Error('Cited context exceeds the review cap');
   return context;
 }

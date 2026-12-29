@@ -212,7 +212,7 @@ test('the reviewer receives whole changed functions, or the 3-line-context patch
   assert.deepEqual(notices.mock.calls.map(call => call.arguments), [[notice], [notice]]);
 });
 
-test('only the confirmer sees unchanged cited code from the PR head', t => {
+test('only the confirmer sees unchanged cited code from the test merge', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
@@ -247,7 +247,6 @@ test('only the confirmer sees unchanged cited code from the PR head', t => {
   const findings = [{ severity: 'medium', path: 'spool.go', line: 8, message: 'Trimming keeps append order.' },
     { severity: 'medium', path: 'large.go', line: 4, message: 'The merged trim has no sorting guard.' },
     { severity: 'medium', path: 'large.go', line: 9, message: 'An oversized function is not evidence.' },
-    { severity: 'medium', path: 'large.go', line: 1, message: 'A main-only line is not on the head.' },
     { severity: 'medium', path: 'long.go', line: 1, message: 'An oversized line is not evidence.' },
     { severity: 'medium', path: 'drift.go', line: 1, message: 'A file introduced on main can be cited.' }];
   let checkedContext;
@@ -258,23 +257,22 @@ test('only the confirmer sees unchanged cited code from the PR head', t => {
       assert.ok(!text.includes(sorted));
     } else {
       checkedContext = text.split('\n')[3];
-      const { head: captured, target: merge, files } = JSON.parse(checkedContext);
-      assert.equal(captured, head);
+      const { target: merge, files } = JSON.parse(checkedContext);
       assert.equal(merge, target);
-      assert.equal(files[0].head.kind, 'whole');
-      assert.equal(files[0].head.excerpts[0].text, small(2));
-      assert.equal(files[0].testMerge, undefined);
+      assert.equal(files[0].kind, 'whole');
+      assert.equal(files[0].excerpts[0].text, small(2));
       const shifted = files[1];
-      assert.equal(shifted.head.kind, 'functions');
-      assert.equal(shifted.head.excerpts.length, 1);
-      assert.ok(shifted.head.excerpts[0].text.includes(`${guard}\n${sorted}\n}`));
-      assert.deepEqual(shifted.head.omitted, [9, 1]);
-      assert.equal(shifted.testMerge.kind, 'functions');
-      assert.ok(shifted.testMerge.excerpts[0].text.includes(`${guard}\n\tkeepAppendOrder()\n}`));
-      assert.ok(!shifted.testMerge.excerpts.some(excerpt => excerpt.text.includes(sorted)));
-      assert.equal(files[2].head.kind, 'unavailable');
-      assert.equal(files[3].head.kind, 'unavailable');
-      assert.equal(files[3].testMerge.kind, 'whole');
+      assert.notEqual(o('rev-parse', `${head}:large.go`), o('rev-parse', `${target}:large.go`));
+      assert.equal(shifted.blob, o('rev-parse', `${target}:large.go`));
+      assert.equal(shifted.kind, 'functions');
+      assert.equal(shifted.excerpts.length, 1);
+      const [{ startLine, text: excerpt }] = shifted.excerpts;
+      assert.equal(excerpt.split('\n')[findings[1].line - startLine], guard);
+      assert.equal(excerpt.split('\n')[findings[1].line + 1 - startLine], '\tkeepAppendOrder()');
+      assert.ok(!excerpt.includes(sorted));
+      assert.deepEqual(shifted.omitted, [9]);
+      assert.equal(files[2].kind, 'unavailable');
+      assert.equal(files[3].kind, 'whole');
       assert.ok(files.every(file => Buffer.byteLength(JSON.stringify(file)) <= 8 * 1024));
     }
     return { status: 0, stdout: JSON.stringify({ type: 'assistant.message', data: {
