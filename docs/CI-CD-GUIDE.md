@@ -1049,8 +1049,10 @@ without reading their history.
 An invalid or unavailable target fails rather than falling back to a sweep.
 Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
-digest snapshot predates the run, that omits required issue coverage, or that lists an
-issue in, or proposed for, an unpublished release as a closure candidate.
+digest snapshot predates the run or that omits required issue coverage.
+Outside the disputed workflow finding path, it accepts a closure candidate in
+or proposed for an unpublished release only with a linked closing PR whose
+merge commit is on `main` and no still-open closing PR.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
 
@@ -2095,16 +2097,20 @@ waza run evals/my-skill/eval.yaml \
 ### Approval-Based Releases
 
 The [Release scope guard](../.github/workflows/release-scope-guard.yml)
-reopens issues closed as completed in a `vX.Y.Z` milestone until a non-draft
-GitHub release is published for that exact tag. A published prerelease for the
-exact tag counts; a tag alone or a draft does not. The guard leaves scope drops
-(`not_planned` and `duplicate`) and post-publication closeout untouched.
-Fixing PRs keep `Closes #N`. The guard reopens the issue without removing the
-merged closing PR link, so the planner can count the fix toward `release:ready`
-when that PR merged into `microsoft/waza:main`. Use `Refs #N` for trackers and
-for issues the PR only partly fixes. The guard handles delivered issue-close
-events; GitHub does not start it for closures made with another workflow's
-default `GITHUB_TOKEN`.
+keeps completed issues closed when GitHub records a closing PR merged to
+`microsoft/waza:main` or a closing commit on `main`. Use `Fixes #N` when a PR
+completes the issue. Use `Refs #N` for partial stack layers, umbrella issues,
+and release trackers; only the last layer that completes an issue closes it.
+
+For a manual close of a historical fix, the issue needs a native GitHub
+closing PR link to a verified fix on `main` and no still-open closing PR.
+A comment citing a PR is not sufficient. Other completed issues in a `vX.Y.Z`
+milestone are reopened until GitHub publishes a non-draft release for that
+exact tag. A published prerelease for that tag counts; a tag alone or a draft
+does not. The guard leaves `not_planned` and `duplicate` scope drops and
+post-publication closeout untouched. It handles delivered issue-close events;
+GitHub does not start it for closures made with another workflow's default
+`GITHUB_TOKEN`.
 
 The guard requires the latest timeline transition to be a closure whose
 timestamp is within two seconds of the issue's live `closedAt`. If those

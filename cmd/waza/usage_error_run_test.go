@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,10 @@ func TestClassifyRunErrorUsesOnlyTypedCauses(t *testing.T) {
 		"every task send failed":   {&BenchmarkError{Message: "m", Cause: errors.Join(send, send)}, usagetelemetry.ErrorRunCopilotSendFailed},
 		"send mixed with resume":   {&BenchmarkError{Message: "m", Cause: errors.Join(send, resume)}, usagetelemetry.NoErrorCode},
 		"resume failed":            {fmt.Errorf("benchmark failed: %w", resume), usagetelemetry.ErrorRunCopilotResumeFailed},
+		"task timed out":           {&BenchmarkError{Message: "m", Cause: &orchestration.TrialTimeoutError{Err: context.DeadlineExceeded}}, usagetelemetry.ErrorRunTaskTimedOut},
+		"first event timeout":      {&BenchmarkError{Message: "m", Cause: &execution.FirstEventTimeoutError{Err: errors.New("x")}}, usagetelemetry.ErrorRunCopilotFirstEventTimeout},
+		"tool policy denied":       {&BenchmarkError{Message: "m", Cause: &execution.ToolPolicyViolationError{Count: 1}}, usagetelemetry.ErrorRunToolPolicyDenied},
+		"denial with send failure": {&BenchmarkError{Message: "m", Cause: errors.Join(send, &execution.ToolPolicyViolationError{Count: 1})}, usagetelemetry.NoErrorCode},
 		"discovery incomplete":     {discoveryIncompleteError(errors.New("some")), usagetelemetry.ErrorRunDiscoveryIncomplete},
 		"setup hook":               {fmt.Errorf("benchmark failed: %w", &orchestration.SetupHookError{Err: errors.New("exit status 1")}), usagetelemetry.ErrorRunSetupHookFailed},
 		"no tasks":                 {fmt.Errorf("benchmark failed: %w", orchestration.ErrNoTestCases), usagetelemetry.ErrorRunNoTasksSelected},
@@ -172,4 +177,51 @@ func TestClassifyRunErrorWithholdsCodeWhenAnErroredRunHasNoCause(t *testing.T) {
 	cause := runnerOperationalCause(runner)
 	require.ErrorContains(t, cause, "failed to create session")
 	assert.Equal(t, usagetelemetry.NoErrorCode, classifyRunError(benchmarkErrorWithDetails("benchmark completed", outcome, cause)))
+}
+
+type timeoutEngine struct{ *execution.MockEngine }
+
+func (e *timeoutEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	<-ctx.Done()
+	err := fmt.Errorf("trial timed out: %w", ctx.Err())
+	req.Causes.Observe(ctx.Err(), err, nil)
+	return &execution.ExecutionResponse{ErrorMsg: err.Error(), ExecutionCause: req.Causes.Cause(), WorkspaceDir: req.WorkspaceDir}, nil
+}
+
+// followUpTimeoutEngine completes the first turn and times out on the next.
+type followUpTimeoutEngine struct{ *execution.MockEngine }
+
+func (e *followUpTimeoutEngine) Execute(ctx context.Context, req *execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
+	if req.Message == "slow" {
+		return e.MockEngine.Execute(ctx, req)
+	}
+	return (&timeoutEngine{e.MockEngine}).Execute(ctx, req)
+}
+
+// A trial that exhausts its own timeout, in its first turn or a follow-up, is
+// classified through the runner's retained cause.
+func TestClassifyRunErrorCodesATrialTimeout(t *testing.T) {
+	for name, engine := range map[string]execution.AgentEngine{
+		"first turn": &timeoutEngine{execution.NewMockEngine("m")},
+		"follow-up":  &followUpTimeoutEngine{execution.NewMockEngine("m")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "slow.yaml"), []byte("id: slow\ninputs:\n  prompt: slow\n  follow_up_prompts: [more]\n"), 0o600))
+			spec := &models.EvalSpec{Name: "m", SkillName: "m", Tasks: []string{"*.yaml"}, Config: models.Config{TimeoutSec: 1, TrialsPerTask: 1}}
+			runner := orchestration.NewEvalRunner(config.NewEvalConfig(spec, config.WithSpecDir(dir)), engine, orchestration.WithSkipGraders())
+			outcome, err := runner.RunBenchmark(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, 1, outcome.Digest.Errors)
+			cause := runnerOperationalCause(runner)
+			require.ErrorContains(t, cause, "trial timed out")
+			benchErr := benchmarkErrorWithDetails("benchmark completed", outcome, cause)
+			code := classifyRunError(benchErr)
+			assert.Equal(t, usagetelemetry.ErrorRunTaskTimedOut, code)
+			var stderr bytes.Buffer
+			reportExitWith(&stderr, benchErr, failureContext{code: code, annotate: true})
+			assert.Contains(t, stderr.String(), "(run_task_timed_out)", "a task timeout prints its fault line")
+		})
+	}
 }

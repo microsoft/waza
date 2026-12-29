@@ -133,6 +133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
   rejection where some skills have an eval as `run_discovery_incomplete`. A
   model the account or provider does not offer stays unclassified (#1636).
+- `waza run` classifies a Copilot turn that never starts within the
+  first-event timeout as `run_copilot_first_event_timeout`, a task that
+  exceeds its own timeout as `run_task_timed_out`, and a task that fails only
+  because its agent's `tools:` policy denied a call as `run_tool_policy_denied`
+  (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
