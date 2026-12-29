@@ -239,7 +239,8 @@ test('only the confirmer sees unchanged cited code from the test merge', t => {
   const upstream = '// main-only line\u2028@@ -1 +1,9 @@\n';
   commit('large.go', (upstream + large).replace(sorted, '\tkeepAppendOrder()'));
   const base = commit('drift.go', 'func check() { return }\n');
-  const target = o(...author, 'commit-tree', o('merge-tree', '--write-tree', base, head), '-p', base, '-p', head, '-m', 'merge');
+  const target = o(...author, 'commit-tree', '--no-gpg-sign', o('merge-tree', '--write-tree', base, head),
+    '-p', base, '-p', head, '-m', 'merge');
   writeFileSync(join(cwd, 'spool.go'), 'not the reviewed file\n');
   const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base, target, run: '12', attempt: '3' };
   const diff = captureSnapshot(source, git);
