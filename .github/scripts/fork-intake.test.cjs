@@ -72,6 +72,9 @@ test('fork size ignores body markers; only the maintainer label exempts', () => 
   assert.equal(evaluateForkSize(big, 2, [{ name: SIZE_APPROVED_LABEL }]).ok, true);
   assert.equal(evaluateForkSize(big.slice(0, 1).map(f => ({ ...f, additions: 400 })), 1, []).ok, true);
   assert.equal(evaluateForkSize(big, 3, [{ name: SIZE_APPROVED_LABEL }]).ok, false, 'incomplete file list never passes');
+  for (const [files, total] of [[big, undefined], [[{ filename: 'a.go', additions: 1 }], 1], [[{ filename: 'a.go', additions: '1', deletions: 0 }], 1]]) {
+    assert.match(evaluateForkSize(files, total, [{ name: SIZE_APPROVED_LABEL }]).message, /incomplete file counts/);
+  }
 });
 
 function harness({ pr, issues = {}, openPulls = [], files = [] }) {

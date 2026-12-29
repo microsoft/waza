@@ -61,7 +61,12 @@ function evaluateCap(openPulls, pr, repository) {
 }
 
 // Stack and size:large body markers do not exempt fork PRs; only a maintainer-applied label does.
+// Missing counts or file totals are incomplete data, which must not pass.
 function evaluateForkSize(files, expectedFiles, labels) {
+  const counted = file => Number.isSafeInteger(file.additions) && Number.isSafeInteger(file.deletions);
+  if (!Number.isSafeInteger(expectedFiles) || !files.every(counted)) {
+    return fail('Could not size this PR: GitHub returned incomplete file counts. Push again to re-run the check.');
+  }
   const result = evaluateSize({ files, body: '', expectedFiles });
   if (result.ok) return pass(result.message);
   if (result.counted === undefined) return fail(result.message);
