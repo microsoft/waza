@@ -3,9 +3,10 @@ const { execFileSync } = require('node:child_process');
 const { appendFileSync, lstatSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { APP_ID, CHECK_NAME } = require('./pull-check.cjs');
+const { citedContext } = require('./cited-context.cjs');
 const { api, authorProof, captureSnapshot, localGit, writer } = require('./snapshot.cjs');
 const { artifactId, firstTimestamp, positiveInt, repo, sha, verifyRun } = require('./run-source.cjs');
-const { reviewSha256, validatePassingVerdict } = require('./verdict-v1.cjs');
+const { confirmationSha256, reviewSha256, validatePassingVerdict } = require('./verdict-v1.cjs');
 async function livePull(get, { pr, head }) {
   const pull = await get(`${repo}/pulls/${pr}`);
   if (pull.number !== pr || pull.state !== 'open' || pull.head?.sha !== head ||
@@ -27,7 +28,9 @@ async function planCheck(get, identity, readVerdict, reviewedText) {
       const commits = { event: 'pull_request', repository: 'microsoft/waza',
         pr, head, base: reviewedBase, target, run: String(id), attempt: String(run_attempt) };
       const verdict = validatePassingVerdict(bytes, { ...commits, reviewSha256: digest }, [author]);
-      if (reviewSha256(reviewedText(commits)) !== digest) throw new Error('Verdict does not cover the reviewed text');
+      const { diff, context } = reviewedText(commits, verdict.findings);
+      const expected = verdict.findings ? confirmationSha256(diff, verdict.findings, context) : reviewSha256(diff);
+      if (expected !== digest) throw new Error('Verdict does not cover the reviewed text');
       base = reviewedBase;
       conclusion = 'success';
       summary = `PR #${pr} reviewed by ${verdict.attempts.at(-1).model} at ${head} on main at ${base}.`;
@@ -103,9 +106,9 @@ async function main(mode, env) {
     return readFileSync(file);
   } : null;
   const git = localGit(process.cwd());
-  const reviewedText = source => {
+  const reviewedText = (source, findings) => {
     git('fetch', '--no-tags', '--depth=2', 'origin', source.target);
-    return captureSnapshot(source, git);
+    return { diff: captureSnapshot(source, git), context: findings && citedContext(source, findings, git) };
   };
   const check = await planCheck(api, identity, readVerdict, reviewedText);
   if (mode === 'plan') return;

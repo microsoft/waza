@@ -359,9 +359,10 @@ are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
 sizes (`null` for an absent side). A PR whose only changes are binary still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
-the complete reviewed text. The publisher rebuilds that text from the bound
-commits and rejects a verdict whose digest differs, so a verdict covers only
-the manifest it reviewed. An incomplete review and a
+the complete diff for verdicts without findings. For verdicts with findings,
+it also binds the ordered findings (without dispositions) and the exact cited
+context sent to the confirmer. The publisher reconstructs the input from the
+bound commits and rejects a verdict whose digest differs. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
@@ -371,9 +372,16 @@ of one API request ending in its final answer. See the
 A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
 available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
-author's and the reviewer's families, receives the findings plus the same
-bound diff (which holds every cited file's changed functions) and answers
-`confirmed` or `refuted` for each one. Its runtime model must equal the
+author's and the reviewer's families, receives the findings, the same diff,
+and the regular UTF-8 files they cite from the exact test-merge commit
+used for the diff. The reviewer gets no extra files. Context is limited
+to 8 KiB of JSON per file and 81 KiB total. For oversized files, the
+enclosing Git function context is included where it fits, using the
+same test-merge line numbers as the findings.
+Missing files, unavailable context, and omitted citations
+are labeled rather than silently truncated. The confirmer treats all of
+this as untrusted data and answers `confirmed` or `refuted` for each finding.
+Its runtime model must equal the
 requested model. Unavailable and unconfirmed confirmers are recorded, and the next
 one is tried. A reply that is not the contracted JSON object, including prose or
 fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer

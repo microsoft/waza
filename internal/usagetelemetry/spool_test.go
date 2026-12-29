@@ -1,6 +1,8 @@
 package usagetelemetry
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -137,6 +139,183 @@ func TestOptOutRemovesStagedSpool(t *testing.T) {
 			assertNoStagedSpool(t, path)
 		})
 	}
+}
+
+func TestReplaySendsSpooledBytesBeforeNewEvents(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	spooled := spoolOneEvent(t, collector, path)
+	startClient(t, nil, path)
+	RecordFeature(FeatureHTTPAPI)
+	Shutdown(ShutdownTimeout)
+	collector.mu.Lock()
+	bodies := append([][]byte(nil), collector.bodies...)
+	collector.mu.Unlock()
+	require.Len(t, bodies, 2)
+	assert.Equal(t, spooled, bodies[0], "replay must send the identical bytes")
+	events := collector.events(t)
+	assert.Equal(t, FeatureDashboard, events[0]["feature"])
+	assert.Equal(t, FeatureHTTPAPI, events[1]["feature"])
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestReplayRefusedAfterConsentOrIDChange(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, path string){
+		"changed ID": func(t *testing.T, path string) {
+			require.NoError(t, SaveSettings(path, Settings{InstallationID: foreignID}))
+		},
+		"disabled then enabled": func(t *testing.T, path string) {
+			require.NoError(t, Disable(path))
+			require.NoError(t, Enable(path))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			collector := newFakeCollector(t)
+			activate(t, collector, false)
+			path := settingsPath(t)
+			spoolOneEvent(t, collector, path)
+			raw, err := os.ReadFile(spoolPath(path))
+			require.NoError(t, err)
+			change(t, path)
+			// Restore the spool so only the replay-side check can refuse it.
+			writeFile(t, spoolPath(path), string(raw))
+			startClient(t, nil, path)
+			Shutdown(ShutdownTimeout)
+			assert.Empty(t, collector.events(t))
+			assert.NoFileExists(t, spoolPath(path))
+		})
+	}
+}
+
+func TestReplayRefusedForRevokedID(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	spoolOneEvent(t, collector, path)
+	raw, err := os.ReadFile(spoolPath(path))
+	require.NoError(t, err)
+	s, err := LoadSettings(path)
+	require.NoError(t, err)
+	require.NoError(t, ResetID(path))
+	require.NoError(t, SaveSettings(path, s))
+	writeFile(t, spoolPath(path), string(raw))
+	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	c.claimSpool(context.Background())
+	assert.Empty(t, c.replay)
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+// ownedSpool writes a spool owned by the current installation ID, holding one
+// valid event produced by the client's own enqueue path.
+func ownedSpool(t *testing.T, path string) {
+	t.Helper()
+	producer := &client{policy: Policy{settingsPath: path, distribution: "standalone"}, version: "1.2.3"}
+	producer.enqueue(map[string]any{"event": "feature_used", "feature": FeatureDashboard})
+	require.Len(t, producer.queue, 1)
+	require.NoError(t, writeSpool(spoolPath(path), eventSpool{InstallationID: producer.installID,
+		Events: []spoolEvent{{At: time.Now(), Body: producer.queue[0]}}}, soon(), publishAlways))
+}
+
+func TestUnclaimableClientLeavesUsableSpool(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, path string) *client{
+		"other ID": func(t *testing.T, path string) *client {
+			ownedSpool(t, path)
+			return &client{policy: Policy{settingsPath: path}, permissionAt: time.Now(), installID: foreignID, idReady: true}
+		},
+		"started before reset": func(t *testing.T, path string) *client {
+			c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+			require.NoError(t, ResetID(path))
+			afterClockTick(time.Now()) // an observation on the reset's tick counts as revoked
+			ownedSpool(t, path)
+			return c
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := settingsPath(t)
+			c := setup(t, path)
+			c.claimSpool(context.Background())
+			assert.Empty(t, c.replay)
+			assert.FileExists(t, spoolPath(path))
+		})
+	}
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	control := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	control.claimSpool(context.Background())
+	assert.Len(t, control.replay, 1, "a current client claims the spool")
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestClaimCancelledDuringLockWaitLeavesSpool(t *testing.T) {
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	c := &client{policy: Policy{settingsPath: path}, permissionAt: time.Now()}
+	held, release, claimed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = withSettingsLock(path, func() error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		defer close(claimed)
+		c.claimSpool(ctx)
+	}()
+	cancel()
+	close(release)
+	<-claimed
+	assert.Empty(t, c.replay)
+	assert.FileExists(t, spoolPath(path))
+}
+
+func TestRestoreSpoolOnlyForCurrentOwner(t *testing.T) {
+	path := settingsPath(t)
+	id, err := loadInstallID(path, time.Now())
+	require.NoError(t, err)
+	claimed := []spoolEvent{{At: time.Now(), Body: []byte("claimed")}}
+	require.NoError(t, restoreSpool(path, foreignID, claimed))
+	assert.NoFileExists(t, spoolPath(path), "a foreign ID is never restored")
+	require.NoError(t, restoreSpool(path, id, claimed))
+	assert.Equal(t, id, loadSpool(spoolPath(path)).InstallationID)
+	require.Len(t, loadSpool(spoolPath(path)).Events, 1)
+}
+
+func TestCorruptSpoolIsRemovedSilently(t *testing.T) {
+	collector := newFakeCollector(t)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	require.NoError(t, SaveSettings(path, Settings{InstallationID: foreignID}))
+	writeFile(t, spoolPath(path), "{not json")
+	startClient(t, nil, path)
+	Shutdown(ShutdownTimeout)
+	assert.Empty(t, collector.events(t))
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestReplayableDropsInvalidAndForeignBodies(t *testing.T) {
+	path := settingsPath(t)
+	ownedSpool(t, path)
+	owned := loadSpool(spoolPath(path))
+	spooled, id := owned.Events[0].Body, owned.InstallationID
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(spooled, &fields))
+	fields["installation_id"] = foreignID
+	foreign, err := json.Marshal(fields)
+	require.NoError(t, err)
+	now := time.Now()
+	spool := eventSpool{InstallationID: id, Events: []spoolEvent{
+		{At: now, Body: foreign},
+		{At: now, Body: []byte(`{"event":"feature_used"}`)},
+		{At: now, Body: spooled},
+	}}
+	kept := spool.replayable(id, now)
+	require.Len(t, kept, 1)
+	assert.Equal(t, spooled, kept[0].Body)
+	assert.Empty(t, spool.replayable(foreignID, now))
 }
 
 // A writer whose settings lock was taken over must not publish after the
