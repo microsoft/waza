@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `check`, `init`, `registry search`, `quality` and `adversarial` report a
   setup problem and a fix hint. The seven taxonomy 1.3 codes describe a
   `runtime_error` at the `input` stage; exit codes are unchanged (#1687).
+- Command-line mistakes found before a command runs (unknown command, flag or
+  help topic, a bad flag value, wrong arguments, a missing required flag or
+  flags that cannot be combined) report a `cli_*` code with a hint naming the
+  command's own `--help`, plus a "Did you mean" suggestion when exactly one
+  command or flag is close. `assure calibrate --output` on a platform without
+  atomic replacement and `compare` given result files with a release policy
+  report their own codes. Typed values are never echoed in hints or sent;
+  exit codes are unchanged (#1633).
 
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume

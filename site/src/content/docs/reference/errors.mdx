@@ -13,7 +13,7 @@ says whose problem the failure is and what to do next. Exit codes are unchanged.
 | `user` | A file, flag, argument, environment variable or config value you control. | `waza: setup problem (<code>), not a waza bug. <hint>` |
 | `external` | An outside service, such as authentication, network, the model provider or rate limits. | `waza: <service> failure (<code>), not a waza bug. <hint>` |
 | `waza` | A defect in waza. | `waza: this looks like a waza bug (<code>). <hint> Report it at https://github.com/microsoft/waza/issues/new` |
-| command line | An unknown command, flag, flag value, argument or help topic, found before the command runs. It counts as `user`. | `waza: command-line problem, not a waza bug. Check the command, its arguments and its flags with waza help <command>.` |
+| command line | An unknown command, flag, flag value, argument or help topic, found before the command runs, that has no code below. It counts as `user`. | `waza: command-line problem, not a waza bug. Check the command, its arguments and its flags with waza help <command>.` |
 | unclassified | waza has no code for this failure yet. It counts as `waza`. | `waza: this error is not classified yet, so it counts as a possible waza bug. If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new` |
 
 No fault line is printed for a completed negative verdict (failed tests, a
@@ -81,6 +81,14 @@ repository, and are never sent as telemetry fields.
 | `run_output_write_failed` | user | Make the output directory writable and rerun. |
 | `run_skill_not_found` | user | Check the skill name, or pass the path to its eval spec. |
 | `run_cwd_unavailable` | user | Run waza from an existing directory you can read. |
+| `cli_unknown_command` | user | Check the command name; run `waza --help` to list the available commands. |
+| `cli_unknown_flag` | user | Check the flag spelling; run the command with --help to list its flags. |
+| `cli_invalid_flag_value` | user | Give the flag a valid value; run the command with --help to see what it accepts. |
+| `cli_invalid_arguments` | user | Check the arguments; run the command with --help to see its usage. |
+| `cli_missing_required_flag` | user | Add the required flag; run the command with --help to see which flags are required. |
+| `cli_invalid_flag_combination` | user | Fix the flag combination; run the command with --help to see which flags go together. |
+| `assure_calibrate_output_unsupported` | user | Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically. |
+| `compare_policy_with_result_files` | user | Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead. |
 | `new_eval_invalid_options` | user | Choose a valid eval name and template; `--template` needs `--scenario`. |
 | `new_eval_output_exists` | user | Pick an unused eval name, or move the existing eval directory first. |
 | `new_eval_output_write_failed` | user | Check that the output directory exists and is writable. |
@@ -194,7 +202,20 @@ The nine
 policy or engine, a missing or invalid `--spec`, a skill that cannot be found,
 an artifacts or output location that cannot be written, and Copilot provider,
 start, authentication and session-create failures during the run. An unsafe
-verdict is not an error and prints no line. Other taxonomy 1.3 codes are
+verdict is not an error and prints no line.
+
+The six `cli_*` codes classify command-line failures found before any command
+runs: an unknown command, subcommand or help topic, an unknown or malformed
+flag, a missing or invalid flag value, wrong arguments, a missing required flag,
+and flags that cannot be combined. Their hint names the failing command's own
+`--help`, such as `waza run --help`, and adds a "Did you mean" suggestion when
+exactly one command or flag is close. Neither the hint nor telemetry repeats
+the value you typed. `assure_calibrate_output_unsupported` reports
+`waza assure calibrate --output` on a platform without atomic file replacement,
+and `compare_policy_with_result_files` reports `waza compare` given result files
+together with `--release-policy`, `--collection-dir` or assessment flags. Both
+keep their exit status. The `waza runner` protocol commands keep their own
+error contract and report none of these codes. Other taxonomy 1.3 codes are
 listed here once the CLI reports them.
 
 The seven project configuration codes report `.waza.yaml` load failures as
