@@ -114,13 +114,17 @@ func execute(diagnostics io.Writer, args []string) (*cobra.Command, bool, error)
 	helpError := configureCommandHelp(rootCmd)
 	rootCmd.InitDefaultCompletionCmd(args...)
 	rootCmd.SetFlagErrorFunc(classifyFlagError)
-	if err := leadingFlagError(rootCmd, args); err != nil {
+	rootMiss, err := checkLeadingFlags(rootCmd, args)
+	if err != nil {
 		return rootCmd, false, err
 	}
 	markUsageValidators(rootCmd)
 	entered := false
 	markCommandEntry(rootCmd, &entered)
 	cmd, err := rootCmd.ExecuteC()
+	if rootMiss && cmd == rootCmd && err != nil {
+		return cmd, entered, usageError(cmd, usagetelemetry.ErrorCLIUnknownCommand, err)
+	}
 	if err == nil {
 		err = helpError()
 	}
