@@ -1337,7 +1337,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		skillInvocations = append([]SkillInvocation(nil), eventsCollector.SkillInvocations...)
 		toolCalls = eventsCollector.ToolCalls()
 	}()
-	turn.observe(err, sendCoded)
+	turn.Observe(err, err, sendCoded)
 	resp = &ExecutionResponse{
 		FinalOutput:           finalOutput,
 		Events:                copilotevents.FromSDK(collectedEvents),

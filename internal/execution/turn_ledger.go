@@ -36,16 +36,17 @@ func (l *TurnLedger) note(err error) {
 	l.causes = append(l.causes, turnCause{err: err})
 }
 
-// observe records a failure where it happens. Its marker applies only when the
-// error has a single independent leaf and no cancellation.
-func (l *TurnLedger) observe(err, coded error) {
-	if err == nil {
+// Observe records a site's failure as it happens. raw is the error the site
+// saw and display the text it reports. coded, the site's marker, applies only
+// when raw has a single independent leaf and no cancellation.
+func (l *TurnLedger) Observe(raw, display, coded error) {
+	if raw == nil {
 		return
 	}
-	if independent, canceled := splitLeaves(err); len(independent) != 1 || canceled {
+	if independent, canceled := splitLeaves(raw); len(independent) != 1 || canceled {
 		coded = nil
 	}
-	l.record(err, coded)
+	l.record(display, coded)
 }
 
 // observeTeardown notes a failed or abandoned session teardown.
