@@ -24,11 +24,11 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      # Fork PRs run the base commit's rules; same-repository PRs test their own copy.
+      # Fork PRs run the default branch's current rules; same-repository PRs test their own copy.
       - name: Checkout intake tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.sha || github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.sha || github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
 
