@@ -33,18 +33,42 @@ func TestErrorReport_UserFaultFromCLI(t *testing.T) {
 // the user's input, not a possible waza bug.
 func TestErrorReport_CommandLineErrorsPrintOnceAsSetup(t *testing.T) {
 	isolateUsageTelemetry(t)
-	for args, message := range map[string]string{
-		"definitely-not-a-command": `unknown command "definitely-not-a-command" for "waza"`,
-		"tokens count --nope":      "unknown flag: --nope",
-		"help nothere":             `unknown help topic ["nothere"]; see waza --help`,
-		"new eval":                 "accepts 1 arg(s), received 0",
-		"run --workers abc":        `invalid argument "abc" for "--workers" flag: must be an integer`,
+	for args, want := range map[string]struct {
+		message string
+		code    usagetelemetry.ErrorCode
+		help    string
+	}{
+		"definitely-not-a-command": {`unknown command "definitely-not-a-command" for "waza"`, usagetelemetry.ErrorCLIUnknownCommand, "waza"},
+		"tokens count --nope":      {"unknown flag: --nope", usagetelemetry.ErrorCLIUnknownFlag, "waza tokens count"},
+		"preflight ---bad=canary":  {"bad flag syntax", usagetelemetry.ErrorCLIUnknownFlag, "waza preflight"},
+		"help nothere":             {`unknown help topic ["nothere"]; see waza --help`, usagetelemetry.ErrorCLIUnknownCommand, "waza"},
+		"new eval":                 {"accepts 1 arg(s), received 0", usagetelemetry.ErrorCLIInvalidArguments, "waza new eval"},
+		"run --workers abc":        {"invalid value for --workers: expected an integer", usagetelemetry.ErrorCLIInvalidFlagValue, "waza run"},
+		"run --harbor-timeout abc": {"invalid value for --harbor-timeout: expected a duration with units (for example, 5s or 2m)", usagetelemetry.ErrorCLIInvalidFlagValue, "waza run"},
 	} {
 		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Fields(args)...)...)
 		require.Equal(t, ExitError, got.code, args)
-		assert.Equal(t, []string{message, "waza: command-line problem, not a waza bug. " +
-			"Check the command, its arguments and its flags with waza help <command>."}, stderrLines(got.stderr), args)
+		lines := stderrLines(got.stderr)
+		require.Len(t, lines, 2, args)
+		assert.Equal(t, want.message, lines[0], args)
+		assert.Contains(t, lines[1], "waza: setup problem ("+string(want.code)+"), not a waza bug.")
+		assert.Contains(t, lines[1], "`"+want.help+" --help`")
 	}
+}
+
+func TestErrorReport_CommandLineSuggestions(t *testing.T) {
+	isolateUsageTelemetry(t)
+	for _, test := range []struct{ args, hint string }{
+		{"preflight --formt", "Did you mean `--format`?"},
+		{"registry serach", "Did you mean `waza registry search`?"},
+	} {
+		got := invokeCLI(t, append([]string{"--no-update-check"}, strings.Fields(test.args)...)...)
+		require.Equal(t, ExitError, got.code)
+		assert.Contains(t, got.stderr, test.hint)
+	}
+	got := invokeCLI(t, "--no-update-check", "artifact", "--store=x", "--azure-container-url=y", "inspect", "bogus")
+	require.Equal(t, ExitError, got.code)
+	assert.Contains(t, got.stderr, "waza: setup problem (cli_invalid_flag_combination), not a waza bug. Fix the flag combination; run `waza artifact inspect --help`")
 }
 
 func TestErrorReport_CommandLineAndVerdictPredicates(t *testing.T) {
@@ -64,15 +88,14 @@ func TestErrorReport_CommandLineAndVerdictPredicates(t *testing.T) {
 // Commands that did not silence Cobra printed "Error: X" then "X" (#1648).
 func TestErrorReport_CommandsPrintOneDiagnostic(t *testing.T) {
 	isolateUsageTelemetry(t)
-	commandLine := failureLine(failureContext{commandLine: true})
 	commands := map[string]struct {
 		args  []string
 		fault string
 	}{
 		"tokens":   {[]string{"tokens", "count", "--format", "xml"}, faultLine(usagetelemetry.ErrorTokensInvalidOptions)},
 		"coverage": {[]string{"coverage", filepath.Join(t.TempDir(), "missing")}, faultLine(usagetelemetry.ErrorCoverageRootInvalid)},
-		"grade":    {[]string{"grade", "eval.yaml"}, commandLine},
-		"new eval": {[]string{"new", "eval"}, commandLine},
+		"grade":    {[]string{"grade", "eval.yaml"}, "waza: setup problem (cli_missing_required_flag), not a waza bug. Add the required flag; run `waza grade --help` to see which flags are required."},
+		"new eval": {[]string{"new", "eval"}, "waza: setup problem (cli_invalid_arguments), not a waza bug. Check the arguments; run `waza new eval --help` to see its usage."},
 	}
 	for name, tc := range commands {
 		t.Run(name, func(t *testing.T) {

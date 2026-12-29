@@ -39,6 +39,9 @@ func newCLIError(message string, exit int, fc failureContext, applies bool) cliE
 		code := string(fc.code)
 		report.ErrorCode = &code
 		fault, hint, report.Service = string(spec.Fault), spec.Hint, spec.Service
+		if fc.usage != nil {
+			hint = fc.usage.hint(hint)
+		}
 	}
 	report.Fault, report.Hint = &fault, &hint
 	return report
