@@ -1655,6 +1655,15 @@ func trialLedger(runCtx, turnCtx context.Context) *execution.TurnLedger {
 	return ledger
 }
 
+// attemptLedger returns the initial turn's ledger. Controlled executions keep
+// their existing causes, so they own no trial deadline.
+func attemptLedger(runCtx, turnCtx context.Context, controlled bool) *execution.TurnLedger {
+	if controlled {
+		return nil
+	}
+	return trialLedger(runCtx, turnCtx)
+}
+
 // IncompleteOperationalCause wraps the retained causes when another errored
 // run retained none, so they do not explain the whole run. Its text is the
 // wrapped text.
@@ -1911,10 +1920,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}, err)
 	}
 	execCtx, cancelExec := context.WithTimeout(ctx, timeout)
-	req.Causes = nil
-	if !controlled {
-		req.Causes = trialLedger(ctx, execCtx)
-	}
+	req.Causes = attemptLedger(ctx, execCtx, controlled)
 	diagnosticCategory = "execution"
 	resp, err = r.executeTracedActor(execCtx, req, telemetry.TurnInfo{
 		Number: 1, Trial: runNum, Kind: "initial",

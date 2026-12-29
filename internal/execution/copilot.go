@@ -902,10 +902,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	cancelSendCtx := func(error) {}
 	cancelSkillCtx := func() {}
 	var canceledForSkill atomic.Bool
-	turn := req.Causes
-	if turn == nil {
-		turn = &TurnLedger{}
-	}
+	turn := req.turnLedger()
 	// Registered before the teardown defer so it runs after it on every path.
 	defer func() { turn.settle(resp, e.exposedExecutionCause) }()
 	defer func() {
@@ -1168,10 +1165,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		var cancelFirst context.CancelCauseFunc
 		sendCtx, cancelFirst = context.WithCancelCause(ctx)
 		cancelSendCtx = func(err error) { cancelFirst(err) }
-		watchdogCtx := sendCtx
-		timeoutErr := fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
-		turn.Own(func() bool { return errors.Is(context.Cause(watchdogCtx), errFirstEventTimeout) && ctx.Err() == nil },
-			timeoutErr, &FirstEventTimeoutError{Err: timeoutErr})
+		turn.ownFirstEventWatchdog(ctx, sendCtx, req.FirstEventTimeout)
 		timer := time.AfterFunc(req.FirstEventTimeout, func() {
 			cancelFirst(errFirstEventTimeout)
 		})

@@ -3,7 +3,9 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"time"
 )
 
 // turnCause is one failure recorded during a turn.
@@ -37,6 +39,22 @@ func (l *TurnLedger) Own(fired func() bool, display, coded error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.owned = append(l.owned, &preemption{fired: fired, display: display, coded: coded})
+}
+
+// turnLedger returns the caller's ledger for this turn, or a fresh one.
+func (r *ExecutionRequest) turnLedger() *TurnLedger {
+	if r.Causes != nil {
+		return r.Causes
+	}
+	return &TurnLedger{}
+}
+
+// ownFirstEventWatchdog registers the first-event watchdog, which cancels
+// watchdogCtx, as the turn's preemption while the caller's ctx is live.
+func (l *TurnLedger) ownFirstEventWatchdog(ctx, watchdogCtx context.Context, timeout time.Duration) {
+	err := fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", timeout, errFirstEventTimeout)
+	l.Own(func() bool { return errors.Is(context.Cause(watchdogCtx), errFirstEventTimeout) && ctx.Err() == nil },
+		err, &FirstEventTimeoutError{Err: err})
 }
 
 // preempt records each fired preemption once and reports whether any fired.
