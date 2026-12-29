@@ -211,10 +211,7 @@ func commandErrorCode(command string, err error, entered bool) usagetelemetry.Er
 		return usagetelemetry.NoErrorCode
 	}
 	if !entered {
-		if usage, ok := errors.AsType[*cliUsageError](err); ok {
-			return usage.code
-		}
-		return usagetelemetry.NoErrorCode
+		return preEntryErrorCode(command, err)
 	}
 	switch {
 	case command == "aggregate" && errors.Is(err, manifestaggregate.ErrInvalid):

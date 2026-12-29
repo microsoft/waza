@@ -42,6 +42,21 @@ func (e *cliUsageError) hint(static string) string {
 	return hint
 }
 
+// preEntryErrorCode classifies a failure before the run function: a usage
+// marker, or an Args sentinel matched only for the command that returns it.
+func preEntryErrorCode(command string, err error) usagetelemetry.ErrorCode {
+	if usage, ok := errors.AsType[*cliUsageError](err); ok {
+		return usage.code
+	}
+	switch {
+	case command == "assure calibrate" && errors.Is(err, errCalibrationOutputUnsupported):
+		return usagetelemetry.ErrorAssureCalibrateOutputUnsupported
+	case command == "compare" && errors.Is(err, errAssessmentPositionalResults):
+		return usagetelemetry.ErrorComparePolicyWithResultFiles
+	}
+	return usagetelemetry.NoErrorCode
+}
+
 func classifyFlagError(cmd *cobra.Command, err error) error {
 	if !annotatedCommand(cmd) {
 		return err

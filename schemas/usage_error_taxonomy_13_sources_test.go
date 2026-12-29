@@ -21,10 +21,7 @@ import (
 // taxonomy13PendingSources lists the taxonomy 1.3 codes whose CLI change has
 // not landed, so their sources may still name identifiers that no package
 // declares yet. The change that implements a code removes it here.
-var taxonomy13PendingSources = map[string]string{
-	"assure_calibrate_output_unsupported": "#1633",
-	"compare_policy_with_result_files":    "#1633",
-}
+var taxonomy13PendingSources = map[string]string{}
 
 // taxonomy13ProseSources lists the codes whose source describes a mechanism
 // rather than naming a Go identifier, with the reason. Every other source must

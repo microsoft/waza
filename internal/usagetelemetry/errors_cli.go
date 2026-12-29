@@ -7,6 +7,10 @@ const (
 	ErrorCLIInvalidArguments       ErrorCode = "cli_invalid_arguments"
 	ErrorCLIMissingRequiredFlag    ErrorCode = "cli_missing_required_flag"
 	ErrorCLIInvalidFlagCombination ErrorCode = "cli_invalid_flag_combination"
+
+	// Pre-entry Args failures that choose their own exit status.
+	ErrorAssureCalibrateOutputUnsupported ErrorCode = "assure_calibrate_output_unsupported"
+	ErrorComparePolicyWithResultFiles     ErrorCode = "compare_policy_with_result_files"
 )
 
 func cliInputSpec(code ErrorCode, hint string) ErrorSpec {
@@ -20,4 +24,8 @@ var _ = registerErrors(
 	cliInputSpec(ErrorCLIInvalidArguments, "Check the arguments; run the command with --help to see its usage."),
 	cliInputSpec(ErrorCLIMissingRequiredFlag, "Add the required flag; run the command with --help to see which flags are required."),
 	cliInputSpec(ErrorCLIInvalidFlagCombination, "Fix the flag combination; run the command with --help to see which flags go together."),
+	cliInputSpec(ErrorAssureCalibrateOutputUnsupported,
+		"Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically."),
+	cliInputSpec(ErrorComparePolicyWithResultFiles,
+		"Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead."),
 )
