@@ -1083,8 +1083,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const eligible = candidates.filter(issue => implementable(issue) || landed.has(issue.number));
     // A member that left by closing as completed in this milestone is finished work, not a scope change.
     const priorScope = /<!-- waza-release-scope:([\d,]*) -->/.exec(old?.body ?? '')?.[1]?.split(',').filter(Boolean).map(Number);
+    const lastScope = members.length === 0 && priorScope?.length === 0
+      ? (/<!-- waza-release-completed:([\d,]+) -->/.exec(old?.body ?? '')?.[1]?.split(',').map(Number) ?? [])
+      : priorScope;
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
-    for (const n of sameScope ? priorScope.filter(n => !members.some(issue => issue.number === n)) : []) {
+    for (const n of sameScope ? lastScope.filter(n => !members.some(issue => issue.number === n)) : []) {
       let left;
       try {
         ({ data: left } = await api.get({ ...REPO, issue_number: n }));
@@ -1093,12 +1096,13 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       }
       if (!(left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
     }
-    // Keep evidence of a nonempty release after its final member completes.
-    // A release with no previously scoped work must not become ready on an empty inventory.
-    const scope = members.length === 0 && sameScope ? priorScope : members.map(i => i.number);
-    const scopeMarker = `<!-- waza-release-scope:${scope.sort((a,b) => a-b).join(',')} -->\n` +
-      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->`;
-    const ready = allReviewed && !focus && scope.length > 0 && eligible.length === members.length &&
+    const fullyCompleted = members.length === 0 && sameScope && lastScope.length > 0;
+    // Tag admission uses the open scope as an allowlist. Completed IDs must not let a reopened issue slip through.
+    const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
+      `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->` +
+      (fullyCompleted ? `\n<!-- waza-release-completed:${lastScope.join(',')} -->` : '');
+    const hasWork = members.length > 0 || fullyCompleted;
+    const ready = allReviewed && !focus && hasWork && eligible.length === members.length &&
       !changedScope.has(version) && sameScope && prerequisites.length === 0;
     const prerequisiteLines = prerequisites.length ?
       `\n\n### Open release prerequisites\n${prerequisites.map(i => `- #${i.number}`).join('\n')}` : '';
@@ -1109,7 +1113,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const body = `${summary}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
       d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
     const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
-      scope.length > 0 && eligible.length === members.length && prerequisites.length === 0;
+      hasWork && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,
       ['type:roadmap', 'agent:tracking', `release:${version}`, ...(ready || keepReady ? ['release:ready'] : [])], milestone.number);
     summaries.push(`- ${version}: #${tracker.number} (${eligible.length}/${members.length} ready)`);

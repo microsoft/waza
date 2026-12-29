@@ -12,9 +12,9 @@ stack layers, umbrella issues, and release trackers; only the last layer that
 completes an issue closes it. A completed issue stays in its milestone and
 counts as done before publication. Closed means fixed, not shipped. The
 planner and tag gate review the remaining open milestone work. When the last
-scoped issue closes as completed, the planner retains that completed scope
-for readiness. Close the milestone after publication, not when its
-individual fixes merge.
+scoped issue closes as completed, the planner keeps its completion record
+separate from open scope, so it does not approve a later reopening. Close
+the milestone after publication, not when its individual fixes merge.
 
 For historical fixes, verify that the PR fully addresses the issue and that
 its merge commit is on `main`. Before manually closing an unpublished
