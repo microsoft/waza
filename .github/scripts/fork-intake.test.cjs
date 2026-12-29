@@ -12,7 +12,10 @@ const fork = (number, extra = {}) => ({
   number, user: { id: 7 }, author_association: 'CONTRIBUTOR', created_at: `2026-12-0${number}T00:00:00Z`,
   head: { repo: { full_name: 'someone/waza' } }, labels: [], changed_files: 1, body: '', ...extra,
 });
-const issue = (number, extra = {}) => ({ number, state: 'open', labels: [{ name: ACCEPTED_LABEL }], ...extra });
+const repository = { url: 'https://api.github.com/repos/microsoft/waza' };
+const issue = (number, extra = {}) => ({
+  number, repository_url: repository.url, state: 'open', labels: [{ name: ACCEPTED_LABEL }], ...extra,
+});
 
 test('only outside-contributor fork PRs are subject to intake', () => {
   assert.equal(isOutsideFork(fork(1), REPO), true);
@@ -97,7 +100,7 @@ function harness({ pr, issues = {}, openPulls = [], files = [] }) {
   const core = {
     summary, notice: m => output.notices.push(m), error: m => output.errors.push(m), setFailed: m => { output.failed = m; },
   };
-  const context = { payload: { pull_request: { number: pr.number } }, repo: { owner: 'microsoft', repo: 'waza' } };
+  const context = { payload: { repository, pull_request: { number: pr.number } }, repo: { owner: 'microsoft', repo: 'waza' } };
   return { run: () => check({ github, context, core }), output };
 }
 
@@ -121,4 +124,12 @@ test('check skips maintainers and fails closed on unexpected API errors', async 
   assert.equal((await member.run()).skipped, true);
   const broken = harness({ pr: fork(1, { body: 'Fixes #5' }), issues: { 5: Object.assign(new Error('boom'), { status: 502 }) } });
   await assert.rejects(broken.run(), /boom/);
+});
+
+test('a redirected issue must still match the original repository and number', async () => {
+  for (const result of [issue(5, { repository_url: 'https://api.github.com/repos/other/repo' }), issue(6)]) {
+    const redirected = harness({ pr: fork(1, { body: 'Refs #5' }), issues: { 5: result },
+      files: [{ filename: 'a.go', additions: 1, deletions: 0 }] });
+    assert.equal((await redirected.run()).results[0].ok, false);
+  }
 });

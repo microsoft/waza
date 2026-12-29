@@ -31,7 +31,9 @@ function issueReferences(body, repository) {
     const match = pattern.exec(line);
     if (!match) continue;
     const number = Number(match[2]);
-    if (!references.has(number)) references.set(number, /^refs?$/i.test(match[1]) ? 'refs' : 'fixes');
+    if (Number.isSafeInteger(number) && number > 0 && !references.has(number)) {
+      references.set(number, /^refs?$/i.test(match[1]) ? 'refs' : 'fixes');
+    }
   }
   return [...references].map(([number, kind]) => ({ number, kind }));
 }
@@ -87,11 +89,13 @@ function evaluateIntake({ pr, repository, references, issues, openPulls, files }
   return { ok: results.every(result => result.ok), results };
 }
 
-async function fetchIssues(github, owner, repo, references) {
+async function fetchIssues(github, owner, repo, repositoryUrl, references) {
+  if (!repositoryUrl) throw new Error('Contributor intake requires the event repository API URL.');
   const issues = [];
   for (const { number } of references.slice(0, MAX_REFERENCES)) {
     try {
-      issues.push((await github.rest.issues.get({ owner, repo, issue_number: number })).data);
+      const { data } = await github.rest.issues.get({ owner, repo, issue_number: number });
+      if (data.number === number && data.repository_url === repositoryUrl) issues.push(data);
     } catch (err) {
       // A missing or deleted issue is simply not accepted; any other API failure must not pass.
       if (err?.status !== 404 && err?.status !== 410) throw err;
@@ -111,7 +115,7 @@ async function check({ github, context, core }) {
     return { ok: true, skipped: true, results: [] };
   }
   const references = issueReferences(pr.body, repository);
-  const issues = await fetchIssues(github, owner, repo, references);
+  const issues = await fetchIssues(github, owner, repo, context.payload.repository?.url, references);
   const openPulls = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
   const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: number, per_page: 100 });
   const result = evaluateIntake({ pr, repository, references, issues, openPulls, files });
