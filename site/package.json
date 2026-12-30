@@ -18,9 +18,9 @@
     "refresh:docs-media": "WAZA_REFRESH_DOCS_MEDIA=1 playwright test --project=chromium --retries=0"
   },
   "dependencies": {
-    "@astrojs/mdx": "^8.2.0",
-    "@astrojs/starlight": "^0.43.3",
-    "astro": "^7.5.0",
+    "@astrojs/mdx": "^8.2.1",
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3",
     "rehype-parse": "^9.0.1",
     "rehype-remark": "^10.0.1",
     "remark-gfm": "^4.0.1",
