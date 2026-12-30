@@ -792,6 +792,8 @@ enforcement**. Invalid configuration exits 1; unresolved/unsupported prerequisit
 warn and exit 0 unless `--strict` selects exit 1. Existing `run`, `grade`, `check`,
 and `gate` behavior is unchanged. The independently versioned `waza.preflight`
 report is not evaluation results and is excluded from results/dashboard discovery.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; the JSON `executor` field is unchanged.
 Ref-only eval graders with a missing pinned cache stay unresolved: their effective
 name is supplied by the preset/fallback after expansion. Known explicit duplicate
 names remain invalid. Task/checkpoint graders still require inline declarations.
