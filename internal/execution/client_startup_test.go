@@ -104,17 +104,11 @@ func startupResult(t *testing.T, done <-chan error) error {
 type startupWaitContext struct {
 	context.Context
 	registered chan struct{}
-	onDone     func()
 	once       sync.Once
 }
 
 func (c *startupWaitContext) Done() <-chan struct{} {
-	c.once.Do(func() {
-		close(c.registered)
-		if c.onDone != nil {
-			c.onDone()
-		}
-	})
+	c.once.Do(func() { close(c.registered) })
 	return c.Context.Done()
 }
 
@@ -369,29 +363,33 @@ func TestCopilotEngineDiagnosticShutdownKeepsSharedStartup(t *testing.T) {
 	})
 }
 
-func TestDiagnosticSharedStartupIgnoresCallerCancellationAfterShutdown(t *testing.T) {
+func TestCopilotEngineDiagnosticCallerCancellationBeforeShutdown(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	t.Setenv("COPILOT_CLI_PATH", "")
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	previousConstruct, previousPath := sharedConstruct, embeddedCLIPath
+	t.Cleanup(func() { sharedConstruct, embeddedCLIPath = previousConstruct, previousPath })
+	embeddedCLIPath = func() (string, error) { return "unused-embedded-cli", nil }
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
-		defer close(release)
-		managed := manageStartup(&startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }})
-		engine := &CopilotEngine{client: managed}
-		admitted, shutdown := context.WithCancel(context.Background())
+		client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }, force: func() { close(release) }}
+		sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
+		engine := NewCopilotEngineBuilder("engine", &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}).Build()
 		caller, cancelCaller := context.WithCancel(context.Background())
-		defer cancelCaller()
-		// The shutdown link to the operation context runs asynchronously; model the
-		// window where admission is canceled but the operation has not observed it.
 		result := make(chan error, 1)
-		go func() { result <- engine.startDiagnosticClient(caller, admitted, caller) }()
+		go func() { result <- engine.Initialize(caller) }()
 		<-entered
-		shutdown()
-		cancelCaller()
-		require.ErrorIs(t, <-result, context.Canceled)
 		synctest.Wait()
-		managed.mu.Lock()
-		waiters, closed := managed.waiters, managed.closed
-		managed.mu.Unlock()
-		require.False(t, closed, "caller cancellation after shutdown must not abandon shared startup")
-		require.Equal(t, 1, waiters, "the detached waiter remains until shared startup finishes")
+		cancelCaller()
+		require.NoError(t, engine.Shutdown(context.Background())) // lands before Initialize observes the caller
+		err := <-result
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotContains(t, err.Error(), string(CodeClosed), "the caller canceled before shutdown")
+		synctest.Wait()
+		require.EqualValues(t, 1, client.forces.Load(), "caller cancellation before shutdown still ends its sole startup wait")
+		require.NoError(t, ShutdownSharedClient(context.Background()))
 	})
 }
 
@@ -618,8 +616,8 @@ func TestCopilotEngineAuthenticationWaitingCallerCanCancel(t *testing.T) {
 
 func TestCopilotEngineAuthenticationCompletionDoesNotEraseWaiterCancellation(t *testing.T) {
 	for _, diagnostic := range []bool{false, true} {
-		t.Run(map[bool]string{false: "ordinary", true: "diagnostic"}[diagnostic], func(t *testing.T) {
-			authEntered, release, ownerDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		synctest.Test(t, func(t *testing.T) {
+			authEntered, release := make(chan struct{}), make(chan struct{})
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			client := &startupBarrierClient{
@@ -636,19 +634,17 @@ func TestCopilotEngineAuthenticationCompletionDoesNotEraseWaiterCancellation(t *
 				require.NoError(t, engine.Shutdown(context.Background()))
 			})
 			ownerResult := make(chan error, 1)
-			go func() {
-				ownerResult <- engine.Initialize(context.Background())
-				close(ownerDone)
-			}()
+			go func() { ownerResult <- engine.Initialize(context.Background()) }()
+
 			awaitStartup(t, authEntered)
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			waitContext := &startupWaitContext{Context: ctx, registered: make(chan struct{}), onDone: func() {
-				cancel()
-				unblock()
-				awaitStartup(t, ownerDone)
-			}}
-			require.ErrorIs(t, engine.Initialize(waitContext), context.Canceled, "owner completion cannot erase a queued caller's cancellation")
+			queued := make(chan error, 1)
+			go func() { queued <- engine.Initialize(ctx) }()
+			synctest.Wait() // the caller is queued behind the authenticating owner
+			cancel()
+			unblock()
+			require.ErrorIs(t, startupResult(t, queued), context.Canceled, "owner completion cannot erase a queued caller's cancellation (diagnostic=%t)", diagnostic)
 			require.NoError(t, startupResult(t, ownerResult))
 			require.EqualValues(t, 1, client.authCalls.Load())
 			require.NoError(t, engine.Initialize(context.Background()))
