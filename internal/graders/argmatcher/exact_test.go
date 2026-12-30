@@ -55,6 +55,21 @@ func TestExactJSONRangeRetainsBoundAndRejectsUnboundedExponent(t *testing.T) {
 	}
 }
 
+// An infinite legacy bound must mean a genuine .inf, never a rounded finite
+// token: matchExactRange treats it as unbounded before reading exact tokens.
+func TestRangeLoadersRejectFiniteBoundsBeyondFloat64(t *testing.T) {
+	var fromYAML Matcher
+	require.ErrorContains(t, yaml.Unmarshal([]byte(`range: {gte: 1e400}`), &fromYAML), "1e400")
+	var fromJSON Matcher
+	require.ErrorContains(t, json.Unmarshal([]byte(`{"range":{"lte":1e400}}`), &fromJSON), "1e400")
+
+	var unbounded Matcher
+	require.NoError(t, yaml.Unmarshal([]byte(`range: {gte: -.inf, lt: .inf}`), &unbounded))
+	matches, err := unbounded.MatchExactNumber(json.Number("1e400"))
+	require.NoError(t, err)
+	require.True(t, matches)
+}
+
 func TestExactRangeWithNativeIntegerOperand(t *testing.T) {
 	var matcher Matcher
 	require.NoError(t, yaml.Unmarshal([]byte(`range: {gte: 9007199254740993}`), &matcher))
