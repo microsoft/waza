@@ -253,6 +253,14 @@ exhaustive event delivery or server-side tool isolation. Inspection neither
 runs nor authorizes paid calibration, authenticates labels, or accepts the
 report for a historical run.
 
+Preserved-native report `1.2` claims from `waza assure preserved` require the
+separate **Explicitly inspect preserved-native report 1.2** selection; the two
+version selections are exclusive, and changing either clears the report. The
+view lists every requirement that did not pass, with its state and reason, and
+each disagreeing or unobserved case. Its evidence references stay text; each
+case link only opens that case within the same report. Nothing is fetched and
+no artifact path is opened. Supplied limitations are shown verbatim.
+
 Scoped requirement links lead to case observations with actual native verdict,
 score and feedback, artifact-relative evidence references, coverage and separate
 review/provenance states. Invalid, unavailable, unsupported and operational

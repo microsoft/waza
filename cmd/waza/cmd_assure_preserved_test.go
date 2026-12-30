@@ -136,10 +136,17 @@ func TestAssurePreservedExportActualCLIReports(t *testing.T) {
 	specPath, labelsPath, reviewPath = copyPreservedAssuranceFixture(t, func(labels []byte) []byte {
 		var document map[string]any
 		require.NoError(t, json.Unmarshal(labels, &document))
-		accepted := document["cases"].([]any)[0].(map[string]any)
+		cases, ok := document["cases"].([]any)
+		require.True(t, ok)
+		accepted, ok := cases[0].(map[string]any)
+		require.True(t, ok)
 		require.Equal(t, "good", accepted["id"])
 		accepted["classification"] = "critical_bad"
-		accepted["checks"].([]any)[0].(map[string]any)["expected_passed"] = false
+		checks, ok := accepted["checks"].([]any)
+		require.True(t, ok)
+		check, ok := checks[0].(map[string]any)
+		require.True(t, ok)
+		check["expected_passed"] = false
 		edited, err := json.Marshal(document)
 		require.NoError(t, err)
 		return edited

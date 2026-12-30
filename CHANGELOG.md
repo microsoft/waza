@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza assure preserved` replays current native graders over preserved
   snapshot evidence offline and writes report 1.2, with no task agent or judge.
   Review counts only with explicit `--accept-review-source` (#661).
+- The dashboard **Assurance** view can explicitly inspect preserved-native
+  report 1.2, listing requirements that did not pass with in-report links to
+  their cases; evidence paths are never opened (#661).
 
 - Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
   `waza`), the outside service of external faults, and a one-sentence fix hint

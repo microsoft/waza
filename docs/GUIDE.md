@@ -1326,8 +1326,8 @@ for the matrix, runnable command and evidence limitations.
 
 For native selected tool-event and workspace evidence, the explicit
 `waza assure preserved eval.yaml --references labels.json` command (API
-`assurance.VerifyPreserved`) emits report `1.2`; default report and dashboard
-readers do not admit it. Review counts only with `--review` and a matching
+`assurance.VerifyPreserved`) emits report `1.2`; default report readers do not
+admit it, and the dashboard reads it only after explicit 1.2 selection. Review counts only with `--review` and a matching
 `--accept-review-source`; invalid or operational reports exit 2. Native origin,
 artifact completeness, raw argument presence and actual grader agreement are
 required. File subsets cannot prove absence, unknown historical capture remains
