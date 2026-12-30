@@ -149,7 +149,7 @@ async function verifiedMarkers(github, budget, issues, kind, workflowPath, cap =
       throw error;
     }
     if (run?.path !== workflowPath || Number(run.id) !== marker.run_id) continue;
-    verified.push({ ...marker, issue_number: issue.number });
+    verified.push({ ...marker, issue_number: issue.number, state: issue.state });
     if (verified.length >= cap) break;
   }
   return verified;
@@ -204,10 +204,10 @@ async function publishIssue(github, { budget, enabled, title, body, labels, core
     return { created: false, markdown };
   }
   budget.consume('POST /repos/{owner}/{repo}/issues');
-  await github.rest.issues.create({ ...REPO, title, body, labels });
+  const response = await github.rest.issues.create({ ...REPO, title, body, labels });
   const markdown = `## Report published\n\n${sanitizeText(title, 300)}`;
   if (core?.summary?.addRaw) await core.summary.addRaw(markdown).write();
-  return { created: true, markdown };
+  return { created: true, number: response?.data?.number ?? null, markdown };
 }
 
 module.exports = {

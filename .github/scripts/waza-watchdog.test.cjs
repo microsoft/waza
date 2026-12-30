@@ -80,7 +80,10 @@ function fakeWatchdog(options = {}) {
     branches: options.branches ?? [],
     reports: options.reports ?? [],
     runsById: options.runsById ?? new Map(),
+    blockers: options.blockers ?? new Map(),
     created: [],
+    comments: [],
+    updates: [],
     requests: 0,
   };
   const github = {
@@ -119,6 +122,9 @@ function fakeWatchdog(options = {}) {
         const values = params.labels === 'automated-analysis' ? state.reports : [...state.issues];
         return { data: page === 1 ? values : [] };
       }
+      if (route.endsWith('/dependencies/blocked_by')) {
+        return { data: page === 1 ? (state.blockers.get(params.issue_number) ?? []) : [] };
+      }
       if (route.includes('/issues/') && route.endsWith('/events')) {
         return { data: page === 1 ? (state.events.get(params.issue_number) ?? []) : [] };
       }
@@ -152,6 +158,8 @@ function fakeWatchdog(options = {}) {
           state.created.push(input);
           return { data: { number: 999 } };
         },
+        createComment: async input => { state.comments.push(input); },
+        update: async input => { state.updates.push(input); },
       },
     },
   };
@@ -160,7 +168,8 @@ function fakeWatchdog(options = {}) {
 
 function issue(number, labels = [], extra = {}) {
   return { number, title: `Issue ${number}`, state: 'open', labels: labels.map(name => ({ name })),
-    user: { login: 'spboyer' }, created_at: iso(240), updated_at: iso(240), ...extra };
+    user: { login: 'spboyer' }, created_at: iso(240), updated_at: iso(240),
+    issue_dependencies_summary: { blocked_by: 0, total_blocked_by: 0 }, ...extra };
 }
 
 function pull(number, head, extra = {}) {
@@ -589,6 +598,105 @@ test('publish creates nothing when writes are unset, TRUE or 1, no new fingerpri
   else process.env.GH_AW_AGENT_OUTPUT = priorOutput;
   if (priorWrites === undefined) delete process.env.WAZA_WATCHDOG_WRITES;
   else process.env.WAZA_WATCHDOG_WRITES = priorWrites;
+});
+
+test('open native blockers mark an issue dependency-blocked; closed, absent or prose blockers still stall', async () => {
+  const stale = { updated_at: iso(8 * 24) };
+  const f = fakeWatchdog({
+    workflows: [],
+    issues: [
+      issue(1049, ['agent:blocked'], { ...stale, issue_dependencies_summary: { blocked_by: 2, total_blocked_by: 2 } }),
+      issue(1167, ['agent:needs-decision'], { ...stale, body: 'Blocked on #1231.' }),
+      issue(1300, ['agent:blocked', 'agent:needs-decision'], { ...stale, issue_dependencies_summary: { blocked_by: 0, total_blocked_by: 1 } }),
+      issue(1400, ['agent:blocked'], { ...stale, issue_dependencies_summary: undefined }),
+      issue(1500, ['agent:blocked'], { updated_at: iso(1), issue_dependencies_summary: { total_blocked_by: 3 } }),
+    ],
+    blockers: new Map([
+      [1049, [{ number: 1050, state: 'open' }, { number: 1051, state: 'closed' }]],
+      [1300, [{ number: 1301, state: 'closed' }]],
+      [1400, [{ number: 1401, state: 'open' }]],
+    ]),
+  });
+  const reads = [];
+  const original = f.github.request;
+  f.github.request = async (route, params) => {
+    if (route.endsWith('/dependencies/blocked_by')) reads.push(params.issue_number);
+    return original(route, params);
+  };
+  const digest = await buildWatchdogDigest(f.github, NOW);
+  assert.deepEqual(reads, [1049, 1300, 1400], 'one blocker read per stale issue with a nonzero or absent summary');
+  assert.deepEqual(digest.dependency_blocked, [{ issue: 1049, blocked_by: [1050] }, { issue: 1400, blocked_by: [1401] }]);
+  assert.deepEqual(digest.findings.filter(item => item.kind === 'decision-stalled').map(item => item.fingerprint.split(':#')[0]),
+    ['stale:agent:blocked', 'stale:agent:needs-decision', 'stale:agent:needs-decision']);
+  assert.deepEqual([...new Set(digest.findings.map(item => item.subject.split('/').pop()))], ['1300', '1167']);
+  const body = reportBody(digest, [], new Map(), { runId: 1 });
+  assert.match(body, /^Dependency-blocked \(open native blockers, not decision-stalled\): \[#1049\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1049\) \(1 open\), \[#1400\]\(https:\/\/github\.com\/microsoft\/waza\/issues\/1400\) \(1 open\)\.$/m);
+  assert(!/#1050|#1401/.test(body), 'blocker numbers stay in the digest, not as report cross-references');
+
+  for (const total of [-1, 1.5, '2']) {
+    const malformed = fakeWatchdog({ workflows: [], issues: [issue(1600, ['agent:blocked'],
+      { ...stale, issue_dependencies_summary: { total_blocked_by: total } })] });
+    await assert.rejects(buildWatchdogDigest(malformed.github, NOW), /Invalid dependency summary for issue #1600/, String(total));
+  }
+});
+
+test('a created report supersedes only open, verified prior reports, after creation', async () => {
+  const workflowPath = '.github/workflows/waza-watchdog.lock.yml';
+  const marker = (runId, fingerprints) => `<!-- waza-watchdog:v1 workflow=${workflowPath} run=${runId} snapshot=${
+    require('node:crypto').createHash('sha256').update(fingerprints.slice().sort().join('\n')).digest('hex')} fingerprints=${
+    Buffer.from(JSON.stringify(fingerprints)).toString('base64')} -->`;
+  const bot = { login: 'github-actions[bot]' };
+  const make = (reports = [
+    { number: 10, state: 'open', user: bot, body: marker(77, ['old:fp']), created_at: iso(30) },
+    { number: 11, state: 'closed', user: bot, body: marker(78, ['older:fp']), created_at: iso(60) },
+    { number: 12, state: 'open', user: { login: 'drive-by' }, body: marker(77, ['old:fp']), created_at: iso(20) },
+    { number: 13, state: 'open', user: bot, body: marker(79, ['old:fp']), created_at: iso(40) },
+  ]) => {
+    const f = fakeWatchdog({
+      runs: new Map([[1, [run(82)]]]),
+      jobs: new Map([[82, [job('agent'), job('detection'), job('apply_release_plan', 'failure')]]]),
+      reports,
+      runsById: new Map([[77, { id: 77, path: workflowPath }], [78, { id: 78, path: workflowPath }],
+        [79, { id: 79, path: '.github/workflows/other.lock.yml' }]]),
+    });
+    const order = [];
+    for (const name of ['create', 'createComment', 'update']) {
+      const write = f.github.rest.issues[name];
+      f.github.rest.issues[name] = async input => { order.push(`${name}:${input.issue_number ?? 'new'}`); return write(input); };
+    }
+    return { ...f, order };
+  };
+  const priorOutput = process.env.GH_AW_AGENT_OUTPUT;
+  const priorWrites = process.env.WAZA_WATCHDOG_WRITES;
+  setAgentOutput({ items: [{ type: 'publish_watchdog_report', annotations: '[]' }] });
+  try {
+    process.env.WAZA_WATCHDOG_WRITES = 'true';
+    const enabled = make();
+    assert.match(await publish(enabled.github, { runId: 905 }), /Superseded 1 prior report\(s\)\.$/);
+    assert.deepEqual(enabled.order, ['create:new', 'createComment:10', 'update:10']);
+    assert.deepEqual(enabled.state.comments, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, body: 'Superseded by #999.' }]);
+    assert.deepEqual(enabled.state.updates, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, state: 'closed', state_reason: 'not_planned' }]);
+
+    const failing = make();
+    failing.github.rest.issues.update = async () => { throw new Error('boom'); };
+    await assert.rejects(publish(failing.github, { runId: 906 }), /Created report #999, but superseding #10 failed: boom/);
+    assert.equal(failing.state.created.length, 1);
+
+    const current = (await buildWatchdogDigest(make().github, NOW)).findings.map(item => item.fingerprint);
+    const covered = make([{ number: 14, state: 'open', user: bot, body: marker(77, current), created_at: iso(1) }]);
+    await publish(covered.github, { runId: 907 });
+    assert.deepEqual(covered.order, [], 'no new report, so nothing is superseded');
+
+    process.env.WAZA_WATCHDOG_WRITES = 'TRUE';
+    const preview = make();
+    await publish(preview.github, { runId: 908 });
+    assert.deepEqual(preview.order, [], 'preview closes nothing');
+  } finally {
+    if (priorOutput === undefined) delete process.env.GH_AW_AGENT_OUTPUT;
+    else process.env.GH_AW_AGENT_OUTPUT = priorOutput;
+    if (priorWrites === undefined) delete process.env.WAZA_WATCHDOG_WRITES;
+    else process.env.WAZA_WATCHDOG_WRITES = priorWrites;
+  }
 });
 
 test('compiled watchdog lock keeps the agent read-only, custom publisher scoped, and digest before agent', () => {

@@ -309,9 +309,16 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 		require.Equal(t, false, frontmatter.Tools[key], key)
 	}
 	require.NotRegexp(t, "(?im)\\bgh\\s+api\\b|\\$\\(|`(?:bash|shell|sh)`|[<>][> ]*/tmp/gh-aw/agent/|```(?:bash|shell|sh)\\b", parts[2])
+	prompt := strings.Join(strings.Fields(parts[2]), " ")
+	require.Contains(t, prompt, "one `search_issues` call: query `repo:microsoft/waza is:issue \"gh-aw-workflow-id: go-fan\" in:body`")
+	require.Contains(t, prompt, "Never pass `fields` to `search_issues` or `search_pull_requests`")
+	require.Contains(t, prompt, "Never call `list_issues`")
+	require.Contains(t, prompt, "A filtered item is not a prior report")
+	require.Contains(t, prompt, "If the integrity policy filtered it, the evidence is unavailable: emit `noop`")
 
 	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")
 	require.NotContains(t, compiled, "--allow-tool shell(")
+	require.NotContains(t, compiled, "github(list_issues)")
 	require.NotContains(t, compiled, "Start CLI Proxy")
 	require.Contains(t, compiled, "--excluded-tools=bash --deny-tool=shell")
 	require.Contains(t, compiled, `DIFC_PROXY_POLICY: '{"allow-only":{"min-integrity":"approved","repos":"public"}}'`)
@@ -326,6 +333,41 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "node", "--test", "go-fan-evidence.test.cjs")
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
+}
+
+func TestTypistBudgetMatchesMaxTurns(t *testing.T) {
+	t.Parallel()
+
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "typist.md"))
+	require.NoError(t, err)
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "typist.lock.yml"))
+	require.NoError(t, err)
+	parts := strings.SplitN(strings.ReplaceAll(string(source), "\r\n", "\n"), "---\n", 3)
+	require.Len(t, parts, 3)
+	var frontmatter struct {
+		MaxTurns int `yaml:"max-turns"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(parts[1]), &frontmatter))
+	require.Positive(t, frontmatter.MaxTurns)
+
+	prompt := strings.Join(strings.Fields(parts[2]), " ")
+	turns := strconv.Itoa(frontmatter.MaxTurns)
+	require.Contains(t, prompt, "`max-turns: "+turns+"` caps this run at "+turns+" model invocations")
+	for _, rule := range []string{
+		"`python3`, `node`, `jq`, and `npm` are denied: never try or retry them",
+		"Batch independent reads into one invocation",
+		"at most three candidates and trace at most one in depth",
+		"Run the duplicate search once",
+		"emit exactly one terminal output",
+	} {
+		require.Contains(t, prompt, rule)
+	}
+
+	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")
+	require.Contains(t, compiled, "GH_AW_MAX_TURNS: "+turns+"\n")
+	for _, denied := range []string{"python3", "node", "jq", "npm"} {
+		require.NotContains(t, compiled, "--allow-tool shell("+denied)
+	}
 }
 
 func TestWorkflowContractAgainstActualCLIArtifacts(t *testing.T) {
