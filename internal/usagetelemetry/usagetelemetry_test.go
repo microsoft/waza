@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -360,37 +361,51 @@ func TestSlowCollectorIsCutOffAtDeadline(t *testing.T) {
 }
 
 func TestShutdownSpoolsInFlightAndQueuedBodies(t *testing.T) {
-	entered := make(chan []byte, 1)
-	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	type capturedRequest struct {
+		body []byte
+		err  error
+	}
+	entered := make(chan capturedRequest, 1)
+	release := make(chan struct{})
+	httpClient := &http.Client{Transport: telemetryTransport(func(r *http.Request) (*http.Response, error) {
 		body, err := io.ReadAll(r.Body)
-		if err == nil {
-			entered <- body
-		}
-		<-r.Context().Done()
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
+		entered <- capturedRequest{body: body, err: errors.Join(err, r.Body.Close())}
+		// Keep the body in flight even after finishShutdown cancels delivery.
+		<-release
+		return nil, r.Context().Err()
+	})}
+	t.Cleanup(OverrideActivationForTesting(ApprovedEndpoint, httpClient, true, false))
 	path := settingsPath(t)
 	startClient(t, nil, path)
+	c := current()
+	t.Cleanup(func() {
+		c.cancel()
+		close(release)
+		<-c.done
+	})
 	RecordFeature(FeatureDashboard)
-	var sent []byte
+	var sent capturedRequest
 	select {
 	case sent = <-entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("periodic request did not start")
 	}
+	require.NoError(t, sent.err)
+	require.NotEmpty(t, sent.body)
 	RecordFeature(FeatureHTTPAPI)
-	c := current()
 	c.mu.Lock()
+	inFlight := c.inFlight
 	pending := append([][]byte(nil), c.queue...)
 	c.mu.Unlock()
+	require.Equal(t, sent.body, inFlight)
 	require.Len(t, pending, 1)
+	require.NotEqual(t, sent.body, pending[0])
 	// Exercise the shutdown snapshot without assuming disk I/O fits the
 	// production deadline's final 100 ms under CI load.
 	c.finishShutdown(time.Now().Add(5 * time.Second))
 	spool := loadSpool(spoolPath(path))
 	require.Len(t, spool.Events, 2)
-	assert.Equal(t, sent, spool.Events[0].Body)
+	assert.Equal(t, sent.body, spool.Events[0].Body)
 	assert.Equal(t, pending[0], spool.Events[1].Body)
 	require.NoError(t, Disable(path))
 	assert.NoFileExists(t, spoolPath(path))
