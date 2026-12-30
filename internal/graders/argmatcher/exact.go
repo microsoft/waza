@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,9 @@ import (
 )
 
 const maxExactDigits = 4096
+
+// Preserve YAML spellings with a leading plus or no digits on one side of the decimal point.
+var exactDecimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?$`)
 
 // MatchExactNumber changes only equals and range. The caller must verify saved
 // argument provenance and use the original matcher declaration, not a legacy
@@ -99,7 +103,11 @@ func exactRat(text string) (*big.Rat, error) {
 	if len(text) > maxExactDigits {
 		return nil, fmt.Errorf("exact numeric operand exceeds supported length")
 	}
-	if _, exponent, ok := strings.Cut(strings.ToLower(text), "e"); ok {
+	parts := exactDecimal.FindStringSubmatch(text)
+	if parts == nil {
+		return nil, fmt.Errorf("unsupported exact numeric operand: expected decimal syntax")
+	}
+	if exponent := parts[1]; exponent != "" {
 		power, err := strconv.Atoi(exponent)
 		if err != nil || power > maxExactDigits || power < -maxExactDigits {
 			return nil, fmt.Errorf("exact numeric exponent exceeds supported bound")
