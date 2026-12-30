@@ -184,6 +184,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- OpenTelemetry trace queries using the previous payload and cache-read keys or `chat` turn filter must move to the replacements in the [trace query migration table](https://microsoft.github.io/waza/guides/otel/#migrate-existing-trace-queries) (#1744).
 - `waza run` sends its four taxonomy 1.1 input codes (`run_spec_not_found`,
   `run_spec_invalid`, `run_module_offline_unavailable`,
   `run_program_grader_untrusted`) as schema 1.3 events now that the collector
@@ -225,6 +226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800).
 - Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798).
 - The release planner skips and reports a release or priority change for an issue

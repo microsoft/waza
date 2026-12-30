@@ -235,7 +235,11 @@ func TestTokensMalformedProjectConfigIsCoded(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("paths:\n  unknown: x\n"), 0o644))
 	require.NoError(t, exec.Command("git", "init", "-q", dir).Run())
 	t.Chdir(dir)
-	for _, args := range [][]string{{"check"}, {"check", "alpha"}, {"profile"}, {"suggest"}, {"compare", "--strict"}} {
+	// The config error also wins over the lookup of a name that is no skill.
+	for _, args := range [][]string{
+		{"check"}, {"check", "alpha"}, {"profile"}, {"profile", "alpha"}, {"profile", "missing"},
+		{"suggest"}, {"suggest", "alpha"}, {"suggest", "missing"}, {"compare", "--strict"},
+	} {
 		err := runTokensForTest(t, nil, args...)
 		require.Error(t, err, args)
 		assert.Contains(t, err.Error(), `.waza.yaml line 2: unknown key "unknown"`)

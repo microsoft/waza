@@ -2099,6 +2099,35 @@ test('a fully completed release stays ready without approving a reopened issue o
   }
 });
 
+test('a release becomes ready after one sweep records mixed departures from its last open scope', async () => {
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const run = context('schedule', {});
+  const [moved, ...completed] = [1253, 1281, 1282].map(number =>
+    issue(number, [...readyTags, 'release:v0.42.6', 'agent:ready'], { milestone }));
+  const issues = [moved, ...completed];
+  const f = fake({ milestones: [milestone], repoLabels: plannerLabels(), issues });
+  const sweep = keep => planRelease(f.github, run,
+    fullPlan([], { keep, releases: [{ version: milestone.title, summary: 'Patch.' }] }), true);
+  const originalScope = issues.map(item => item.number);
+  await sweep(originalScope);
+  await sweep(originalScope);
+  const tracker = f.issues.find(item => item.title === 'Release v0.42.6');
+  const ready = () => tracker.labels.some(label => label.name === 'release:ready');
+  assert.equal(ready(), true);
+  assert.match(tracker.body, /^<!-- waza-release-scope:1253,1281,1282 -->$/m);
+
+  moved.milestone = null;
+  for (const member of completed) Object.assign(member, { state: 'closed', state_reason: 'completed' });
+  await sweep([moved.number]);
+  assert.equal(ready(), false);
+  assert.match(tracker.body, /^<!-- waza-release-scope: -->$/m);
+  assert.match(tracker.body, /^<!-- waza-release-completed:1281,1282 -->$/m);
+
+  await sweep([moved.number]);
+  assert.equal(ready(), true);
+  assert.match(tracker.body, /^<!-- waza-release-scope: -->$/m);
+});
+
 test('ready proposals are sized, and work over 400 lines is planned as one recorded stack', async () => {
   const run = context('schedule', {});
   const releases = [{ version: 'v0.42.7', summary: 'Patch.' }];
