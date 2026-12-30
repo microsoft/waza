@@ -241,6 +241,7 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 		op.report(StageInitialize, shutdownCode(admitted, err, CodeStart), "")
 		return errors.Join(err, op.err())
 	}
+	stopped := false
 	switch {
 	case e.provider.err != nil:
 		op.report(StageInitialize, CodeProvider, "")
@@ -256,6 +257,7 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 			if err != nil || auth == nil || !auth.IsAuthenticated {
 				op.report(StageInitialize, CodeAuth, "")
 				if e.ownsClient {
+					stopped = true
 					if err := e.client.Stop(); err != nil {
 						op.report(StageClientStop, CodeCleanup, "")
 					}
@@ -263,8 +265,28 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 			}
 		}
 	}
+	return e.cacheInitialize(op, admitted, initializeCanceled(caller, admitted, ctx), startErr != nil, stopped)
+}
+
+// cacheInitialize rechecks cancellation immediately before caching, because a
+// caller or shutdown can cancel while an authentication failure stops the
+// client. A canceled failure is not cached unless the client was stopped and
+// cannot be retried; the canceled caller still receives its cancellation.
+func (e *CopilotEngine) cacheInitialize(op *diagnosticOperation, admitted context.Context, canceled error, startFailed, stopped bool) error {
+	s := e.diagnostics
+	if canceled != nil && e.provider.err == nil && op.err() != nil && !stopped {
+		code := CodeAuth
+		if startFailed {
+			code = CodeStart
+		}
+		op.report(StageInitialize, shutdownCode(admitted, canceled, code), "")
+		return errors.Join(canceled, op.err())
+	}
 	s.initErr = op.err()
 	s.initComplete.Store(true)
+	if canceled != nil && s.initErr != nil {
+		return errors.Join(canceled, s.initErr)
+	}
 	return s.initErr
 }
 

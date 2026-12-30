@@ -446,6 +446,21 @@ func TestCopilotEngineDiagnosticInitializeDoesNotCacheCanceledResults(t *testing
 		require.NoError(t, engine.Initialize(context.Background()), "a canceled caller must not cache an authentication failure")
 		require.EqualValues(t, 2, client.authCalls.Load())
 	})
+	t.Run("caller canceled while authentication failure stops the client", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := &startupBarrierClient{start: func(context.Context) error { return nil }, authError: errors.New("not logged in")}
+		client.stop = func() error { cancel(); return nil }
+		engine := startupTestEngine(t, client, true)
+		t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+		err := engine.Initialize(ctx)
+		require.ErrorIs(t, err, context.Canceled, "cancellation during auth-failure cleanup must reach its caller")
+		require.ErrorContains(t, err, string(CodeAuth))
+		err = engine.Initialize(context.Background())
+		require.ErrorContains(t, err, string(CodeAuth), "the stopped client's authentication failure stays cached")
+		require.NotErrorIs(t, err, context.Canceled)
+		require.EqualValues(t, 1, client.authCalls.Load())
+	})
 }
 
 func TestCopilotEngineStartupSameEngineCanceledWaiterDoesNotPoisonInitialization(t *testing.T) {
