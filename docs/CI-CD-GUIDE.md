@@ -1166,13 +1166,15 @@ attaching them to different evidence.
 
 Both agents are read-only. A separate code-rendered safe job recomputes the
 digest, verifies prior markers against the originating workflow run and makes
-one `issues.create` call. After the watchdog creates a report, it closes each
-older open watchdog report admitted by that verified-marker scan with a
-`Superseded by #N.` comment and the `not_planned` reason; previews and runs that
-create nothing close nothing, and a failed close fails the job after naming the
-new report. `WAZA_WATCHDOG_WRITES` and `WAZA_CI_COACH_WRITES` must each be
-exactly `true` to write; leave both unset during cutover review. Reports never
-label, rerun or merge anything, and the coach never closes one.
+one `issues.create` call. With writes enabled, the watchdog leaves only its
+newest open verified report open: after creating a report, and on runs that
+create none, it closes each older open report admitted by that verified-marker
+scan with a `Superseded by #N.` comment and the `not_planned` reason, so a later
+run repairs a partially failed close. Previews close nothing, and a failed close
+fails the job after naming the current report. `WAZA_WATCHDOG_WRITES` and
+`WAZA_CI_COACH_WRITES` must each be exactly `true` to write; leave both unset
+during cutover review. Reports never label, rerun or merge anything, and the
+coach never closes one.
 Watchdog fingerprints deduplicate within the verified 90-day memory, while the
 coach emits at most one report per ISO week. Release observation is limited to
 a `release:ready` tracker that has not produced a GitHub release; hosted release

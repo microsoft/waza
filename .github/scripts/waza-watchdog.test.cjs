@@ -640,7 +640,7 @@ test('open native blockers mark an issue dependency-blocked; closed, absent or p
   }
 });
 
-test('a created report supersedes only open, verified prior reports, after creation', async () => {
+test('the newest report stays current: creation or a later run supersedes only older open verified reports', async () => {
   const workflowPath = '.github/workflows/waza-watchdog.lock.yml';
   const marker = (runId, fingerprints) => `<!-- waza-watchdog:v1 workflow=${workflowPath} run=${runId} snapshot=${
     require('node:crypto').createHash('sha256').update(fingerprints.slice().sort().join('\n')).digest('hex')} fingerprints=${
@@ -672,20 +672,28 @@ test('a created report supersedes only open, verified prior reports, after creat
   try {
     process.env.WAZA_WATCHDOG_WRITES = 'true';
     const enabled = make();
-    assert.match(await publish(enabled.github, { runId: 905 }), /Superseded 1 prior report\(s\)\.$/);
+    assert.match(await publish(enabled.github, { runId: 905 }), /Superseded 1 prior report\(s\) with #999\.$/);
     assert.deepEqual(enabled.order, ['create:new', 'createComment:10', 'update:10']);
     assert.deepEqual(enabled.state.comments, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, body: 'Superseded by #999.' }]);
     assert.deepEqual(enabled.state.updates, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, state: 'closed', state_reason: 'not_planned' }]);
 
     const failing = make();
     failing.github.rest.issues.update = async () => { throw new Error('boom'); };
-    await assert.rejects(publish(failing.github, { runId: 906 }), /Created report #999, but superseding #10 failed: boom/);
+    await assert.rejects(publish(failing.github, { runId: 906 }), /Report #999 is current, but superseding #10 failed: boom/);
     assert.equal(failing.state.created.length, 1);
 
     const current = (await buildWatchdogDigest(make().github, NOW)).findings.map(item => item.fingerprint);
     const covered = make([{ number: 14, state: 'open', user: bot, body: marker(77, current), created_at: iso(1) }]);
     await publish(covered.github, { runId: 907 });
-    assert.deepEqual(covered.order, [], 'no new report, so nothing is superseded');
+    assert.deepEqual(covered.order, [], 'no new report and no older open report, so nothing is written');
+
+    const rerun = make([
+      { number: 14, state: 'open', user: bot, body: marker(77, current), created_at: iso(1) },
+      { number: 10, state: 'open', user: bot, body: marker(78, ['old:fp']), created_at: iso(30) },
+    ]);
+    assert.match(await publish(rerun.github, { runId: 909 }), /Superseded 1 prior report\(s\) with #14\.$/);
+    assert.deepEqual(rerun.order, ['createComment:10', 'update:10'], 'a run that creates nothing repairs a partial supersede');
+    assert.equal(rerun.state.comments[0].body, 'Superseded by #14.');
 
     process.env.WAZA_WATCHDOG_WRITES = 'TRUE';
     const preview = make();

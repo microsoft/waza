@@ -628,24 +628,26 @@ async function publish(github, context, annotationsJson = process.env.GH_AW_AGEN
   const digest = await buildWatchdogDigest(github, now, budget, known);
   const annotations = parseAnnotations(digest);
   const active = digest.findings;
+  const enabled = writesEnabled(WRITE_VAR);
+  // Without a new report the newest open verified report stays current, so a rerun repairs a partial supersede.
+  const keepNewest = (markers, message) => supersede(github, budget, enabled, markers,
+    markers.find(marker => marker.state === 'open')?.issue_number, message);
   if (previous.some(marker => marker.snapshot === digest.snapshot_sha256)) {
-    return `Machine watchdog snapshot ${digest.snapshot_sha256} was already reported.`;
+    return keepNewest(previous, `Machine watchdog snapshot ${digest.snapshot_sha256} was already reported.`);
   }
   let findings = active.map(item => ({ ...item, new: !known.has(item.fingerprint) }));
-  if (!findings.some(item => item.new)) return 'No new machine-watchdog fingerprints; no report created.';
+  if (!findings.some(item => item.new)) return keepNewest(previous, 'No new machine-watchdog fingerprints; no report created.');
   const body = reportBody(digest, findings, annotations, context);
   const finalMarkers = await priorReports(github, budget, 'watchdog', WORKFLOW_PATH, new Date(digest.snapshot));
   const finalKnown = new Set(finalMarkers.flatMap(marker => marker.fingerprints ?? []));
   if (finalMarkers.some(marker => marker.snapshot === digest.snapshot_sha256) ||
       !findings.some(item => !finalKnown.has(item.fingerprint))) {
-    return 'A concurrent machine-watchdog report covered this snapshot or its new fingerprints.';
+    return keepNewest(finalMarkers, 'A concurrent machine-watchdog report covered this snapshot or its new fingerprints.');
   }
   findings = active.map(item => ({ ...item, new: !finalKnown.has(item.fingerprint) }));
-  const enabled = writesEnabled(WRITE_VAR);
-  // Only reports admitted by the verified-marker scan are superseded; annotations never name an issue to close.
-  const superseded = enabled ? finalMarkers.filter(marker => marker.state === 'open') : [];
-  if (budget.used + 1 + 2 * superseded.length > budget.limit) {
-    throw new Error(`Request budget cannot cover the report and superseding ${superseded.length} prior report(s).`);
+  const open = finalMarkers.filter(marker => marker.state === 'open').length;
+  if (enabled && budget.used + 1 + 2 * open > budget.limit) {
+    throw new Error(`Request budget cannot cover the report and superseding ${open} prior report(s).`);
   }
   const result = await publishIssue(github, {
     budget,
@@ -656,23 +658,30 @@ async function publish(github, context, annotationsJson = process.env.GH_AW_AGEN
     core,
     reason: `${findings.filter(item => item.new).length} new automation-health fingerprint(s) observed; cutover variable ${WRITE_VAR} is not exactly true.`,
   });
-  if (!result.created || !superseded.length) return result.markdown;
-  if (!Number.isSafeInteger(result.number)) throw new Error('Created report number is unavailable; prior reports were not superseded.');
-  await supersede(github, budget, superseded.map(marker => marker.issue_number), result.number);
-  return `${result.markdown}\n\nSuperseded ${superseded.length} prior report(s).`;
+  if (!result.created) return result.markdown;
+  return supersede(github, budget, enabled, finalMarkers, result.number, result.markdown);
 }
 
-async function supersede(github, budget, numbers, replacement) {
-  for (const issueNumber of numbers) {
+// Closes every open verified report except `current`. Only reports admitted by the verified-marker scan are
+// closed; annotations never name an issue. Previews write nothing.
+async function supersede(github, budget, enabled, markers, current, message) {
+  const stale = enabled ? markers.filter(marker => marker.state === 'open' && marker.issue_number !== current) : [];
+  if (!stale.length) return message;
+  if (!Number.isSafeInteger(current)) throw new Error('Current report number is unavailable; prior reports were not superseded.');
+  if (budget.used + 2 * stale.length > budget.limit) {
+    throw new Error(`Request budget cannot cover superseding ${stale.length} prior report(s).`);
+  }
+  for (const { issue_number: issueNumber } of stale) {
     try {
       budget.consume('POST /repos/{owner}/{repo}/issues/{issue_number}/comments');
-      await github.rest.issues.createComment({ ...REPO, issue_number: issueNumber, body: `Superseded by #${replacement}.` });
+      await github.rest.issues.createComment({ ...REPO, issue_number: issueNumber, body: `Superseded by #${current}.` });
       budget.consume('PATCH /repos/{owner}/{repo}/issues/{issue_number}');
       await github.rest.issues.update({ ...REPO, issue_number: issueNumber, state: 'closed', state_reason: 'not_planned' });
     } catch (error) {
-      throw new Error(`Created report #${replacement}, but superseding #${issueNumber} failed: ${error.message}`, { cause: error });
+      throw new Error(`Report #${current} is current, but superseding #${issueNumber} failed: ${error.message}`, { cause: error });
     }
   }
+  return `${message}\n\nSuperseded ${stale.length} prior report(s) with #${current}.`;
 }
 
 module.exports = {
