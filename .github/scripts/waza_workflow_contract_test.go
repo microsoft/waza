@@ -362,7 +362,7 @@ func TestTypistBudgetMatchesMaxTurns(t *testing.T) {
 		"`python3`, `node`, `jq`, and `npm` are denied: never try or retry them",
 		"Batch independent reads into one invocation",
 		"at most three candidates and trace at most one in depth",
-		"Run the duplicate search once",
+		"Do not search issue or PR history yourself",
 		"emit exactly one terminal output",
 	} {
 		require.Contains(t, prompt, rule)
@@ -373,6 +373,57 @@ func TestTypistBudgetMatchesMaxTurns(t *testing.T) {
 	for _, denied := range []string{"python3", "node", "jq", "npm"} {
 		require.NotContains(t, compiled, "--allow-tool shell("+denied)
 	}
+}
+
+func TestTypistTrustedPublication(t *testing.T) {
+	t.Parallel()
+
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "typist.lock.yml"))
+	require.NoError(t, err)
+	var workflow struct {
+		Jobs map[string]struct {
+			Permissions map[string]string `yaml:"permissions"`
+			Timeout     int               `yaml:"timeout-minutes"`
+			Steps       []struct {
+				ID   string         `yaml:"id"`
+				If   string         `yaml:"if"`
+				With map[string]any `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	require.NoError(t, yaml.Unmarshal(lock, &workflow))
+	const writer = "safe_outputs"
+	require.Contains(t, workflow.Jobs, writer)
+	require.Positive(t, workflow.Jobs[writer].Timeout)
+	require.Equal(t, map[string]string{"contents": "read", "issues": "write", "pull-requests": "read"}, workflow.Jobs[writer].Permissions)
+	for name, job := range workflow.Jobs {
+		if name != writer {
+			require.NotEqual(t, "write", job.Permissions["issues"], name)
+		}
+	}
+	require.NotContains(t, string(lock), `"create_issue"`)
+	require.NotContains(t, string(lock), "create_report_incomplete_issue")
+	require.NotContains(t, string(lock), "--allow-tool github")
+	require.NotContains(t, string(lock), "Start CLI Proxy")
+	require.Contains(t, string(lock), `GH_AW_SKIP_QUERY: "is:issue is:open \"gh-aw-workflow-id: typist\" in:body"`)
+
+	steps := workflow.Jobs[writer].Steps
+	foundPublisher := false
+	for _, step := range steps {
+		if step.ID != "publish_typist_finding" {
+			continue
+		}
+		foundPublisher = true
+		require.Contains(t, step.If, "github.repository == 'microsoft/waza' && github.ref == 'refs/heads/main'")
+		require.Contains(t, step.If, "needs.agent.result == 'success' && needs.detection.outputs.detection_success == 'true'")
+		require.Equal(t, 0, step.With["retries"])
+		require.Contains(t, step.With["script"], "typist-publisher.cjs")
+	}
+	require.True(t, foundPublisher)
+
+	cmd := exec.CommandContext(t.Context(), "node", "--test", "typist-publisher.test.cjs")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
 }
 
 func TestWorkflowContractAgainstActualCLIArtifacts(t *testing.T) {

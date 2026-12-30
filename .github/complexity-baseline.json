@@ -974,7 +974,7 @@
     {
       "file": "cmd/waza/tokens/compare.go",
       "function": "runCompare",
-      "complexity": 31
+      "complexity": 29
     },
     {
       "file": "cmd/waza/tokens/count.go",

@@ -1171,6 +1171,15 @@ Compile changes to the Markdown sources with
 `gh aw compile waza-triage waza-planner --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
+### Typist issue publication
+
+Typist proposes at most one TypeScript finding and does not search GitHub
+history itself. After threat detection, the publisher checks both issue and
+pull request history (open and closed) for the finding's surface and
+fingerprint. A matching or incomplete search leaves the run with no issue
+and a warning. Only complete empty results permit a write. The search uses
+GitHub's index, so it cannot detect unindexed or differently worded duplicates.
+
 ### Machine watchdog and CI coach
 
 The report-only **Waza Machine Watchdog** and **Waza CI Coach** workflows add
