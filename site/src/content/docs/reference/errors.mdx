@@ -13,7 +13,7 @@ says whose problem the failure is and what to do next. Exit codes are unchanged.
 | `user` | A file, flag, argument, environment variable or config value you control. | `waza: setup problem (<code>), not a waza bug. <hint>` |
 | `external` | An outside service, such as authentication, network, the model provider or rate limits. | `waza: <service> failure (<code>), not a waza bug. <hint>` |
 | `waza` | A defect in waza. | `waza: this looks like a waza bug (<code>). <hint> Report it at https://github.com/microsoft/waza/issues/new` |
-| command line | An unknown command, flag, flag value, argument or help topic, found before the command runs. It counts as `user`. | `waza: command-line problem, not a waza bug. Check the command, its arguments and its flags with waza help <command>.` |
+| command line (uncoded) | A usage error found before the command runs that has no specific code. It counts as `user`. | `waza: command-line problem, not a waza bug. Check the command, its arguments and its flags with waza help <command>.` |
 | unclassified | waza has no code for this failure yet. It counts as `waza`. | `waza: this error is not classified yet, so it counts as a possible waza bug. If the error message does not point to your input or setup, report it at https://github.com/microsoft/waza/issues/new` |
 
 No fault line is printed for a completed negative verdict (failed tests, a
@@ -21,8 +21,9 @@ No fault line is printed for a completed negative verdict (failed tests, a
 files over their token limits, or a `waza replay` divergence), for a
 cancellation or deadline, or for the
 `waza runner` protocol commands, whose stderr is part of the runner contract.
-Hints are fixed sentences and never repeat paths, secrets or values from your
-command.
+Hints never repeat paths, secrets or values from your command. For coded usage
+errors, they point to the resolved command's `--help` and may suggest a
+registered command or flag.
 
 ## JSON errors
 
@@ -35,7 +36,7 @@ object on stderr, described by
 ```
 
 `error_code` is `null` for an unclassified failure, which reports `fault` as
-`waza`, and for a command-line problem, which reports `fault` as `user`.
+`waza`, and for an uncoded command-line problem, which reports `fault` as `user`.
 `fault` and `hint` are `null` only for a verdict, cancellation or
 deadline. `service` is present only for an `external` fault. A command that
 already reported its own result and exits with only a status, such as
@@ -52,6 +53,12 @@ repository, and are never sent as telemetry fields.
 | Code | Fault | Hint |
 |---|---|---|
 | `aggregate_invalid_input` | user | Check the aggregate inputs against the manifest-aggregate-1.0 schema. |
+| `cli_unknown_command` | user | Check the command name; run `waza --help` to list the available commands. |
+| `cli_unknown_flag` | user | Check the flag spelling; run the command with --help to list its flags. |
+| `cli_invalid_flag_value` | user | Give the flag a valid value; run the command with --help to see what it accepts. |
+| `cli_invalid_arguments` | user | Check the arguments; run the command with --help to see its usage. |
+| `cli_missing_required_flag` | user | Add the required flag; run the command with --help to see which flags are required. |
+| `cli_invalid_flag_combination` | user | Fix the flag combination; run the command with --help to see which flags go together. |
 | `copilot_auth_failed` | external (GitHub Copilot) | Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access. |
 | `copilot_provider_failed` | user | Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings. |
 | `copilot_session_create_failed` | external (GitHub Copilot) | Retry later, and check the GitHub Copilot service status and your rate limits. |
@@ -81,6 +88,8 @@ repository, and are never sent as telemetry fields.
 | `run_output_write_failed` | user | Make the output directory writable and rerun. |
 | `run_skill_not_found` | user | Check the skill name, or pass the path to its eval spec. |
 | `run_cwd_unavailable` | user | Run waza from an existing directory you can read. |
+| `assure_calibrate_output_unsupported` | user | Omit --output and read the calibration report from stdout, because this platform cannot replace the file atomically. |
+| `compare_policy_with_result_files` | user | Remove the positional result files, because --release-policy, --collection-dir and assessment flags read their paired collection instead. |
 | `new_eval_invalid_options` | user | Choose a valid eval name and template; `--template` needs `--scenario`. |
 | `new_eval_output_exists` | user | Pick an unused eval name, or move the existing eval directory first. |
 | `new_eval_output_write_failed` | user | Check that the output directory exists and is writable. |
@@ -170,13 +179,10 @@ repository, and are never sent as telemetry fields.
 The six `run_*` codes from `run_copilot_auth_failed` to `run_setup_hook_failed`
 classify `waza run` failures after the spec loads. The CLI prints their fault
 line and sends them as schema 1.4 telemetry. The thirteen codes after them come
-from taxonomy 1.3. The CLI prints the fault line for `run_copilot_send_failed`,
-`run_copilot_resume_failed`, `run_duplicate_model`, `run_invalid_options`,
-`run_discovery_empty`, `run_discovery_incomplete`, `run_workspace_no_eval`,
-`run_output_write_failed`, `run_skill_not_found` and `run_cwd_unavailable`
-now; `run_copilot_first_event_timeout`, `run_task_timed_out` and
-`run_tool_policy_denied` follow when `waza run` classifies those execution
-failures. A model the account or provider does not offer stays unclassified. Taxonomy 1.3 codes are sent as schema 1.5
+from taxonomy 1.3, and the CLI prints the fault line for each of them. A task
+that exceeds its own timeout is `run_task_timed_out`; cancelling the run is
+never classified. A model the account or provider does not offer stays
+unclassified, as does a failure that mixes two of these causes. Taxonomy 1.3 codes are sent as schema 1.5
 telemetry once that collector is live. The five `new_eval_*` codes classify
 `waza new eval` failures: an invalid name or template, a missing skill or
 invalid SKILL.md frontmatter, an existing eval file, and a scaffold file that
@@ -194,7 +200,20 @@ The nine
 policy or engine, a missing or invalid `--spec`, a skill that cannot be found,
 an artifacts or output location that cannot be written, and Copilot provider,
 start, authentication and session-create failures during the run. An unsafe
-verdict is not an error and prints no line. Other taxonomy 1.3 codes are
+verdict is not an error and prints no line.
+
+The six `cli_*` codes classify command-line failures found before any command
+runs: an unknown command, subcommand or help topic, an unknown or malformed
+flag, a missing or invalid flag value, wrong arguments, a missing required flag,
+and flags that cannot be combined. Their hint names the failing command's own
+`--help`, such as `waza run --help`, and adds a "Did you mean" suggestion when
+exactly one command or flag is close. Neither the hint nor telemetry repeats
+the value you typed. `assure_calibrate_output_unsupported` reports
+`waza assure calibrate --output` on a platform without atomic file replacement,
+and `compare_policy_with_result_files` reports `waza compare` given result files
+together with `--release-policy`, `--collection-dir` or assessment flags. Both
+keep their exit status. The `waza runner` protocol commands keep their own
+error contract and report none of these codes. Other taxonomy 1.3 codes are
 listed here once the CLI reports them.
 
 The seven project configuration codes report `.waza.yaml` load failures as

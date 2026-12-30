@@ -1,3 +1,9 @@
+import Ajv2020 from "ajv/dist/2020";
+import attemptSchema from "../../../schemas/execution-attempt-1.0.schema.json";
+import manifestSchema from "../../../schemas/artifact-manifest-1.0.schema.json";
+import terminalSchema from "../../../schemas/runner-terminal-1.0.schema.json";
+import translationSchema from "../../../schemas/adapter-translation-1.0.schema.json";
+import { lazyValidator } from "../lib/lazyValidator";
 import { parseStrictJSON } from "../lib/strictJson";
 import { isPublishedSubmissionResult, parseCheckpointOperationResult } from "./checkpointResults";
 import { isPublishedLineage } from "./lineage";
@@ -20,6 +26,11 @@ export interface AdapterTranslation {
   summary?: {
     run_key?: string;
     selection?: { shard: string; task: string; trial: number; attempt: number };
+    versions?: string[];
+    required_capabilities?: string[];
+    optional_capabilities?: string[];
+    timeout_ms?: number;
+    allow_paid_execution?: boolean;
     request_sha256?: string;
     policy?: string;
     parent?: { execution_id: string; relationship: string };
@@ -30,6 +41,13 @@ export interface AdapterTranslation {
   call?: AdapterCall;
   diagnostics: { code: string; message: string }[];
 }
+
+// Ajv compiles the whole attempt schema for its $defs, so its own references must be registered too.
+const validateTranslation = lazyValidator(() => new Ajv2020({ strict: false })
+  .addSchema(terminalSchema)
+  .addSchema(manifestSchema)
+  .addSchema(attemptSchema)
+  .compile<AdapterTranslation>(translationSchema));
 
 export type AdapterStatus = "terminal" | "rejected" | "operation_error" | "observed" | "contract_error";
 
@@ -73,13 +91,18 @@ export async function translateDescriptor(text: string, signal?: AbortSignal): P
     method: "POST", headers: { "Content-Type": "application/json" }, body: text, signal,
   });
   const body = await response.text();
-  let value: AdapterTranslation;
+  let value: unknown;
   try {
-    value = parseStrictJSON(body) as AdapterTranslation;
+    value = parseStrictJSON(body);
   } catch {
     throw new AdapterError(`Translation route returned HTTP ${response.status} without a translation document.`);
   }
-  if (value?.kind !== "waza.adapter-translation") throw new AdapterError("Translation route returned an unexpected document.");
+  if ((value as { kind?: unknown } | null)?.kind !== "waza.adapter-translation") {
+    throw new AdapterError("Translation route returned an unexpected document.");
+  }
+  if (!validateTranslation(value)) {
+    throw new AdapterError("Translation route returned a document that violates waza.adapter-translation 1.0.");
+  }
   return value;
 }
 

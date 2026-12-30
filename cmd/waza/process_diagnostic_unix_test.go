@@ -143,7 +143,7 @@ func TestProcessDiagnosticsRealProcess(t *testing.T) {
 				switch control {
 				case "ordinary-error":
 					args, code = []string{"--stderr-exit-control"}, 2
-					wantDiagnostic = "unknown flag: --stderr-exit-control\n" + failureLine(failureContext{commandLine: true}) + "\n"
+					wantDiagnostic = "unknown flag: --stderr-exit-control\nwaza: setup problem (cli_unknown_flag), not a waza bug. Check the flag spelling; run `waza --help` to list its flags.\n"
 				case "cancel-term", "cancel-int":
 					code = 3
 					wantDiagnostic = "runner run: " + string(runnerterminal.Canceled) + "\n"

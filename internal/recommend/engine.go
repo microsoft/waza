@@ -152,7 +152,8 @@ func (e *Engine) extractMetrics(results []ModelInput) map[int]rawMetrics {
 	return metrics
 }
 
-// normalizeMetrics scales each metric to a 0–10 range using min-max normalization.
+// normalizeMetrics scales each metric to a 0–10 range using min-max normalization
+// (speed also has a minimum spread, see normalizeSpeed).
 // When all values are equal, all models receive 5.0 for that metric.
 // Keyed by array index to handle duplicate ModelIDs correctly.
 func (e *Engine) normalizeMetrics(metrics map[int]rawMetrics) map[int]normalizedMetrics {
@@ -170,7 +171,7 @@ func (e *Engine) normalizeMetrics(metrics map[int]rawMetrics) map[int]normalized
 			aggScore:    normalizeHigherBetter(m.aggScore, aggScores),
 			passRate:    normalizeHigherBetter(m.passRate, passRates),
 			consistency: normalizeLowerBetter(m.stdDev, stdDevs),
-			speed:       normalizeLowerBetter(float64(m.durationMs), durations),
+			speed:       normalizeSpeed(float64(m.durationMs), durations),
 		}
 	}
 	return result
@@ -192,6 +193,21 @@ func normalizeLowerBetter(value float64, all []float64) float64 {
 		return 5.0
 	}
 	return ((maxVal - value) / (maxVal - minVal)) * 10
+}
+
+// minSpeedSpreadMs and minSpeedSpreadRatio (of the slowest run) set how far apart
+// durations must be to use the full 0–10 speed range.
+const (
+	minSpeedSpreadMs    = 1000
+	minSpeedSpreadRatio = 0.10
+)
+
+// normalizeSpeed is normalizeLowerBetter for durations, except that a spread below
+// the minimum is centered on 5.0, so timing jitter does not decide a winner.
+func normalizeSpeed(value float64, all []float64) float64 {
+	fastest, slowest := minMax(all)
+	spread := max(slowest-fastest, minSpeedSpreadMs, slowest*minSpeedSpreadRatio)
+	return 5 + ((fastest+slowest)/2-value)/spread*10
 }
 
 func minMax(values []float64) (float64, float64) {

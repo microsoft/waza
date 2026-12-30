@@ -7,9 +7,22 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCLIDispatchDynamicCompletion(t *testing.T) {
+	isolateUsageTelemetry(t)
+	t.Setenv("WAZA_NO_UPDATE_CHECK", "1")
+	for _, name := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		result := invokeCLI(t, name, "regi")
+		require.Equal(t, ExitSuccess, result.code, result.stderr)
+		require.Contains(t, result.stdout, "registry")
+		require.Regexp(t, `(?m)^:\d+$`, result.stdout)
+	}
+}
 
 func TestCLIDispatchUnknownSubcommandsAndHelpTopics(t *testing.T) {
 	isolateUsageTelemetry(t)
@@ -49,6 +62,7 @@ func TestCLIDispatchUnknownLeadingFlag(t *testing.T) {
 	} {
 		_, entered, err := execute(io.Discard, args)
 		require.False(t, entered)
+		require.Equal(t, usagetelemetry.ErrorCLIUnknownFlag, commandErrorCode("", err, entered))
 		var unknown *pflag.NotExistError
 		require.True(t, errors.As(err, &unknown), "%v: %v", args, err)
 		require.Contains(t, args[0], unknown.GetSpecifiedName())

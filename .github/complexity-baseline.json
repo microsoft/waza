@@ -744,7 +744,7 @@
     {
       "file": "cmd/waza/cmd_runner_checkpoint_process_linux_test.go",
       "function": "killCheckpointProcessAtBoundary",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "cmd/waza/cmd_runner_console_readiness_test.go",

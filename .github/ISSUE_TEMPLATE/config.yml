@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://aka.ms/SECURITY.md
+    about: Do not report vulnerabilities in public issues; follow Microsoft's security reporting guidance.
+  - name: Contribution rules
+    url: https://github.com/microsoft/waza/blob/main/CONTRIBUTING.md
+    about: How outside contributions are accepted, linked and checked.

@@ -125,6 +125,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
   rejection where some skills have an eval as `run_discovery_incomplete`. A
   model the account or provider does not offer stays unclassified (#1636).
+- `waza run` classifies a Copilot turn that never starts within the
+  first-event timeout as `run_copilot_first_event_timeout`, a task that
+  exceeds its own timeout as `run_task_timed_out`, and a task that fails only
+  because its agent's `tools:` policy denied a call as `run_tool_policy_denied`
+  (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -220,6 +225,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- The release planner skips and reports a release or priority change for an issue
+  whose text was withheld from its agent, even if the agent marks it verified (#1794).
+- `waza preflight` shows `Executor: unavailable` instead of a blank executor
+  line in human output. JSON reports and exit codes are unchanged (#1471).
+- The Lab's **External adapter dispatch** panel checks each translation reply
+  against its published schema and shows an error for an invalid one, instead of
+  replacing the Lab with a load failure. Translating again also clears the
+  previous call ([#1790](https://github.com/microsoft/waza/issues/1790)).
 - Usage telemetry events undelivered at exit are kept in a small private spool
   and replayed unchanged by the next run that may collect (at most 32 events
   and seven days). `waza telemetry disable` and `reset-id` delete it (#1716).
@@ -275,6 +288,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
   error rather than blaming the command's operand (#1649, #1650, #1651).
+- `waza run --recommend` no longer picks a winner on timing jitter: duration
+  differences under 1 second or 10% of the slowest run move the Speed score only
+  part of the way from 5.0 ([#1472](https://github.com/microsoft/waza/issues/1472)).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - The azd extension's pinned Extensions Kit install, version check, build and
@@ -288,6 +304,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier attempt created at the same commit while no extension release
   exists, instead of failing on the existing tag
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- An eval that omits `config.trials_per_task` or `config.timeout_seconds` now
+  fails with an error saying the field is required, and the eval YAML guide and
+  schema reference no longer list defaults for them (#1471).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write
