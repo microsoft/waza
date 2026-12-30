@@ -55,7 +55,9 @@ func (e *CopilotEngine) signalRequestsDrained() {
 	}
 }
 
-func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client CopilotClient, id string, disconnect func() error) {
+// deferEphemeralCleanup joins an abandoned SDK call, then runs release (if any)
+// and deletes the session while the client is live; release reports disconnect.
+func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client CopilotClient, id string, join func() error, release func(context.Context, error) error) {
 	if !ownedEphemeral || e.ownsClient {
 		return
 	}
@@ -64,11 +66,18 @@ func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client Copilo
 	e.cleanupLeases++
 	e.workspacesMu.Unlock()
 	go func() {
-		disconnectErr := disconnect()
+		joinErr := join()
 		ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
 		defer cancel()
-		deleteErr := client.DeleteSession(ctx, id)
-		err := e.ephemeralCleanupError(id, disconnectErr, deleteErr)
+		disconnectErr, deleteErr := joinErr, error(nil)
+		// Stopping the client cancels this work, so deletion cannot reconnect it.
+		liveErr := whileClientLive(ctx, client, func(ctx context.Context) {
+			if release != nil {
+				disconnectErr = release(ctx, joinErr)
+			}
+			deleteErr = client.DeleteSession(ctx, id)
+		})
+		err := e.ephemeralCleanupError(id, disconnectErr, errors.Join(liveErr, deleteErr))
 		e.workspacesMu.Lock()
 		if err != nil {
 			e.deferredCleanupErr = errors.Join(e.deferredCleanupErr, err)
@@ -94,6 +103,20 @@ func (e *CopilotEngine) ephemeralCleanupError(id string, disconnectErr, deleteEr
 		return fmt.Errorf("deferred ephemeral session cleanup failed: %w", err)
 	}
 	return nil
+}
+
+// releaseJoinedSend collects usage from an abandoned send that finished on a
+// live client, so its billed usage is kept, then disconnects the session.
+func (e *CopilotEngine) releaseJoinedSend(sessionID string, session CopilotSession) func(context.Context, error) error {
+	return func(ctx context.Context, sendErr error) error {
+		if sendErr == nil {
+			e.usageCollectorsMu.RLock()
+			collector := e.usageCollectors[sessionID]
+			e.usageCollectorsMu.RUnlock()
+			e.captureUsage(ctx, sessionID, session, collector, false)
+		}
+		return session.Disconnect()
+	}
 }
 
 func (e *CopilotEngine) captureExecutionUsage(ctx context.Context, sessionID string, session CopilotSession, collector *SessionUsageCollector, ownedEphemeral, abandoned bool) {
@@ -175,10 +198,11 @@ func (e *CopilotEngine) lateTeardown(drained <-chan struct{}, finished func(erro
 	<-drained
 	ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
 	defer cancel()
-	if err := e.teardown(ctx); err != nil {
+	err := e.teardown(ctx)
+	if err != nil {
 		slog.Warn("deferred Copilot shutdown cleanup failed", "error", err)
 	}
-	finished(e.deferredCleanupErr)
+	finished(err)
 }
 
 // stopClientBounded stops the client, returning when ctx ends even if a stuck

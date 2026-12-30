@@ -24,7 +24,10 @@ func TestSharedEphemeralShutdownJoinsAbandonedOperation(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctrl := gomock.NewController(t)
 				client := NewMockCopilotClient(ctrl)
-				session := newSessionMock(ctrl)
+				session := NewMockCopilotSession(ctrl)
+				if phase != "send" {
+					session = newSessionMock(ctrl)
+				}
 				engine := &CopilotEngine{client: client, defaultModelID: "actor-model"}
 				var workspace string
 				client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -37,12 +40,13 @@ func TestSharedEphemeralShutdownJoinsAbandonedOperation(t *testing.T) {
 				entered, release := make(chan struct{}), make(chan struct{})
 				wait := func() { close(entered); <-release }
 				if phase == "send" {
+					usage := session.EXPECT().UsageMetrics(gomock.Any()).Return(completeDiagnosticMetrics(), nil)
 					session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
 						func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
 							wait()
-							return nil, context.Canceled
+							return &copilot.SessionEvent{}, nil // finishes late on a healthy client
 						})
-					session.EXPECT().Disconnect().Return(nil)
+					session.EXPECT().Disconnect().After(usage).Return(nil)
 				} else {
 					session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
 					session.EXPECT().Disconnect().DoAndReturn(func() error { wait(); return nil })
@@ -84,6 +88,7 @@ func TestSharedEphemeralShutdownJoinsAbandonedOperation(t *testing.T) {
 					require.ErrorIs(t, err, deleteErr)
 				} else {
 					require.NoError(t, err)
+					require.True(t, engine.SessionUsageObservation("ephemeral").Complete, "the joined send's billed usage must be collected before deletion")
 				}
 			})
 		})
@@ -363,6 +368,9 @@ func TestCopilotShutdownBoundsRequestDrain(t *testing.T) {
 				time.Sleep(sendCancellationGrace)
 				synctest.Wait()
 				require.NoDirExists(t, workspace, "a failed client stop must not skip workspace cleanup")
+				require.ErrorContains(t, awaitLateTeardowns(t.Context(), time.Second),
+					map[bool]string{false: "injected stop failure", true: "client_stop/cleanup_failed"}[tc.diagnostic],
+					"shared shutdown must report the late teardown failure")
 				require.Equal(t, shutdownErr, engine.Shutdown(t.Context()))
 			})
 		})

@@ -924,10 +924,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}()
 		if joinSend != nil {
-			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, func() error {
-				_ = joinSend() // Execute already recorded the send failure.
-				return session.Disconnect()
-			})
+			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, joinSend, e.releaseJoinedSend(sessionID, session))
 			turn.note(errors.New("abandoned unresponsive Copilot session after force stop"))
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
@@ -985,7 +982,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}
 		if abandoned {
-			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, joinDisconnect)
+			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, joinDisconnect, nil)
 			return
 		}
 		if ownedEphemeral {

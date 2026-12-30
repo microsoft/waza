@@ -219,10 +219,11 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	}
 	var startErr error
 	if e.provider.err == nil {
+		caller := ctx
 		var stop func()
 		ctx, stop = diagnosticInitializeContext(ctx, admitted)
 		defer stop()
-		startErr = e.client.Start(ctx)
+		startErr = e.startDiagnosticClient(caller, ctx)
 	}
 	lockContext := ctx
 	if e.provider.err != nil {
@@ -265,6 +266,23 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	s.initErr = op.err()
 	s.initComplete.Store(true)
 	return s.initErr
+}
+
+// startDiagnosticClient lets shutdown cancel an owned client's startup. Shared
+// startup belongs to the shared registry: canceling its sole waiter would close
+// the client for every engine, so shutdown only stops this caller waiting.
+func (e *CopilotEngine) startDiagnosticClient(caller, operation context.Context) error {
+	if e.ownsClient {
+		return e.client.Start(operation)
+	}
+	started := make(chan error, 1)
+	go func() { started <- e.client.Start(caller) }()
+	select {
+	case err := <-started:
+		return err
+	case <-operation.Done():
+		return operation.Err()
+	}
 }
 
 func diagnosticInitializeContext(ctx, admitted context.Context) (context.Context, func()) {

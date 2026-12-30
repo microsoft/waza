@@ -56,9 +56,47 @@ type startupClient struct {
 	stopOnce   sync.Once
 	stopDone   chan struct{}
 	stopErr    error
+	liveOps    map[*int]context.CancelCauseFunc
+}
+
+var errClientStopping = errors.New("copilot client is stopping; session operation skipped")
+
+// whileClientLive runs op only while a managed client has not begun stopping.
+// The SDK reconnects a stopped client for some calls; closing the client
+// cancels op's context before any stop starts, so op cannot reconnect it.
+func whileClientLive(ctx context.Context, client CopilotClient, op func(context.Context)) error {
+	managed, ok := client.(*startupClient)
+	if !ok {
+		op(ctx)
+		return nil
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	key := new(int)
+	managed.mu.Lock()
+	if managed.closed {
+		managed.mu.Unlock()
+		return errClientStopping
+	}
+	if managed.liveOps == nil {
+		managed.liveOps = make(map[*int]context.CancelCauseFunc)
+	}
+	managed.liveOps[key] = cancel
+	managed.mu.Unlock()
+	op(ctx)
+	managed.mu.Lock()
+	delete(managed.liveOps, key)
+	managed.mu.Unlock()
+	if errors.Is(context.Cause(ctx), errClientStopping) {
+		return errClientStopping
+	}
+	return nil
 }
 
 func (c *startupClient) closeLocked() {
+	for _, cancel := range c.liveOps {
+		cancel(errClientStopping)
+	}
 	if c.done != nil && !c.finished {
 		c.forceStop = true
 	}

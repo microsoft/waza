@@ -395,9 +395,9 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 			return nil, context.Canceled
 		},
 	)
-	blockedSession.EXPECT().Disconnect().Return(nil)
-	deleteErr := errors.New("original generation stopped before ephemeral deletion")
-	firstClient.EXPECT().DeleteSession(gomock.Any(), "retired-session").Return(deleteErr)
+	// Stop releases the abandoned send; cleanup must not then reconnect the
+	// stopped client to disconnect or delete the session.
+	firstClient.EXPECT().DeleteSession(gomock.Any(), "retired-session").Times(0)
 	healthyStarted := make(chan struct{})
 	releaseHealthy := make(chan struct{})
 	healthySibling.EXPECT().SessionID().Return("healthy-sibling")
@@ -486,7 +486,7 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	shutdown, stopWaiting := context.WithCancel(context.Background())
 	stopWaiting()
 	require.ErrorIs(t, engine.Shutdown(shutdown), context.Canceled)
-	require.ErrorIs(t, ShutdownSharedClient(context.Background()), deleteErr)
+	require.ErrorIs(t, ShutdownSharedClient(context.Background()), errClientStopping)
 }
 
 func TestSendAndWaitBoundedReturnsCancellationAfterLateSuccess(t *testing.T) {
