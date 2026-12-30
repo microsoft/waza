@@ -1068,7 +1068,7 @@ Run an evaluation benchmark from a spec file.
 | `--otel-endpoint` | | OTLP endpoint (host:port or URL); only used with `--otel-exporter=otlp` |
 | `--otel-headers` | | Comma-separated `key=value` OTLP headers (e.g. for auth) |
 | `--otel-file` | | File path for span JSON when `--otel-exporter=file` |
-| `--otel-include-payloads` | | Include prompt/tool-arg/tool-result/completion content in spans (default: redacted to `sha256`+length) |
+| `--otel-include-payloads` | | Include prompt, completion, and tool payloads under `waza.*` trace keys (default: redacted to `sha256`+length). See the [trace query migration](https://microsoft.github.io/waza/guides/otel/#migrate-existing-trace-queries). |
 | `--snapshot <dir>` | | Capture redacted per-trial observations and portable evidence for [`waza replay`](#waza-replay-snapshotjson); not a complete workspace. |
 | `--snapshot-file <path>` | | Repeatable reviewed agent-visible UTF-8 regular-file allow-list; requires `--snapshot`. Linux/macOS only. |
 | `--snapshot-evaluator-only <path>` | | Repeatable evaluator-only file/directory exclusions; requires `--snapshot` and `--snapshot-file`. Metadata inventory capped at 256 inspections/depth 32 before selected content. Never select credentials or evaluator-only files. |
