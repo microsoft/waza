@@ -227,6 +227,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `waza preflight` shows `Executor: unavailable` instead of a blank executor
   line in human output. JSON reports and exit codes are unchanged (#1471).
+- The Lab's **External adapter dispatch** panel checks each translation reply
+  against its published schema and shows an error for an invalid one, instead of
+  replacing the Lab with a load failure. Translating again also clears the
+  previous call ([#1790](https://github.com/microsoft/waza/issues/1790)).
 - Usage telemetry events undelivered at exit are kept in a small private spool
   and replayed unchanged by the next run that may collect (at most 32 events
   and seven days). `waza telemetry disable` and `reset-id` delete it (#1716).

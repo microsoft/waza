@@ -200,4 +200,5 @@ Without a configured verifier, the result remains `not_configured`.
 **External adapter dispatch** in the Lab **Runner contract** panel translates a
 descriptor offline (`POST /api/v1/adapter/translate`). It shows the
 diagnostics or the exact public call, dispatches that call once through the
-public HTTP route, and shows the status and returned manifest.
+public HTTP route, and shows the status and returned manifest. A translation
+reply that violates its published schema shows an error and offers no dispatch.
