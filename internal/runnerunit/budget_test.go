@@ -2,6 +2,8 @@ package runnerunit
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -202,6 +204,63 @@ func TestCountedAndWallBudgetsTerminateFakeEngines(t *testing.T) {
 			} else {
 				require.Nil(t, envelope.Budget.Termination)
 				require.Equal(t, int64(2), *budgetRow(t, envelope.Budget, executionbudget.ToolCalls).Used)
+			}
+			encodeTerminal(t, envelope, binding)
+		})
+	}
+}
+
+// A counted-budget stop stays a cancellation when attempt shutdown also
+// reports a deadline, and the shutdown diagnostic survives terminalization.
+func TestCountedBudgetStopKeepsCancellationWhenShutdownTimesOut(t *testing.T) {
+	shutdown := fmt.Errorf("attempt shutdown: %w", context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name     string
+		limits   executionbudget.Limits
+		tools    int
+		shutdown error
+		outcome  runnerterminal.Outcome
+		resource executionbudget.Resource
+	}{
+		{"budget stop and shutdown deadline", executionbudget.Limits{ToolCalls: limit(1)}, 2, shutdown, runnerterminal.Canceled, executionbudget.ToolCalls},
+		{"budget stop only", executionbudget.Limits{ToolCalls: limit(1)}, 2, nil, runnerterminal.Canceled, executionbudget.ToolCalls},
+		{"shutdown deadline only", executionbudget.Limits{ToolCalls: limit(5)}, 1, shutdown, runnerterminal.Timeout, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, input := admit(budgeted(t, executionbudget.Request{Limits: tc.limits}))
+			require.NotNil(t, input)
+			report.Mode = "mock"
+			engine := &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID)}, tools: tc.tools}
+			report = metered(t.Context(), input, func(ctx context.Context) Report {
+				result := execute(ctx, report, input, engine)
+				if tc.shutdown == nil {
+					return result
+				}
+				if result.failure == nil {
+					result.executionError("execution", tc.shutdown)
+				} else {
+					result.failure = errors.Join(result.failure, tc.shutdown)
+				}
+				return result
+			})
+			envelope, binding := terminal(report)
+			require.Equal(t, tc.outcome, envelope.Outcome, "%+v", envelope)
+			require.Equal(t, "execution", envelope.FailureBoundary)
+			codes := make([]string, 0, len(envelope.Diagnostics))
+			for _, diagnostic := range envelope.Diagnostics {
+				codes = append(codes, diagnostic.Code)
+			}
+			require.NotContains(t, codes, "unrepresentable_evidence", "%+v", envelope.Diagnostics)
+			if tc.resource != "" {
+				require.Equal(t, executionbudget.StateTerminated, envelope.Budget.State)
+				require.Equal(t, tc.resource, envelope.Budget.Termination.Resource)
+				require.Equal(t, "budget_exceeded", codes[len(codes)-1])
+			} else {
+				require.Nil(t, envelope.Budget.Termination)
+			}
+			if tc.shutdown != nil {
+				require.Contains(t, envelope.Diagnostics[0].Message, "attempt shutdown: context deadline exceeded",
+					"the attempt diagnostic is retained")
 			}
 			encodeTerminal(t, envelope, binding)
 		})
