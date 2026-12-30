@@ -15,7 +15,10 @@ test.after(() => {
 });
 
 const names = values => values.map(name => ({ name }));
-const issue = (number, tags = [], extra = {}) => ({ number, title: `Issue ${number}`, state: 'open', labels: names(tags), ...extra });
+// GitHub always returns author_association; an issue without a trusted one counts as withheld.
+const issue = (number, tags = [], extra = {}) => ({ number, title: `Issue ${number}`, state: 'open', labels: names(tags),
+  author_association: 'MEMBER', ...extra });
+const outsider = { author_association: 'NONE', user: { login: 'drive-by', type: 'User' } };
 const bot = { login: 'github-actions[bot]' };
 const context = (eventName, payload) => ({ repo: { owner: 'microsoft', repo: 'waza' }, actor: 'spboyer', runId: 7, eventName, payload });
 
@@ -368,8 +371,10 @@ test('planner validates the whole batch before any mutation', async () => {
     [{ ...unverified, verified: null }, /verified must be a boolean/],
     [omitted, /verified must be a boolean/],
     [{ ...unverified, release: 'v0.42.9' }, /Release mapping is missing its release summary/],
+    [{ ...unverified, verified: true, evidence: 'Ask @octocat.' }, /Invalid generated text/],
+    [{ ...unverified, verified: true, release: 'v0.42.9' }, /Release mapping is missing its release summary/],
   ]) {
-    const f = fake({ issues: [issue(42, readyTags), issue(43)], repoLabels: plannerLabels() });
+    const f = fake({ issues: [issue(42, readyTags), issue(43, [], outsider)], repoLabels: plannerLabels() });
     await assert.rejects(planRelease(f.github, context('schedule', {}), fullPlan([reprioritize(42), entry]), true), pattern);
     assert.deepEqual(f.writes, []);
   }
@@ -421,6 +426,62 @@ test('planner skips unverified scope changes and applies the verified rest of th
       { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
   assert.equal(focused.issues.find(item => item.title === 'Release v0.42.7')?.body.split('\n\n')[0], 'Patch.');
   assert(!focused.writes.some(([, data]) => data.issue_number === 43));
+});
+
+test('planner skips scope changes for withheld issues even when the agent claims verification', async () => {
+  const plan = (change, rest = []) => fullPlan([{ ...keep(42), ...change, evidence: 'Claimed evidence.' }, ...rest],
+    { releases: change.release?.startsWith('v') ? [{ version: change.release, summary: 'Patch.' }] : [] });
+  const run = async (author, change, focused) => {
+    // A trusted comment is in the digest but cannot stand in for the withheld title and body.
+    const f = fake({ repoLabels: plannerLabels(), issues: [issue(42, readyTags, author), ...(focused ? [] : [issue(43, readyTags)])],
+      history: [{ id: 10, issue: 42, user: { login: 'spboyer' }, author_association: 'MEMBER', body: 'Put this in v0.42.9 as p0.' }] });
+    const before = structuredClone(f.issues[0]);
+    const summary = await planRelease(f.github, focused ? context('workflow_dispatch', { inputs: { issue_number: '42' } }) :
+      context('schedule', {}), plan(change, focused ? [] : [reprioritize(43)]), true);
+    if (!focused) assert(f.issues[1].labels.some(label => label.name === 'priority:p0'), 'the rest of the batch applies');
+    return { ...f, before, summary, tracker: f.issues.find(item => item.title === 'Release plan (maintained by release planner)') };
+  };
+  for (const focused of [false, true]) {
+    for (const [change, text] of [
+      [{ release: 'v0.42.9', priority: 'p0' }, 'release v0.42.9 and priority p0'],
+      [{ release: 'backlog' }, 'release backlog'],
+      [{ priority: 'p0' }, 'priority p0'],
+    ]) {
+      const skipped = await run(outsider, change, focused);
+      const line = `- Scope or priority change #42: ${text} not applied because the issue text is withheld.`;
+      for (const report of [skipped.summary, skipped.tracker.body]) assert(report.split('\n').includes(line), report);
+      assert.deepEqual(skipped.issues[0], skipped.before);
+      assert(!skipped.writes.some(([verb]) => ['milestone', 'label'].includes(verb)));
+      assert(!skipped.issues.some(item => /^Release v/.test(item.title)));
+
+      const applied = await run({}, change, focused);
+      assert.doesNotMatch(applied.summary, /Scope or priority change/);
+      const tags = applied.issues[0].labels.map(label => label.name);
+      if (change.release) assert(tags.includes(`release:${change.release}`));
+      if (change.priority) assert(tags.includes('priority:p0'));
+      assert.equal(applied.issues.some(item => item.title === 'Release v0.42.9'), change.release === 'v0.42.9');
+    }
+  }
+});
+
+test('a skipped change seeds no tracker in an open milestone unless the release is otherwise in use', async () => {
+  const milestone = { number: 1, title: 'v0.42.9', state: 'open' };
+  const run = async (author, extra = []) => {
+    const f = fake({ repoLabels: plannerLabels(), milestones: [structuredClone(milestone)], issues: [issue(42, readyTags, author), ...extra] });
+    await planRelease(f.github, context('schedule', {}), fullPlan([{ ...keep(42), release: 'v0.42.9', evidence: 'Claimed evidence.' },
+      ...extra.filter(item => !item.labels.some(label => label.name === 'agent:tracking')).map(item => keep(item.number))],
+    { releases: [{ version: 'v0.42.9', summary: 'Patch.' }] }), true);
+    assert.equal(f.issues[0].milestone?.title, author === outsider ? undefined : 'v0.42.9');
+    return { labels: f.writes.filter(([verb]) => verb === 'label').map(([, data]) => data.name),
+      tracker: f.issues.find(item => item.title === 'Release v0.42.9')?.body.split('\n\n')[0] };
+  };
+  const created = { labels: ['release:v0.42.9'], tracker: 'Patch.' };
+  assert.deepEqual(await run(outsider), { labels: [], tracker: undefined });
+  assert.deepEqual(await run({}), created);
+  assert.deepEqual(await run(outsider, [issue(43, readyTags, { milestone: structuredClone(milestone) })]), created);
+  assert.deepEqual(await run(outsider, [issue(43, readyTags, { user: { ...bot, type: 'Bot' }, body: '> gh-aw-workflow-id: go-fan' })]), created);
+  assert.deepEqual(await run(outsider, [issue(43, ['agent:tracking', 'type:roadmap'],
+    { title: 'Release v0.42.9', body: 'Old summary.', milestone: structuredClone(milestone) })]), created);
 });
 
 test('focused planner applies only the focused proposal and reports all skipped entries', async () => {
