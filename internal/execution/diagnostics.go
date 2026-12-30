@@ -223,7 +223,7 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 		var stop func()
 		ctx, stop = diagnosticInitializeContext(ctx, admitted)
 		defer stop()
-		startErr = e.startDiagnosticClient(caller, ctx)
+		startErr = e.startDiagnosticClient(caller, admitted, ctx)
 	}
 	lockContext := ctx
 	if e.provider.err != nil {
@@ -284,13 +284,19 @@ func initializeCanceled(caller, admitted, operation context.Context) error {
 // startDiagnosticClient lets shutdown cancel an owned client's startup. Shared
 // startup belongs to the shared registry: canceling its sole waiter would close
 // the client for every engine, so shutdown only stops this caller waiting, and
-// the detached waiter then ignores later caller cancellation.
-func (e *CopilotEngine) startDiagnosticClient(caller, operation context.Context) error {
+// the detached waiter then ignores later caller cancellation. Shutdown cancels
+// admitted synchronously, so checking it orders the two cancellations.
+func (e *CopilotEngine) startDiagnosticClient(caller, admitted, operation context.Context) error {
 	if e.ownsClient {
 		return e.client.Start(operation)
 	}
 	waiter, cancelWaiter := context.WithCancelCause(context.WithoutCancel(caller))
-	stopCallerLink := context.AfterFunc(caller, func() { cancelWaiter(context.Cause(caller)) })
+	cancelForCaller := func() {
+		if admitted.Err() == nil {
+			cancelWaiter(context.Cause(caller))
+		}
+	}
+	stopCallerLink := context.AfterFunc(caller, cancelForCaller)
 	started := make(chan error, 1)
 	go func() {
 		defer cancelWaiter(nil)
@@ -301,8 +307,8 @@ func (e *CopilotEngine) startDiagnosticClient(caller, operation context.Context)
 		stopCallerLink()
 		return err
 	case <-operation.Done():
-		if err := caller.Err(); err != nil {
-			cancelWaiter(context.Cause(caller)) // caller cancellation preceded release
+		if err := caller.Err(); err != nil && admitted.Err() == nil {
+			cancelForCaller() // caller cancellation preceded shutdown
 			return err
 		}
 		stopCallerLink()

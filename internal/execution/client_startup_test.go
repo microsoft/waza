@@ -369,6 +369,32 @@ func TestCopilotEngineDiagnosticShutdownKeepsSharedStartup(t *testing.T) {
 	})
 }
 
+func TestDiagnosticSharedStartupIgnoresCallerCancellationAfterShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		managed := manageStartup(&startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }})
+		engine := &CopilotEngine{client: managed}
+		admitted, shutdown := context.WithCancel(context.Background())
+		caller, cancelCaller := context.WithCancel(context.Background())
+		defer cancelCaller()
+		// The shutdown link to the operation context runs asynchronously; model the
+		// window where admission is canceled but the operation has not observed it.
+		result := make(chan error, 1)
+		go func() { result <- engine.startDiagnosticClient(caller, admitted, caller) }()
+		<-entered
+		shutdown()
+		cancelCaller()
+		require.ErrorIs(t, <-result, context.Canceled)
+		synctest.Wait()
+		managed.mu.Lock()
+		waiters, closed := managed.waiters, managed.closed
+		managed.mu.Unlock()
+		require.False(t, closed, "caller cancellation after shutdown must not abandon shared startup")
+		require.Equal(t, 1, waiters, "the detached waiter remains until shared startup finishes")
+	})
+}
+
 // syncCanceledContext reports cancellation through Err before Done closes, as a
 // budget observer canceling a custom caller context synchronously can.
 type syncCanceledContext struct {
