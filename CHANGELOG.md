@@ -227,6 +227,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The release planner skips and reports a release or priority change for an issue
   whose text was withheld from its agent, even if the agent marks it verified (#1794).
+- Typist withholds issue publication when duplicate history is incomplete or ambiguous (#1802).
 - `waza preflight` shows `Executor: unavailable` instead of a blank executor
   line in human output. JSON reports and exit codes are unchanged (#1471).
 - The Lab's **External adapter dispatch** panel checks each translation reply
