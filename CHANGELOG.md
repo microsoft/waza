@@ -226,6 +226,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800).
 - Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798).
 - The release planner skips and reports a release or priority change for an issue
