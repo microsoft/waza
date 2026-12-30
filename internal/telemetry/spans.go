@@ -84,7 +84,6 @@ func StartTaskSpan(ctx context.Context, p *Provider, info TaskInfo) (context.Con
 func StartTurnSpan(ctx context.Context, p *Provider, info TurnInfo) (context.Context, trace.Span) {
 	tr := p.Tracer()
 	attrs := []attribute.KeyValue{
-		AttrGenAIOperationName.String(GenAIOperationChat),
 		AttrWazaTurnNumber.Int(info.Number),
 	}
 	if info.Engine != "" {
@@ -106,7 +105,7 @@ func StartTurnSpan(ctx context.Context, p *Provider, info TurnInfo) (context.Con
 		attrs = append(attrs, AttrWazaWorkspaceDir.String(info.WorkspaceDir))
 	}
 	if info.Prompt != "" {
-		attrs = append(attrs, payloadAttr(AttrGenAIPromptText, AttrWazaPromptHash, AttrWazaPromptLength, info.Prompt, p.Config().IncludePayloads)...)
+		attrs = append(attrs, payloadAttr(AttrWazaPromptText, AttrWazaPromptHash, AttrWazaPromptLength, info.Prompt, p.Config().IncludePayloads)...)
 	}
 	return tr.Start(ctx, "waza.turn", trace.WithAttributes(attrs...))
 }
@@ -130,10 +129,10 @@ func RecordToolCall(ctx context.Context, p *Provider, info ToolCallInfo) {
 	}
 	include := p.Config().IncludePayloads
 	if info.Arguments != "" {
-		attrs = append(attrs, payloadAttr(AttrGenAIToolArguments, AttrWazaToolArgsHash, AttrWazaToolArgsLength, info.Arguments, include)...)
+		attrs = append(attrs, payloadAttr(AttrWazaToolArguments, AttrWazaToolArgsHash, AttrWazaToolArgsLength, info.Arguments, include)...)
 	}
 	if info.Result != "" {
-		attrs = append(attrs, payloadAttr(AttrGenAIToolResult, AttrWazaToolResultHash, AttrWazaToolResultLength, info.Result, include)...)
+		attrs = append(attrs, payloadAttr(AttrWazaToolResult, AttrWazaToolResultHash, AttrWazaToolResultLength, info.Result, include)...)
 	}
 	if info.CallID == "" || info.Start.IsZero() || !info.End.After(info.Start) {
 		attrs = append(attrs, AttrWazaTiming.String("unavailable"))
@@ -158,7 +157,7 @@ func RecordCompletion(span trace.Span, p *Provider, output string) {
 	if span == nil || output == "" {
 		return
 	}
-	for _, kv := range payloadAttr(AttrGenAICompletionText, AttrWazaCompletionHash, AttrWazaCompletionLength, output, p.Config().IncludePayloads) {
+	for _, kv := range payloadAttr(AttrWazaCompletionText, AttrWazaCompletionHash, AttrWazaCompletionLength, output, p.Config().IncludePayloads) {
 		span.SetAttributes(kv)
 	}
 }

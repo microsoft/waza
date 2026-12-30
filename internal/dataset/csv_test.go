@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -85,6 +87,31 @@ func TestLoadCSV_HappyPathValues(t *testing.T) {
 	assert.Equal(t, "db-migration", rows[1]["name"])
 	assert.Equal(t, "Refactor DB logic", rows[1]["prompt"])
 	assert.Equal(t, "gpt-5.2-codex", rows[1]["model"])
+}
+
+func TestLoadCSV_UTF8BOM(t *testing.T) {
+	dir := t.TempDir()
+	path := writeCSV(t, dir, "data.csv", "\xef\xbb\xbfid,name,prompt\n1,auth-fix,Fix the auth bug\n2,db-migration,Refactor DB logic\n")
+
+	rows, err := LoadCSV(path)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+
+	assert.Equal(t, "1", rows[0]["id"])
+	assert.Equal(t, "auth-fix", rows[0]["name"])
+	assert.Equal(t, "Fix the auth bug", rows[0]["prompt"])
+	assert.NotContains(t, rows[0], "\ufeffid")
+
+	ranged, err := LoadCSVRange(path, 2, 2)
+	require.NoError(t, err)
+	require.Len(t, ranged, 1)
+	assert.Equal(t, "2", ranged[0]["id"])
+	assert.Equal(t, "db-migration", ranged[0]["name"])
+
+	tasks, err := LoadTasks(&models.EvalSpec{TasksFrom: "data.csv"}, dir, time.Unix(0, 0))
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	assert.Equal(t, "1", tasks[0].TestID)
 }
 
 func TestLoadCSV_MissingFile(t *testing.T) {

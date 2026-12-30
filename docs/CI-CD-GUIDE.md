@@ -1045,6 +1045,12 @@ Focused runs also withdraw stale readiness from unrelated approved trackers.
 The usual release gates still apply: the first sweep records verification and
 scope, and a later sweep can grant `release:ready` once the scope is stable.
 
+When the open scope becomes empty, the planner records the prior members that
+closed as completed in that milestone, even if another member moved out or was
+not completed. A mixed departure withholds `release:ready` for that sweep.
+The next full sweep may grant it after rechecking that the recorded members
+are still completed in the same milestone. The open-scope allowlist stays empty.
+
 The planner removes `release:ready` from a release tracker before it changes the
 tracker's scope or verified markers, and adds it back only after writing them,
 when the tracker is still ready. After writing new markers it also removes a
@@ -1165,6 +1171,15 @@ Compile changes to the Markdown sources with
 `gh aw compile waza-triage waza-planner --strict` using
 gh-aw v1.4.8, and keep the generated locks with their sources.
 
+### Typist issue publication
+
+Typist proposes at most one TypeScript finding and does not search GitHub
+history itself. After threat detection, the publisher checks both issue and
+pull request history (open and closed) for the finding's surface and
+fingerprint. A matching or incomplete search leaves the run with no issue
+and a warning. Only complete empty results permit a write. The search uses
+GitHub's index, so it cannot detect unindexed or differently worded duplicates.
+
 ### Machine watchdog and CI coach
 
 The report-only **Waza Machine Watchdog** and **Waza CI Coach** workflows add
@@ -1233,6 +1248,15 @@ flake workflow is added.
 Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
+### Go Fan dependency reviews
+
+[Go Fan](../.github/workflows/go-fan.md) reviews at most one eligible direct
+Go dependency per run. The evidence collector records commit-pinned Go
+pseudo-versions separately without looking up a tag or release for them.
+If all supported direct modules are pseudo-version pins, the workflow reports
+that nothing was reviewed. Tagged candidates still require complete review
+history and exact-version upstream evidence.
 
 ### Living standup
 

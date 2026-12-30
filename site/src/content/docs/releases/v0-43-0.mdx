@@ -11,6 +11,22 @@ time, and tell you what to fix when a command fails. See
 [Releases & downloads](../../reference/releases/) for verified download links.
 Release tracking is [#1197](https://github.com/microsoft/waza/issues/1197).
 
+## Breaking change: OpenTelemetry trace queries
+
+Update saved filters, field selections, and dashboards for `waza run` traces. Waza does not emit both names.
+
+| Previous key or filter | Replacement |
+| --- | --- |
+| `gen_ai.prompt` | `waza.prompt` (turn prompt, opt-in) |
+| `gen_ai.completion` | `waza.completion` (final actor output, opt-in) |
+| `gen_ai.tool.arguments` | `waza.tool.arguments` (serialized arguments, opt-in) |
+| `gen_ai.tool.result` | `waza.tool.result` (serialized result, opt-in) |
+| `gen_ai.usage.cache_read_tokens` | `gen_ai.usage.cache_read.input_tokens` on `waza.usage` events |
+| `gen_ai.operation.name=chat` on turns | Filter on span name `waza.turn`, optionally with `waza.turn.kind`. |
+
+See [Migrate existing trace queries](../../guides/otel/#migrate-existing-trace-queries).
+Redacted hash and length keys, runner telemetry, and product usage telemetry are unchanged.
+
 ## Compare the same tasks across repeated trials
 
 `waza run --baseline` pairs matching trials with and without the skill.
@@ -48,6 +64,6 @@ bounded private spool on a later eligible run; disable and reset remove it.
 
 This release covers changes after the v0.42.9 tag commit
 `1240a175e7caeefc20451eef396fbafc8f8172b6` through pre-metadata `main`
-`f9a97d781ef629abb186ba96f6e561a8847fc90f`, plus this release-metadata commit.
+`89b80c5eb3d22d97632ff4081355a3030359d196`, plus this release-metadata commit.
 See the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0430---2026-12-30)
 for the full list of changes and contributor credits.

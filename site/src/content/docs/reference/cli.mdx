@@ -1692,6 +1692,9 @@ waza tokens compare main --skills --threshold 10 --strict --format json
 **Flags:** `--format table|json`, `--show-unchanged`, `--strict`, `--skills`,
 `--threshold <percent>`
 
+A ref you pass that cannot be resolved (for example a typo, or a branch missing
+from a shallow CI checkout) is an error.
+
 Without `--skills`, compares all markdown files. With `--skills`, restricts
 comparison to `SKILL.md` files under configured skill roots (`skills/`,
 `.github/skills/`, APM `.apm/skills/` outputs, and `paths.skills` from
@@ -1713,6 +1716,9 @@ Structural analysis of SKILL.md files — reports token count, section count, co
 waza tokens profile [skill-name | path]
 ```
 
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
+
 **Flags:** `--format text|json`, `--tokenizer bpe|estimate`
 
 **Example:**
@@ -1728,8 +1734,11 @@ waza tokens profile [skill-name | path]
 Get optimization suggestions.
 
 ```bash
-waza tokens suggest [skill-name]
+waza tokens suggest [skill-name | paths...]
 ```
+
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
 
 Analyzes SKILL.md and suggests:
 - Sections to shorten
@@ -1997,7 +2006,7 @@ waza assure eval.yaml --references labels.json \
 | `--references` | Required strict versioned label JSON; relative snapshots are rooted at this document's directory |
 | `--review` | Separate current-source supplied review declaration |
 | `--accept-review-source` | Explicit evaluator acceptance of that source; not human authentication |
-| `-o, --output` | Write standalone `waza.grader-assurance` report |
+| `-o, --output` | Write standalone `waza.grader-assurance` report (missing parent directories are created) |
 | `--calibrate` | Currently unavailable: report not assessed with zero paid calls and null usage/credits |
 
 Exit 1 unless the strict finite-corpus assessment passes. Missing evidence,

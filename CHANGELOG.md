@@ -11,8 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Waza v0.43.0 feature release.** This entry covers changes merged to `main`
 after the v0.42.9 tag (`1240a175e7caeefc20451eef396fbafc8f8172b6`)
-through `f9a97d781ef629abb186ba96f6e561a8847fc90f`, plus this release-metadata
+through `89b80c5eb3d22d97632ff4081355a3030359d196`, plus this release-metadata
 commit. Release tracking is [#1197](https://github.com/microsoft/waza/issues/1197).
+
+### Breaking changes
+
+- **`waza run` OpenTelemetry:** The exporter no longer emits the old names. Replace `gen_ai.prompt` → `waza.prompt`, `gen_ai.completion` → `waza.completion`,
+  `gen_ai.tool.arguments` → `waza.tool.arguments`, `gen_ai.tool.result` → `waza.tool.result`, and `gen_ai.usage.cache_read_tokens` → `gen_ai.usage.cache_read.input_tokens`.
+  Replace `gen_ai.operation.name=chat` on turns with the `waza.turn` span name. See the
+  [trace query migration table](https://microsoft.github.io/waza/guides/otel/#migrate-existing-trace-queries) (#1744, #1806).
 
 ### Added
 
@@ -27,7 +34,7 @@ commit. Release tracking is [#1197](https://github.com/microsoft/waza/issues/119
   cancellations, deadlines and `waza runner` print no line. Non-verdict exit-1
   failures record `runtime_error`, not `test_failed`; exit codes are unchanged.
   [Troubleshooting errors](https://microsoft.github.io/waza/reference/errors/)
-  lists every code with its fault and hint (#1632, #1661, #1662).
+  lists every code with its fault and hint (#1632, #1661).
 - `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
   `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
   `hint` and `exit_code` (#1632, #1663).
@@ -93,9 +100,9 @@ commit. Release tracking is [#1197](https://github.com/microsoft/waza/issues/119
 - Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
   CLI sends these codes yet (#1634, #1702).
 - Taxonomy 1.3 adds 15 codes for failures after the `waza tokens` subcommands
-  start; each code lists the subcommands that raise it. No CLI sends these
-  codes yet (#1634). Three are reserved until a CLI path raises them:
-  `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
+  start; each code lists the subcommands that raise it. Schema 1.5 emission
+  remains off (#1634). Three codes are reserved for future classification:
+  `tokens_git_unavailable`, `tokens_git_ref_invalid`, and
   `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
   `tokens check`, `profile`, `suggest` and `compare`, not `tokens count` (#1703).
 - `waza check` classifies invalid options, an empty or malformed SKILL.md, a
@@ -132,7 +139,8 @@ commit. Release tracking is [#1197](https://github.com/microsoft/waza/issues/119
 - `waza run` classifies a Copilot send or session-resume failure as
   `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
   rejection where some skills have an eval as `run_discovery_incomplete`. A
-  model the account or provider does not offer stays unclassified (#1636, #1760).
+  model the account or provider does not offer stays unclassified. Mixed turn
+  failures do not get a single-cause code (#1636, #1760, #1764).
 - `waza run` classifies a Copilot turn that never starts within the
   first-event timeout as `run_copilot_first_event_timeout`, a task that
   exceeds its own timeout as `run_task_timed_out`, and a task that fails only
@@ -248,14 +256,18 @@ labels, which link issues to error groups (#1256, #1543).
 - Updated dependencies for the CLI, dashboard and docs, including the azd
   toolchain, Sigstore and Rekor, and dashboard and site dependency patches
   (#1569, #1578, #1622, #1709, #1779, #1789).
+- Verified download and registry guidance moved to v0.42.9 after its publication (#1544, #1655).
 
 ### Fixed
 
+- The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800, #1814).
+- Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803, #1808).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798, #1801).
 - The release planner skips and reports a release or priority change for an issue
   whose text was withheld from its agent, even if the agent marks it verified (#1794, #1799).
 - The release planner skips unverified scope changes without abandoning the
   rest of the batch (#1793).
+- Typist withholds issue publication when duplicate history is incomplete or ambiguous (#1802, #1811).
 - `waza preflight` shows `Executor: unavailable` instead of a blank executor
   line in human output. JSON reports and exit codes are unchanged (#1471, #1786).
 - The Lab's **External adapter dispatch** panel checks each translation reply
@@ -343,6 +355,7 @@ labels, which link issues to error groups (#1256, #1543).
   seconds. `waza serve` allows 35s for runtime cleanup, journal drain,
   terminal publication and delivery. A stalled write still ends recording
   without changing the execution outcome (#1528, #1614).
+- The runner lifecycle journal records cancellations even when execution returns before the callback starts (#1683).
 - `waza replay --bisect` reports whether ordered tool names and arguments
   match, not whether entire snapshots match. JSON retains `match` and adds
   `comparison_scope` (#1550, #1606).
@@ -352,6 +365,7 @@ labels, which link issues to error groups (#1256, #1543).
 - `waza run --output` and `--reporter junit:<path>` now create missing parent
   directories, so a finished benchmark is no longer lost when the results
   folder does not exist yet (#1496, #1590; @pcbeingused33).
+- `waza assure --output` now creates missing parent directories before writing the assurance report (#1602; @pcbeingused33).
 - `code` and `program` graders now receive each tool call's recorded arguments,
   including MCP tool keys, in `tool_calls[].arguments` instead of five built-in
   fields that were empty strings when unset. The program grading context version
@@ -370,6 +384,28 @@ labels, which link issues to error groups (#1256, #1543).
 - Dashboard KPI cards show unavailable values when there are no runs. Run
   details distinguish an intentionally empty prompt from a legacy missing one,
   and CSV exports retain recorded precision (#1513 and #1580, @pcbeingused33; #1583).
+- `waza serve` without `--lab` rescans the results directory on every run list
+  and summary request, so reloading the dashboard shows new results without a
+  restart. If a rescan fails, the last good snapshot is served and a warning is
+  logged (#1546, #1616; @AbdAlrahmanAlQaroot).
+- `waza tokens compare` now fails when a ref passed on the command line cannot
+  be resolved, instead of treating it as an empty baseline that let
+  `--threshold` and `--strict` gates pass (#1469, #1599; @pcbeingused33).
+- CSV datasets saved with a leading UTF-8 byte order mark, such as Excel's
+  "CSV UTF-8" export, now load their first column name correctly, so
+  `tasks_from` and `LoadCSV` no longer return an empty first column
+  ([#1739](https://github.com/microsoft/waza/pull/1739), fixes #1796).
+- The dashboard's Compare Runs table matches tasks by stable task ID, so tasks
+  that share a display name no longer merge into one row or open the wrong
+  trajectory. Older results without IDs match by name only when the name is
+  unique ([#1705](https://github.com/microsoft/waza/pull/1705), fixes #1785).
+- `waza tokens profile` and `waza tokens suggest` fall back to an existing
+  path when a bare argument names no skill, as `tokens count` and
+  `tokens check` already do. A skill with that name still takes precedence
+  ([#1740](https://github.com/microsoft/waza/pull/1740), fixes #1792).
+
+  Thanks to @pcbeingused33 for CSV, @ChouYuanjue for Compare Runs, and @ZainnQureshii for token path fallback.
+
 - The session timeline renders `run_complete` events (#1491; @pcbeingused33).
 - `waza tokens count` and `waza tokens check` accept a bare existing path
   when it does not resolve to a skill name (#1557; @singvir23).

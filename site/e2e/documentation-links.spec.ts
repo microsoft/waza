@@ -295,9 +295,16 @@ test('releases index and sidebar link to v0.43.0 notes and its Trends capture', 
   await expect(page).toHaveURL(/\/waza\/releases\/v0-43-0\/$/);
   const sidebar = page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.43.0', exact: true });
   await expect(sidebar).toHaveAttribute('href', '/waza/releases/v0-43-0/');
+  const migration = page.getByRole('link', { name: 'Migrate existing trace queries', exact: true });
+  await expect(migration).toHaveAttribute('href', /\/guides\/otel\/#migrate-existing-trace-queries$/);
+  await expect(page.getByRole('row').filter({ hasText: 'gen_ai.usage.cache_read_tokens' }))
+    .toContainText('gen_ai.usage.cache_read.input_tokens');
   const trends = page.getByRole('img', { name: /^Trends dashboard/ });
   await expect(trends).toHaveAttribute('src', '/waza/images/explore/trends.png');
   await expect.poll(() => trends.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await migration.click();
+  await expect(page).toHaveURL(/\/waza\/guides\/otel\/#migrate-existing-trace-queries$/);
+  await expect(page.locator('#migrate-existing-trace-queries')).toBeVisible();
 });
 
 test('published v0.42.9 is current and verified historical downloads remain available', async ({ page }) => {

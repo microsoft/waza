@@ -3,34 +3,22 @@ package telemetry
 import "go.opentelemetry.io/otel/attribute"
 
 // GenAI and waza-specific attribute keys. These follow the OpenTelemetry
-// GenAI semantic conventions where possible
-// (https://opentelemetry.io/docs/specs/semconv/gen-ai/) so spans land in
-// off-the-shelf backends (Aspire, Jaeger, Tempo, App Insights, Honeycomb,
-// Datadog) with familiar names. Waza-specific keys live under the `waza.*`
-// namespace.
-//
-// We define these as constants instead of importing the upstream
-// `semconv/genai` module so that:
-//  1. The set of keys we emit is reviewable in one place; and
-//  2. We avoid pinning to a specific semconv version.
+// GenAI semantic conventions v0.1.0 where applicable
+// (https://github.com/open-telemetry/semantic-conventions-genai/tree/d0e74ba6c48bcc4ded473b1828a8212f06b23753).
+// Waza-specific keys live under the waza.* namespace.
 const (
 	SemConvServiceName    = attribute.Key("service.name")
 	SemConvServiceVersion = attribute.Key("service.version")
 
 	// GenAI standard keys.
-	AttrGenAISystem               = attribute.Key("gen_ai.system")
 	AttrGenAIOperationName        = attribute.Key("gen_ai.operation.name")
 	AttrGenAIRequestModel         = attribute.Key("gen_ai.request.model")
 	AttrGenAIResponseModel        = attribute.Key("gen_ai.response.model")
 	AttrGenAIUsageInputTokens     = attribute.Key("gen_ai.usage.input_tokens")
 	AttrGenAIUsageOutputTokens    = attribute.Key("gen_ai.usage.output_tokens")
-	AttrGenAIUsageCacheReadTokens = attribute.Key("gen_ai.usage.cache_read_tokens")
+	AttrGenAIUsageCacheReadTokens = attribute.Key("gen_ai.usage.cache_read.input_tokens")
 	AttrGenAIToolName             = attribute.Key("gen_ai.tool.name")
 	AttrGenAIToolCallID           = attribute.Key("gen_ai.tool.call.id")
-	AttrGenAIPromptText           = attribute.Key("gen_ai.prompt")
-	AttrGenAICompletionText       = attribute.Key("gen_ai.completion")
-	AttrGenAIToolArguments        = attribute.Key("gen_ai.tool.arguments")
-	AttrGenAIToolResult           = attribute.Key("gen_ai.tool.result")
 
 	// Waza-specific keys for shape that GenAI semconv does not yet cover.
 	AttrWazaEvalName     = attribute.Key("waza.eval.name")
@@ -54,6 +42,11 @@ const (
 	AttrWazaRequestCost  = attribute.Key("waza.usage.premium_request_cost")
 	AttrWazaCallID       = attribute.Key("waza.model.call.id")
 
+	AttrWazaPromptText     = attribute.Key("waza.prompt")
+	AttrWazaCompletionText = attribute.Key("waza.completion")
+	AttrWazaToolArguments  = attribute.Key("waza.tool.arguments")
+	AttrWazaToolResult     = attribute.Key("waza.tool.result")
+
 	// Payload-redaction surrogate keys. When --otel-include-payloads is
 	// off, payloadAttr emits a sha256 + length pair instead of the raw
 	// payload. Keys are namespaced per payload slot so multiple redacted
@@ -73,8 +66,4 @@ const (
 // engine. Engine identity alone does not establish a model's provider route.
 const GenAISystemCopilot = "github_copilot"
 
-// Operation names per GenAI semconv.
-const (
-	GenAIOperationChat = "chat"
-	GenAIOperationTool = "execute_tool"
-)
+const GenAIOperationTool = "execute_tool"

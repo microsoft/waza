@@ -92,7 +92,9 @@ func (ls *LocalStore) List(_ context.Context, opts ListOptions) ([]ResultSummary
 		if !matchesFilter(o, opts) {
 			continue
 		}
-		results = append(results, outcomeToResultSummary(o, ls.dir))
+		result := outcomeToResultSummary(o, ls.dir)
+		result.outcome = o
+		results = append(results, result)
 	}
 
 	// Sort by timestamp descending (newest first).
@@ -121,6 +123,13 @@ func (ls *LocalStore) Download(_ context.Context, runID string) (*models.Evaluat
 		return nil, ErrNotFound
 	}
 	return o, nil
+}
+
+func (ls *LocalStore) DownloadListedResult(ctx context.Context, result ResultSummary) (*models.EvaluationOutcome, error) {
+	if result.outcome != nil {
+		return result.outcome, nil
+	}
+	return ls.Download(ctx, result.RunID)
 }
 
 // Compare downloads two runs and produces a comparison report with deltas.
