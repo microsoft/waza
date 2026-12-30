@@ -997,10 +997,12 @@ threat-gated jobs validate proposals before writing. A malformed batch writes
 nothing. The apply job skips a release or priority change that the agent marked
 `verified: false`. It also skips one for an issue whose author lacks write access,
 whatever the agent claimed, because that issue's title and body were withheld from
-the agent. The job checks the author itself, in sweeps and focused runs. A trusted
-maintainer comment or a recorded decision on such an issue does not lift this: set
-its milestone and its release and priority labels by hand, and the planner keeps
-them. A skipped change must still be well formed, including its release summary.
+the agent. The job also ignores agent proposals to grant or remove `agent:ready`
+on these issues. It checks the author itself, in sweeps and focused runs. A
+trusted maintainer comment or a recorded decision does not lift these limits:
+set the milestone and release and priority labels by hand, then apply
+`agent:ready` after reviewing the issue. A skipped change must still be well
+formed, including its release summary.
 It is skipped along with a summary that would only have created a release or its
 label and tracker for it. The rest of the batch applies, and the run summary and
 plan tracker list the skipped change until its issue is reviewed again.
@@ -1019,9 +1021,9 @@ drops its comments, and that issue keeps its state unverified while the rotation
 advances. The plan tracker records the cursor only after writes complete;
 preview-only and failed batches do not advance it. The apply job compares a
 same-attempt receipt against the live selection and requires exact cohort coverage.
-Unreviewed issues are not verified `keep` entries and cannot grant or keep
-`release:ready`. A release tracker records each verified member with its
-`updated_at`, so verification survives rotation only while that issue is unchanged.
+Unreviewed issues are not verified `keep` entries. A release tracker records each
+verified member with its `updated_at`, so agent verification survives rotation
+only while that issue is unchanged.
 With the same required labels and no blockers, a currently verified member can
 count without `agent:ready` or a priority if GitHub shows a closing PR merged into
 `microsoft/waza:main` and no open closing PR. Verification is current when it was
@@ -1030,6 +1032,19 @@ run, was unchanged when the run began, and afterwards holds exactly the planner'
 own label, milestone and stack-plan writes. Every other comment must be unchanged
 and must predate the run, and the stack-plan comment must still be the exact
 revision this pass wrote.
+
+For withheld members, the apply job instead checks GitHub issue history on
+every pass. The current milestone, matching release label, and `agent:ready`
+must each have been applied by a human who currently has repository write
+access or higher. Readiness must follow both placement actions. A title or
+body edit at or after approval, including in the same second, invalidates it;
+comments and unrelated labels between checks do not. After an edit or a placement change,
+a maintainer must review the issue and reapply `agent:ready`. Missing or
+unreadable evidence leaves the member unverified without stopping the sweep.
+Focused runs also withdraw stale readiness from unrelated approved trackers.
+The usual release gates still apply: the first sweep records verification and
+scope, and a later sweep can grant `release:ready` once the scope is stable.
+
 The planner removes `release:ready` from a release tracker before it changes the
 tracker's scope or verified markers, and adds it back only after writing them,
 when the tracker is still ready. After writing new markers it also removes a
@@ -1227,6 +1242,15 @@ flake workflow is added.
 Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
+
+### Go Fan dependency reviews
+
+[Go Fan](../.github/workflows/go-fan.md) reviews at most one eligible direct
+Go dependency per run. The evidence collector records commit-pinned Go
+pseudo-versions separately without looking up a tag or release for them.
+If all supported direct modules are pseudo-version pins, the workflow reports
+that nothing was reviewed. Tagged candidates still require complete review
+history and exact-version upstream evidence.
 
 ### Living standup
 
