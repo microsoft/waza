@@ -430,6 +430,8 @@ commit. Release tracking is [#1437](https://github.com/microsoft/waza/issues/143
 
 ### Fixed
 
+- Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
+
 - The azd extension publisher now sends only this version's changelog notes
   and rejects missing, duplicate, empty, or oversized sections before building
   or tagging the extension ([#1439](https://github.com/microsoft/waza/pull/1439)).
