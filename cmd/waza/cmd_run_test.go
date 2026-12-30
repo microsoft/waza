@@ -3932,9 +3932,37 @@ func testWazaRun(t *testing.T, cwd string, args []string) (evalNames []string, s
 	return slices.Sorted(maps.Keys(evalNamesMap)), slices.Compact(skillsLoaded)
 }
 
-func TestFormatPassHatK(t *testing.T) {
-	assert.Equal(t, "pass^1=83%  pass^2=71%  pass^3=62%", formatPassHatK([]float64{0.8333, 0.7083, 0.625}))
-	assert.Empty(t, formatPassHatK(nil))
+func TestFormatPassCurve(t *testing.T) {
+	assert.Equal(t, "pass^1=83%  pass^2=71%  pass^3=62%", formatPassCurve("pass^", []float64{0.8333, 0.7083, 0.625}))
+	assert.Equal(t, "pass@1=33%  pass@2=67%", formatPassCurve("pass@", []float64{1.0 / 3.0, 2.0 / 3.0}))
+	assert.Empty(t, formatPassCurve("pass@", nil))
+}
+
+func TestPrintSummary_PassAtKOnlyWhenRecorded(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		curve []float64
+		want  string
+	}{
+		{"absent", nil, ""},
+		{"recorded-zero", []float64{0, 0}, "Any-pass:       pass@1=0%  pass@2=0%"},
+		{"recorded", []float64{1.0 / 3.0, 2.0 / 3.0, 1}, "Any-pass:       pass@1=33%  pass@2=67%  pass@3=100%"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := &models.EvaluationOutcome{
+				Digest: models.OutcomeDigest{Statistics: &models.StatisticalSummary{PassHatK: []float64{1.0 / 3.0}, PassAtK: tc.curve}},
+			}
+			var output bytes.Buffer
+			require.NoError(t, printSummary(&output, outcome))
+			out := output.String()
+			assert.Contains(t, out, "Reliability:    pass^1=33%")
+			if tc.want == "" {
+				assert.NotContains(t, out, "Any-pass:")
+			} else {
+				assert.Contains(t, out, tc.want)
+			}
+		})
+	}
 }
 
 func TestPrintSummary_PartialReliabilityCurve(t *testing.T) {

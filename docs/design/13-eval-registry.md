@@ -4,6 +4,7 @@
 **Sub-issues addressed:** [#15](https://github.com/microsoft/waza/issues/15) (Go-module-style references), [#17](https://github.com/microsoft/waza/issues/17) (composable eval construction), [#18](https://github.com/microsoft/waza/issues/18) (plugin extensibility)
 **Author:** @copilot (research)
 **Status:** Historical proposal; current implementation summarized in section 3
+**Note:** The proposal originally used refs in a `waza-evals` org that was never published; they now use the reserved `example.com/acme/...` placeholder ([#1474](https://github.com/microsoft/waza/issues/1474)).
 **Date:** 2026-06-19 (proposal); as-is checked 2026-12-04
 
 > **Note on location:** Issue #13 originally specified `docs/research/waza-eval-registry-design.md`, but `docs/design/` is the established convention for reviewable architecture decisions (`docs/design/135-improve-concurrency.md`, `docs/design/194-baseline-skill-impact.md`). This PR makes `docs/design/13-eval-registry.md` the canonical design and supersedes any earlier research notes for the eval and grader registry.
@@ -57,7 +58,7 @@ Checked against the source tree on 2026-12-04:
   kinds; they do not add a new plugin runtime.
 - [`ParseRef`](../../internal/registry/ref.go) requires
   `<host>/<owner>/<repo>[/path][#export]@<version>`. For example,
-  `github.com/waza-evals/fact#factuality@v1.0.0` selects a manifest export.
+  `example.com/acme/fact#factuality@v1.0.0` selects a manifest export.
   The export precedes `@version`, unlike the historical proposal below.
 - [`waza get`](../../cmd/waza/cmd_get.go) resolves refs via Git and writes
   `waza.lock`. The [resolver](../../internal/registry/resolver.go) caches source
@@ -111,7 +112,7 @@ live registry or remote execution evidence.
 | D5 | Transitive deps (#15) | **Flat resolution — graders may declare `requires:` on other graders, resolved into a flat list with conflict detection; no diamond-dep resolver in v1.** | Full SAT solver; forbid transitive deps; nested vendoring. |
 | D6 | Discovery UX (#17) | **`waza registry search`, `waza registry add`, `waza registry get` against a federated index file; `waza registry sync` refreshes the index cache.** | Browser-only catalog; `waza search` (top-level); GitHub-API-only search. |
 | D7 | Composition & overrides (#17) | **Remote graders are referenced by `ref:` and may carry a local `config:` block whose keys *deep-merge* over the remote defaults, with `weight`, `name`, and `model` always overridable.** | Replace-only; no overrides; full JSON Patch syntax. |
-| D8 | Scaffolding (#17) | **`waza init --grader github.com/waza-evals/fact@v1` emits a minimal `eval.yaml` plus `eval.lock.yaml`; `waza registry add` updates both.** | Manual editing only; interactive TUI only. |
+| D8 | Scaffolding (#17) | **`waza init --grader example.com/acme/fact@v1` emits a minimal `eval.yaml` plus `eval.lock.yaml`; `waza registry add` updates both.** | Manual editing only; interactive TUI only. |
 | D9 | Plugin model (#18) | Two tiers: (a) registry `runtime: program` uses **WGP/1** (Waza Grader Protocol) for "bring-your-own-binary" custom graders; (b) **WASM** is the preferred sandboxed plugin format for portable, registry-distributed custom graders. Existing local `type: program` graders keep their current raw-stdin / exit-code contract. Go plugins and embedded scripting are rejected for v1. | WASM-only; Go-plugin-only; Lua/Starlark scripting; Python in-process. |
 | D10 | Plugin security (#18) | **WASM runs in a sandbox with no filesystem/network by default; the host exposes a narrow `waza_host` ABI (read task input, read agent output, emit score). `program` graders inherit current trust (run as the user) but gain digest verification when sourced from the registry.** | Full network access; unsandboxed; capability-based per-call prompts. |
 
@@ -127,7 +128,7 @@ graders:
     config: { regex_match: ["(?i)severity"] }
 
   # Remote grader — new
-  - ref: github.com/waza-evals/fact@v1.0.3
+  - ref: example.com/acme/fact@v1.0.3
     name: factuality            # local alias (defaults to last path segment)
     weight: 2.0                 # overrides remote default
     config:                     # deep-merged over remote defaults
@@ -137,7 +138,7 @@ graders:
   - ref: github.com/myorg/grader-pack@v2.1#graders/code-quality
 
   # Floating ref — allowed locally, blocked by `waza run --frozen`
-  - ref: github.com/waza-evals/coherence@latest
+  - ref: example.com/acme/coherence@latest
 ```
 
 Grammar (EBNF):
@@ -160,15 +161,15 @@ The shape mirrors Go modules deliberately: developers already understand it, and
 schema: 1
 generated_at: 2026-06-19T13:00:00Z
 graders:
-  - ref: github.com/waza-evals/fact@v1.0.3
+  - ref: example.com/acme/fact@v1.0.3
     resolved: v1.0.3
     digest: sha256:9f3a...c1
     source:
       kind: git
-      url: https://github.com/waza-evals/fact.git
+      url: https://example.com/acme/fact.git
       commit: 6a8d2e3f...
     manifest_digest: sha256:1c2d...
-  - ref: github.com/waza-evals/coherence@latest
+  - ref: example.com/acme/coherence@latest
     resolved: v0.7.1            # captured at lock time
     digest: sha256:aa11...ff
     source: { ... }
@@ -201,7 +202,7 @@ The directory structure under that root is:
     sha256/
       9f/3a.../grader.tar.gz    # content-addressed grader artifact
   refs/
-    github.com/waza-evals/fact/
+    example.com/acme/fact/
       v1.0.3 -> ../../blobs/sha256/9f/3a...
 ```
 
@@ -234,14 +235,14 @@ Storing only env-var *names* in the file (not the secrets themselves) keeps the 
 A grader manifest may declare `requires:`:
 
 ```yaml
-# github.com/waza-evals/fact/v1.0.3/waza-grader.yaml
+# example.com/acme/fact/v1.0.3/waza-grader.yaml
 schema: 1
 kind: grader
 name: fact
 runtime: wasm                   # or "program"
 artifact: fact.wasm
 requires:
-  - ref: github.com/waza-evals/judge-prompts@v0.4   # shared rubric library
+  - ref: example.com/acme/judge-prompts@v0.4   # shared rubric library
 ```
 
 Resolution is **flat** in v1: the full transitive set is materialized into the lockfile. Conflicts (same `ref` resolved to two different versions) are an error in v1 — we ship a SAT-style resolver only if real users hit conflicts. This mirrors Go's MVS philosophy (pick the minimum version that satisfies all requirements) but without the resolver complexity; in v1 we simply forbid conflicts and let the user pin.
@@ -267,13 +268,13 @@ waza registry list [--eval ./eval.yaml]
   "generated_at": "2026-06-19T12:00:00Z",
   "entries": [
     {
-      "ref": "github.com/waza-evals/fact",
+      "ref": "example.com/acme/fact",
       "latest": "v1.0.3",
       "kind": "grader",
       "runtime": "wasm",
       "summary": "Factuality grader using LLM-as-judge over evidence spans.",
       "tags": ["factuality", "rag", "judge"],
-      "homepage": "https://github.com/waza-evals/fact"
+      "homepage": "https://example.com/acme/fact"
     }
   ]
 }
@@ -298,7 +299,7 @@ The merge result is what `Validate()` sees, so remote grader authors still own t
 Example:
 
 ```yaml
-# Remote: github.com/waza-evals/fact@v1.0.3/waza-grader.yaml
+# Remote: example.com/acme/fact@v1.0.3/waza-grader.yaml
 config:
   threshold: 0.7
   judge:
@@ -308,7 +309,7 @@ config:
 
 ```yaml
 # Local eval.yaml
-- ref: github.com/waza-evals/fact@v1.0.3
+- ref: example.com/acme/fact@v1.0.3
   weight: 2.0
   config:
     threshold: 0.85         # overrides 0.7
@@ -325,8 +326,8 @@ Effective config: `{threshold: 0.85, judge: {model: gpt-4o-mini, temperature: 0.
 ```bash
 waza init my-eval \
   --skill my-skill \
-  --grader github.com/waza-evals/fact@v1 \
-  --grader github.com/waza-evals/coherence@v0.7
+  --grader example.com/acme/fact@v1 \
+  --grader example.com/acme/coherence@v0.7
 ```
 
 This generates `my-eval/eval.yaml` with both grader refs plus a populated `my-eval/eval.lock.yaml`, and (offline-capable on re-run) warms the cache.
@@ -413,7 +414,7 @@ limits:
   filesystem: false
 metadata:
   summary: "Factuality grader using LLM-as-judge."
-  homepage: "https://github.com/waza-evals/fact"
+  homepage: "https://example.com/acme/fact"
   license: "Apache-2.0"
 ```
 
@@ -480,7 +481,7 @@ sequenceDiagram
 | Malicious WASM exhausts host | Per-grader memory/CPU limits enforced by the selected WASM runtime; default deny on fs/net; opt-in capability acknowledgement in `eval.yaml`. |
 | Private repo token leakage | Tokens read from env or `gh auth`; never written to lockfile or results.json; redacted in `--verbose` logs. |
 | Cache poisoning | Content-addressed cache (sha256); on read, digest is re-verified before use. |
-| Typosquatting in federated index | Hosts are explicit (`github.com/waza-evals/...`); no short names; `waza registry add` shows the full ref and (post-v1) signature info before writing the lockfile. |
+| Typosquatting in federated index | Hosts are explicit (`example.com/acme/...`); no short names; `waza registry add` shows the full ref and (post-v1) signature info before writing the lockfile. |
 | Compromised index URL | Lockfiles protect subsequent runs by pinning already-trusted digests. First-use substitution still requires trusted metadata, signatures, or explicit user trust; otherwise a hostile index can publish a malicious artifact with its own matching digest. |
 
 ## 10. Compatibility considerations
@@ -490,7 +491,7 @@ sequenceDiagram
 - **Results JSON.** Per-grader records gain a `source` field (`{ kind: "local" | "remote", ref?, digest? }`) so the dashboard (`web/`) can distinguish registry graders.
 - **Determinism.** Same lockfile + same agent output = same grader output, modulo non-determinism inside the grader itself (e.g., LLM-judge graders). Remote graders do not introduce new non-determinism.
 - **Telemetry.** `docs/TELEMETRY.md` gains a section: when telemetry is enabled, we emit grader `ref` + `digest` + duration, never config values.
-- **OpenAI Evals import (#14).** The mapping layer can emit `ref:` entries pointing at a future `github.com/waza-evals/openai-compat/*` namespace, without changing this design.
+- **OpenAI Evals import (#14).** The mapping layer can emit `ref:` entries pointing at a future `example.com/acme/openai-compat/*` namespace, without changing this design.
 
 ## 11. Phased rollout
 
@@ -539,7 +540,7 @@ Each phase is independently shippable and delivers user-visible value. Backend s
 - `waza registry vet <ref>` (static analysis: imported capabilities, declared limits, license).
 - Diamond-dependency resolver (only if real users hit it).
 - Backend alternatives: OCI registry backend, GitHub Releases backend (`#16` decision).
-- Public `waza.dev/registry` index, hosted seed graders under `github.com/waza-evals/*`.
+- Public `waza.dev/registry` index, hosted seed graders under `example.com/acme/*`.
 
 ## 12. Open questions
 
@@ -609,12 +610,12 @@ graders:
       regex_match: ['\[\d+\]']
 
   # Remote, registry-distributed
-  - ref: github.com/waza-evals/fact@v1.0.3
+  - ref: example.com/acme/fact@v1.0.3
     weight: 2.0
     config:
       threshold: 0.85
 
-  - ref: github.com/waza-evals/coherence@v0.7.1
+  - ref: example.com/acme/coherence@v0.7.1
 
   # Internal, private grader from a custom index
   - ref: registry.internal.example.com/quality/safety@v3
@@ -628,22 +629,22 @@ graders:
 schema: 1
 generated_at: 2026-06-19T13:00:00Z
 graders:
-  - ref: github.com/waza-evals/fact@v1.0.3
+  - ref: example.com/acme/fact@v1.0.3
     resolved: v1.0.3
     digest: sha256:9f3a4b2c1d0e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a
     manifest_digest: sha256:1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d
     source:
       kind: git
-      url: https://github.com/waza-evals/fact.git
+      url: https://example.com/acme/fact.git
       commit: 6a8d2e3f4c5b6a7d8e9f0a1b2c3d4e5f6a7b8c9d
     runtime: wasm
     requires: []
-  - ref: github.com/waza-evals/coherence@v0.7.1
+  - ref: example.com/acme/coherence@v0.7.1
     resolved: v0.7.1
     digest: sha256:aa1122334455...
     source:
       kind: git
-      url: https://github.com/waza-evals/coherence.git
+      url: https://example.com/acme/coherence.git
       commit: bbccddeeff00...
     runtime: program
     requires: []
@@ -656,7 +657,7 @@ graders:
       reference: v3.2.1
     runtime: wasm
     requires:
-      - ref: github.com/waza-evals/judge-prompts@v0.4
+      - ref: example.com/acme/judge-prompts@v0.4
         resolved: v0.4.0
         digest: sha256:99aabbccdd...
 ```

@@ -79,3 +79,63 @@ func TestPassHatK(t *testing.T) {
 		})
 	}
 }
+
+func TestPassAtK(t *testing.T) {
+	tests := []struct {
+		name            string
+		successes, n, k int
+		want            float64
+	}{
+		{"always passes", 3, 3, 3, 1.0},
+		{"never passes", 0, 5, 5, 0.0},
+		{"k=1 is the per-trial pass rate", 2, 3, 1, 2.0 / 3.0},
+		{"one of three, k=2", 1, 3, 2, 2.0 / 3.0}, // 1 - C(2,2)/C(3,2)
+		{"one of three, k=3", 1, 3, 3, 1.0},
+		{"one of five, k=2", 1, 5, 2, 0.4}, // 1 - C(4,2)/C(5,2) = 1 - 6/10
+		{"failures fewer than k", 4, 5, 2, 1.0},
+		{"k above trials", 3, 3, 4, 0.0},
+		{"k below one", 3, 3, 0, 0.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := PassAtK(tt.successes, tt.n, tt.k)
+			if math.Abs(got-tt.want) > 1e-9 {
+				t.Errorf("PassAtK(%d, %d, %d) = %f, want %f", tt.successes, tt.n, tt.k, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPassAtKZeroPassesIsPositiveZero(t *testing.T) {
+	for k := 1; k <= 3; k++ {
+		if got := PassAtK(0, 3, k); got != 0 || math.Signbit(got) {
+			t.Errorf("PassAtK(0, 3, %d) = %g, want +0", k, got)
+		}
+	}
+}
+
+func TestPassAtKKeepsPrecisionNearZero(t *testing.T) {
+	// One pass in a million trials is 1e-6 at k=1 and about 2e-6 at k=2; 1 - product would lose digits.
+	got := PassAtK(1, 1_000_000, 2)
+	if want := 2.0 / 1_000_000; math.Abs(got-want)/want > 1e-13 {
+		t.Errorf("PassAtK(1, 1e6, 2) = %g, want %g", got, want)
+	}
+}
+
+func TestPassAtKAndPassHatKBracketTheCurve(t *testing.T) {
+	for n := 1; n <= 12; n++ {
+		for c := 0; c <= n; c++ {
+			prevAt, prevHat := 0.0, 1.0
+			for k := 1; k <= n; k++ {
+				at, hat := PassAtK(c, n, k), PassHatK(c, n, k)
+				if k == 1 && at != hat {
+					t.Fatalf("n=%d c=%d: pass@1 %g != pass^1 %g", n, c, at, hat)
+				}
+				if at < prevAt-1e-12 || hat > prevHat+1e-12 || hat > at+1e-12 {
+					t.Fatalf("n=%d c=%d k=%d: pass@k %g, pass^k %g not ordered", n, c, k, at, hat)
+				}
+				prevAt, prevHat = at, hat
+			}
+		}
+	}
+}

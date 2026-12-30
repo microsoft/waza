@@ -78,8 +78,10 @@ export type BootstrapCI = ConfidenceInterval;
 
 export interface ReliabilitySummary {
   successRateCI?: ConfidenceInterval;
-  /** Stored pass^k estimates: index k-1, averaged over tasks, not pass@k. */
+  /** Stored pass^k estimates: index k-1, all k trials pass, averaged over tasks. */
   passHatK?: number[];
+  /** Stored pass@k estimates: index k-1, at least one of k trials passes, averaged over tasks. */
+  passAtK?: number[];
 }
 
 export interface SessionDigest {

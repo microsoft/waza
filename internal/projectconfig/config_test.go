@@ -57,7 +57,7 @@ func TestNew_ReturnsAllDefaults(t *testing.T) {
 		t.Fatalf("Registries length = %d, want 1", len(cfg.Registries))
 	}
 	assertEqual(t, "Registries[0].Name", "public", cfg.Registries[0].Name)
-	assertEqual(t, "Registries[0].URL", "https://github.com/waza-evals", cfg.Registries[0].URL)
+	assertEqual(t, "Registries[0].URL", "https://example.com/waza-registry", cfg.Registries[0].URL)
 }
 
 func TestLoad_FullConfig(t *testing.T) {
@@ -534,5 +534,33 @@ func assertBoolPtr(t *testing.T, field string, want bool, got *bool) {
 	}
 	if *got != want {
 		t.Errorf("%s = %v, want %v", field, *got, want)
+	}
+}
+
+func TestLoadDefaultsModelPresent(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		want         bool
+	}{
+		{name: "set", config: "defaults:\n  model: gpt-4o\n", want: true},
+		{name: "empty", config: "defaults:\n  model: \"\"\n", want: true},
+		{name: "null", config: "defaults:\n  model: null\n", want: true},
+		{name: "absent", config: "defaults:\n  engine: mock\n", want: false},
+		{name: "alias", config: "dev: &dev\n  model: gpt-4o\ndefaults: *dev\n", want: true},
+		{name: "merge key", config: "dev: &dev\n  model: gpt-4o\ndefaults:\n  <<: *dev\n", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(dir)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := cfg.Defaults.ModelPresent(); got != tc.want {
+				t.Errorf("ModelPresent() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

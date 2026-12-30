@@ -93,6 +93,78 @@ func TestRunnerServerCancellationWaitsForRuntimeConstruction(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
+func TestRunnerServerShutdownWaitsPastPreviousGracePeriod(t *testing.T) {
+	srv, err := New(Config{Port: freePort(t), ResultsDir: t.TempDir(), NoBrowser: true, Logger: discardLogger()})
+	require.NoError(t, err)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /api/slow", func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+	srv.srv.Handler = mux
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- srv.ListenAndServe(ctx) }()
+	waitForHealthEndpoint(t, srv.cfg.Port)
+
+	responseDone := make(chan error, 1)
+	go func() {
+		response, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/slow", srv.cfg.Port))
+		if err != nil {
+			responseDone <- err
+			return
+		}
+		status := response.Status
+		closeErr := response.Body.Close()
+		if closeErr != nil {
+			responseDone <- closeErr
+			return
+		}
+		if response.StatusCode != http.StatusOK {
+			responseDone <- fmt.Errorf("slow request returned %s", status)
+			return
+		}
+		responseDone <- nil
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow handler did not start")
+	}
+	cancel()
+	select {
+	case err := <-serverDone:
+		t.Fatalf("server exited before the old 10s grace period elapsed: %v", err)
+	case <-time.After(11 * time.Second):
+	}
+	select {
+	case err := <-serverDone:
+		t.Fatalf("server exited before the handler finished: %v", err)
+	default:
+	}
+	close(release)
+	select {
+	case err := <-responseDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow handler response did not complete")
+	}
+	require.NoError(t, <-serverDone)
+}
+
 func TestRunnerServerCancellationInterruptsPartialUpload(t *testing.T) {
 	srv, err := New(Config{Port: freePort(t), ResultsDir: t.TempDir(), NoBrowser: true, Logger: discardLogger()})
 	require.NoError(t, err)

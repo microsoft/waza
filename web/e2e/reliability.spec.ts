@@ -3,6 +3,7 @@ import type { RunDetail } from "../src/api/client";
 import { mockAllAPIs } from "./helpers/api-mock";
 import { RUN_DETAIL } from "./fixtures/mock-data";
 import { RECORDED_RELIABILITY as recorded } from "./fixtures/reliability-data";
+import promptJudging from "./fixtures/prompt-judging.json" with { type: "json" };
 
 async function showDetail(page: Page, detail: RunDetail) {
   await mockAllAPIs(page);
@@ -51,7 +52,7 @@ test.describe("Recorded trial reliability", () => {
     await expect(curve).toContainText("pass^1: 83.3%");
     await expect(curve).toContainText("pass^2: 66.7%");
     await expect(curve).toContainText("pass^3: 50.0%");
-    await expect(curve).toContainText("not pass@k or a guarantee");
+    await expect(page.getByTestId("reliability-summary")).toContainText("not guarantees");
     await expect(page.getByTestId("significance-badge")).toHaveCount(0);
   });
 
@@ -63,6 +64,7 @@ test.describe("Recorded trial reliability", () => {
     }
     await expect(page.getByTestId("suite-success-rate-ci")).toContainText("Not assessed");
     await expect(page.getByTestId("pass-hat-k")).toContainText("Not assessed");
+    await expect(page.getByTestId("pass-at-k")).toContainText("Not assessed");
     await expect(page.getByTestId("pass-rate-ci")).toHaveCount(0);
     await expect(page.getByTestId("ci-range")).toHaveCount(3);
   });
@@ -73,6 +75,7 @@ test.describe("Recorded trial reliability", () => {
       statistics: {
         successRateCI: { lower: 0, upper: 0.6576197724933469, mean: 0, confidenceLevel: 0.95 },
         passHatK: [0, 0, 0],
+        passAtK: [0, 0, 0],
       },
       tasks: recorded.tasks.map((task) => ({
         ...task, outcome: "failed",
@@ -85,6 +88,7 @@ test.describe("Recorded trial reliability", () => {
     await expect(page.getByTestId("suite-success-rate-ci")).toContainText("[0.0%, 65.8%]");
     await expect(page.getByTestId("suite-success-rate-ci")).toContainText("0/2 tasks passed");
     await expect(page.getByTestId("pass-hat-k")).toContainText("pass^3: 0.0%");
+    await expect(page.getByTestId("pass-at-k")).toContainText("pass@3: 0.0%");
   });
 
   test("shows single-trial evidence without creating an interval or curve", async ({ page }) => {
@@ -117,5 +121,36 @@ test.describe("Recorded trial reliability", () => {
     await expect(page.getByTestId("suite-success-rate-ci")).toContainText("Not assessed");
     await expect(page.getByTestId("pass-hat-k")).toContainText("pass^1: 83.3%");
     await expect(page.getByTestId("pass-hat-k").locator("li")).toHaveCount(1);
+    await expect(page.getByTestId("pass-at-k")).toContainText("Not assessed");
   });
+
+  test("shows the producer-emitted pass@k curve beside pass^k", async ({ page }) => {
+    await showDetail(page, promptJudging as RunDetail);
+    const hat = page.getByTestId("pass-hat-k");
+    await expect(hat.locator("li")).toHaveText(["pass^1: 33.3%", "pass^2: 0.0%", "pass^3: 0.0%"]);
+    const at = page.getByTestId("pass-at-k");
+    await expect(at).toContainText("at least one of k trials passes");
+    await expect(at.locator("li")).toHaveText(["pass@1: 33.3%", "pass@2: 66.7%", "pass@3: 100.0%"]);
+  });
+
+  for (const [name, curve] of [
+    ["string", "bad"],
+    ["object", { length: 1 }],
+    ["null entry", [null]],
+    ["out-of-range entry", [1.5]],
+    ["string entry", ["0"]],
+  ] as const) {
+    test(`withholds an invalid ${name} curve without hiding the other`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await showDetail(page, {
+        ...recorded,
+        statistics: { passHatK: [0.5], passAtK: curve } as unknown as RunDetail["statistics"],
+      });
+      await expect(page.getByTestId("pass-at-k")).toContainText("Withheld: invalid recorded pass@k estimates");
+      await expect(page.getByTestId("pass-at-k").locator("li")).toHaveCount(0);
+      await expect(page.getByTestId("pass-hat-k")).toContainText("pass^1: 50.0%");
+      expect(errors).toEqual([]);
+    });
+  }
 });

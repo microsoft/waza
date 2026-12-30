@@ -167,6 +167,7 @@ test.describe("Screenshots", () => {
     await page.goto("/#/runs/run-001");
     await expect(page.getByTestId("task-pass-rate").first()).toContainText("2/3 trials passed");
     await expect(page.getByTestId("pass-hat-k")).toContainText("pass^3: 50.0%");
+    await expect(page.getByTestId("pass-at-k")).toContainText("pass@3: 100.0%");
     for (const path of ["../docs/images/explore/recorded-reliability.png", "../site/public/images/explore/recorded-reliability.png"]) {
       await page.screenshot({ path, animations: "disabled", fullPage: true });
     }

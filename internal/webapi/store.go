@@ -263,16 +263,23 @@ func modelUsageResponses(usage *models.UsageStats) []ModelUsageResponse {
 	return out
 }
 
+// reliabilitySummaryResponse copies recorded suite reliability, or nil when none was recorded.
+func reliabilitySummaryResponse(stats *models.StatisticalSummary) *ReliabilitySummaryResponse {
+	if stats == nil || (stats.SuccessRateCI == nil && len(stats.PassHatK) == 0 && len(stats.PassAtK) == 0) {
+		return nil
+	}
+	return &ReliabilitySummaryResponse{
+		SuccessRateCI: confidenceIntervalResponse(stats.SuccessRateCI),
+		PassHatK:      append([]float64(nil), stats.PassHatK...),
+		PassAtK:       append([]float64(nil), stats.PassAtK...),
+	}
+}
+
 func outcomeToDetail(o *models.EvaluationOutcome) *RunDetail {
 	s := outcomeToSummary(o)
 	detail := &RunDetail{RunSummary: s}
 	detail.RegradeUsage = judgeevidence.ProjectRegradeUsage(o.RegradeUsage)
-	if stats := o.Digest.Statistics; stats != nil && (stats.SuccessRateCI != nil || len(stats.PassHatK) > 0) {
-		detail.Statistics = &ReliabilitySummaryResponse{
-			SuccessRateCI: confidenceIntervalResponse(stats.SuccessRateCI),
-			PassHatK:      append([]float64(nil), stats.PassHatK...),
-		}
-	}
+	detail.Statistics = reliabilitySummaryResponse(o.Digest.Statistics)
 
 	for _, to := range o.TestOutcomes {
 		tr := TaskResult{

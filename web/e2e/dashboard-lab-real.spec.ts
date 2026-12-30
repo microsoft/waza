@@ -1088,6 +1088,8 @@ test.describe("Real dashboard lab", () => {
     await expect(dialog).toContainText("inspection not observable");
     await expect(dialog).toContainText("judge AI Credits 0");
     await expect(dialog).toContainText("Current regrade usage is separate");
+    await expect(dialog).toContainText("pass^k (all k trials pass): pass^1 33.3% · pass^2 0.0% · pass^3 0.0%");
+    await expect(dialog).toContainText("pass@k (at least one of k trials passes): pass@1 33.3% · pass@2 66.7% · pass@3 100.0%");
     await expect(dialog).not.toContainText("PRIVATE_FILE_BODY");
     await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Reports", exact: true }).click();
@@ -1098,6 +1100,7 @@ test.describe("Real dashboard lab", () => {
     expect(report.runs[0].tasks[0].promptJudgingRuns).toEqual(promptJudging.tasks[0]!.promptJudgingRuns);
     expect(report.runs[0].tasks[0].evidenceRuns).toBeUndefined();
     expect(report.runs[0].regradeUsage.aiCredits).toBe(0);
+    expect(report.runs[0].statistics.passAtK).toEqual(promptJudging.statistics.passAtK);
   });
 
   for (const [name, interval] of [
@@ -1174,7 +1177,28 @@ test.describe("Real dashboard lab", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("tab", { name: "Recorded evidence" }).click();
     await expect(dialog).toContainText("pass^k (all k trials pass): Not assessed");
+    await expect(dialog).toContainText("pass@k (at least one of k trials passes): Not assessed");
     await expect(dialog).not.toContainText("Withheld:");
+  });
+
+  test("historical pass^k without pass@k leaves pass@k unassessed, and invalid pass@k is withheld", async ({ page }) => {
+    const summary = { ...savedRuns[0]!, taskCount: 1 };
+    const historical = detail(summary);
+    historical.statistics = { passHatK: [1, 0.5] };
+    const invalid = { ...detail(summary), statistics: { passHatK: [1], passAtK: [1.5] } };
+    for (const [recorded, label] of [
+      [historical, "pass@k (at least one of k trials passes): Not assessed"],
+      [invalid, "Withheld: invalid recorded pass@k estimates"],
+    ] as const) {
+      await mockResults(page, [summary], [recorded]);
+      await page.goto("/#/lab/history");
+      await page.getByRole("button", { name: "custom-skill", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("tab", { name: "Recorded evidence" }).click();
+      await expect(dialog).toContainText(label);
+      await expect(dialog).toContainText("pass^1 100.0%");
+      await page.keyboard.press("Escape");
+    }
   });
 
   for (const [name, trials] of [

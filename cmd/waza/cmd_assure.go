@@ -125,7 +125,7 @@ grader defaults are unchanged. Exit 1 unless strict corpus assessment passes.`,
 				return fmt.Errorf("writing assurance JSON: %w", err)
 			}
 			if report.State != assurance.AssessmentPassed {
-				return &ExitCodeError{Code: 1, Err: errors.New("assurance did not pass; inspect report states, review and evidence")}
+				return &ExitCodeError{Code: 1, Err: errors.New("assurance did not pass; inspect report states, review and evidence"), Verdict: true}
 			}
 			return nil
 		},

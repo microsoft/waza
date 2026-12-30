@@ -116,6 +116,7 @@ func TestParseEvaluationOutcome_NestedHistoricalVersionsRoundTrip(t *testing.T) 
 			require.NotContains(t, string(data), "pass_rate_ci")
 			require.NotContains(t, string(data), "success_rate_ci")
 			require.NotContains(t, string(data), "pass_hat_k")
+			require.NotContains(t, string(data), "pass_at_k")
 		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/projectconfig"
+	"github.com/microsoft/waza/internal/runnerunit"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
 
@@ -102,7 +103,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	go func() {
 		<-ctx.Done()
 		s.logger.Info("shutting down HTTP server")
-		shutdownCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, stop := context.WithTimeout(context.Background(), runnerunit.SubmissionShutdownBound)
 		defer stop()
 		if err := s.srv.Shutdown(shutdownCtx); err != nil {
 			shutdown <- errors.Join(fmt.Errorf("HTTP server shutdown: %w", err), s.srv.Close())

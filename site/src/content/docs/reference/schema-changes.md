@@ -110,6 +110,34 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
 
 ## Changelog
 
+### Pass@k curve (additive results 1.9, #1518)
+
+- Repeated-trial runs (`trials_per_task > 1`) add optional
+  `summary.statistics.pass_at_k` next to `pass_hat_k`. Element *k−1* is the
+  unbiased pass@k estimate 1 − C(n−c, k) / C(n, k), the chance that at least one
+  of *k* trials passes, averaged over tasks for *k* = 1 up to the fewest trials
+  any task ran. It uses the same recorded `passed_runs`/`total_runs` and
+  omission rules as `pass_hat_k`, so `pass_at_k[0]` equals `pass_hat_k[0]`.
+- Run detail maps it to `statistics.passAtK`. This is an optional addition under
+  writer `1.9`, not a version bump. Historical results are never backfilled;
+  readers show **Not assessed**. Task status, `success_rate`, `pass_hat_k`,
+  intervals, `waza gate` and exit codes are unchanged.
+
+### Skill-impact efficiency deltas (additive results 1.9, #1170)
+
+- Complete `skill_impact.trials.pairs[]` gain optional `efficiency` with
+  `measures` (`candidate`, `baseline`, `delta`, optional `relative_delta`) and an
+  `unavailable` map of measure to reason. The per-task trial `summary` gains
+  `efficiency` with per-measure `unit`, `source`, `pairs`, `unavailable`, means,
+  `mean_delta`, optional `delta_std_dev` and `relative_mean_delta`, plus a list of
+  measures no pair could compare. Top-level `skill_impact_summary` gains the same
+  `efficiency` shape, counting all pairs and weighting task means equally.
+- Measures are actor-session `input_tokens`, `output_tokens`, provider-reported
+  `ai_credits`, `duration_ms`, `tool_calls` and `tool_errors`. Unavailable and
+  non-comparable values are omitted with a reason, never written as zero, and cost
+  is never estimated. Quality fields are unchanged. See
+  [repeated baseline trials](../cli/#repeated-baseline-trials).
+
 ### Repeated skill-impact trials (additive results 1.9, #1169)
 
 - With `waza run --baseline` and `trials_per_task` (or `--trials`) of 1 or more, each task's
@@ -118,11 +146,12 @@ unchanged; it does not downgrade scenario discovery semantics to `1.x`.
   statuses and, for complete comparable pairs, `quality`. Its `summary` counts pairs by
   state and adds descriptive paired `quality` (wins, ties, losses, pass rates,
   `mean_score_delta`, optional `score_delta_std_dev`, `low_sample`).
-- Missing quality is omitted with `quality_unavailable`, never written as zero.
-  Pairwise judge verdicts stay in `pairwise_summary`.
+- The top-level optional `skill_impact_summary` sums pair counts and weights tasks
+  equally for quality. Missing quality is omitted with `quality_unavailable`, never
+  written as zero. Pairwise judge verdicts stay in `pairwise_summary`.
 - This is an optional addition under writer `1.9`, not a version bump. Historical
-  results are not backfilled, and `waza grade` does not recompute it, like the rest of
-  `skill_impact`. See [repeated baseline trials](../cli/#repeated-baseline-trials).
+  results are not backfilled. `waza grade` rebuilds regraded tasks without
+  `skill_impact` and drops `skill_impact_summary`; rerun `waza run --baseline` to refresh. See [repeated baseline trials](../cli/#repeated-baseline-trials).
 
 ### Partial grader evidence (additive results 1.9, #1114)
 

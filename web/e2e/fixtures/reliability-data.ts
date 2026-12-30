@@ -9,6 +9,7 @@ export const RECORDED_RELIABILITY: RunDetail = {
   statistics: {
     successRateCI: { lower: 0.09453120573423074, upper: 0.9054687942657693, mean: 0.5, confidenceLevel: 0.95 },
     passHatK: [5 / 6, 2 / 3, 0.5],
+    passAtK: [5 / 6, 1, 1],
   },
   tasks: [
     {

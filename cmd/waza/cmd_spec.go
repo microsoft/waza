@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/specverify"
+	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -79,10 +80,10 @@ fill deterministic coverage gaps with the configured judge model.`,
 
 func runSpecVerifyCommand(cmd *cobra.Command, args []string, flags *specVerifyFlags) error {
 	if flags.format != "human" && flags.format != "json" && flags.format != "github-actions" {
-		return fmt.Errorf("invalid format %q: expected human, json, or github-actions", flags.format)
+		return specInvalidOptionsError(fmt.Errorf("invalid format %q: expected human, json, or github-actions", flags.format))
 	}
 	if flags.failThreshold < 1 {
-		return fmt.Errorf("--threshold must be at least 1")
+		return specInvalidOptionsError(errors.New("--threshold must be at least 1"))
 	}
 	if flags.fail {
 		flags.warn = false
@@ -149,7 +150,7 @@ func runSpecVerifyCommand(cmd *cobra.Command, args []string, flags *specVerifyFl
 	case "human":
 		renderSpecVerifyHuman(cmd.OutOrStdout(), report)
 	case "json":
-		if err := renderSpecVerifyJSON(cmd.OutOrStdout(), report); err != nil {
+		if err := renderSpecVerifyJSON(specOutputWriter{w: cmd.OutOrStdout()}, report); err != nil {
 			return err
 		}
 	case "github-actions":
@@ -166,13 +167,13 @@ func resolveSpecSkillPath(input string) (string, error) {
 	if strings.TrimSpace(input) == "" {
 		input = "."
 	}
-	path, err := filepath.Abs(input)
+	path, err := workspace.Abs(input)
 	if err != nil {
 		return "", fmt.Errorf("resolving skill path: %w", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", fmt.Errorf("invalid skill path %q: %w", input, err)
+		return "", specSkillStatError(err, fmt.Errorf("invalid skill path %q: %w", input, err))
 	}
 	if info.IsDir() {
 		candidate := filepath.Join(path, "SKILL.md")
@@ -182,7 +183,7 @@ func resolveSpecSkillPath(input string) (string, error) {
 		return resolveSingleDiscoveredSkill(path)
 	}
 	if filepath.Base(path) != "SKILL.md" {
-		return "", fmt.Errorf("expected SKILL.md or skill directory, got %s", input)
+		return "", specSkillNotFoundError(fmt.Errorf("expected SKILL.md or skill directory, got %s", input))
 	}
 	return path, nil
 }
@@ -209,22 +210,22 @@ func resolveSingleDiscoveredSkill(root string) (string, error) {
 		return "", fmt.Errorf("searching for SKILL.md under %s: %w", root, err)
 	}
 	if len(found) == 0 {
-		return "", fmt.Errorf("no SKILL.md found under %s", root)
+		return "", specSkillNotFoundError(fmt.Errorf("no SKILL.md found under %s", root))
 	}
 	if len(found) > 1 {
-		return "", fmt.Errorf("multiple SKILL.md files found under %s; pass --skill or run from a skill directory", root)
+		return "", specSkillAmbiguousError(fmt.Errorf("multiple SKILL.md files found under %s; pass --skill or run from a skill directory", root))
 	}
 	return found[0], nil
 }
 
 func resolveSpecEvalPath(input, skillPath string) (string, error) {
 	if strings.TrimSpace(input) != "" {
-		path, err := filepath.Abs(input)
+		path, err := workspace.Abs(input)
 		if err != nil {
 			return "", fmt.Errorf("resolving eval path: %w", err)
 		}
 		if _, err := os.Stat(path); err != nil {
-			return "", fmt.Errorf("invalid eval path %q: %w", input, err)
+			return "", specEvalPathError(err, fmt.Errorf("invalid eval path %q: %w", input, err))
 		}
 		return path, nil
 	}
@@ -243,7 +244,20 @@ func resolveSpecEvalPath(input, skillPath string) (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("no eval.yaml found for %s; pass --eval or provide eval.yaml as the second argument", skillPath)
+	// Fall back to the workspace layout `waza check` and `waza run` resolve,
+	// such as evals/<skill>/eval.yaml and .waza.yaml paths.evals (#1644).
+	skillName := parseSkillName(skillPath)
+	if skillName == "" {
+		skillName = filepath.Base(skillDir)
+	}
+	path, err := workspace.FindEvalForSkill(workspace.SkillInfo{Name: skillName, Dir: skillDir})
+	if err != nil {
+		return "", fmt.Errorf("finding eval for %s: %w", skillPath, err)
+	}
+	if path != "" {
+		return path, nil
+	}
+	return "", specEvalNotFoundError(fmt.Errorf("no eval.yaml found for %s; pass --eval or provide eval.yaml as the second argument", skillPath))
 }
 
 func resolveSpecJudgeModel(evalPath, override string) (string, error) {
@@ -260,7 +274,7 @@ func resolveSpecJudgeModel(evalPath, override string) (string, error) {
 	if spec.ModelID != "" {
 		return spec.ModelID, nil
 	}
-	return "", errors.New("--semantic requires --judge-model or config.judge_model/config.model in eval.yaml")
+	return "", errSpecJudgeModelMissing
 }
 
 type specVerifyEvalConfig struct {
@@ -271,13 +285,13 @@ type specVerifyEvalConfig struct {
 func specverifyLoadEvalConfig(evalPath string) (*specVerifyEvalConfig, error) {
 	data, err := os.ReadFile(evalPath)
 	if err != nil {
-		return nil, fmt.Errorf("reading eval.yaml: %w", err)
+		return nil, &specverify.InputError{Err: fmt.Errorf("reading eval.yaml: %w", err)}
 	}
 	var raw struct {
 		Config specVerifyEvalConfig `yaml:"config"`
 	}
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parsing eval.yaml: %w", err)
+		return nil, &specverify.InputError{Err: &specEvalDecodeError{err: fmt.Errorf("parsing eval.yaml: %w", err)}}
 	}
 	return &raw.Config, nil
 }

@@ -16,9 +16,9 @@ are built from the same content as the website; see the
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 10, 2026):** the latest published standalone CLI is
-`v0.42.5` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.5),
-tag `v0.42.5`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 19, 2026):** the latest published standalone CLI is
+`v0.42.9` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.9),
+tag `v0.42.9`). Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
@@ -147,26 +147,26 @@ Or browse the [GitHub Releases](https://github.com/microsoft/waza/releases) page
 
 ### Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires Go 1.27.4+, while the `v0.42.5` tag checked out below declares Go 1.26.4 and requires Go 1.26.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
+Prerequisites depend on the revision: current source/HEAD requires Go 1.27.5+, while the `v0.42.9` tag checked out below declares Go 1.27.4 and requires Go 1.27.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
 
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.5 https://github.com/microsoft/waza.git
+git clone --branch v0.42.9 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.5
+make build VERSION=0.42.9
 ./waza <waza command line>
 ```
 
-The `v0.42.5` tag carries `0.42.5` in `version.txt` and `extension.yaml`,
+The `v0.42.9` tag carries `0.42.9` in `version.txt` and `extension.yaml`,
 unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.5` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.9` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -283,6 +283,12 @@ contract and the
 
 ## Quick Start
 
+`waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
+the command reports a setup problem and exits with code 2 before running the
+evaluation. See the
+[project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
+to correct the reported problem.
+
 For contributor regression gates and sanitized MCP, CLI, and repository
 recorded-outcome examples, see the [compatibility corpus](docs/COMPATIBILITY.md)
 and [example guide](examples/compatibility/README.md). Run `NO_COLOR=1 make test-compat`
@@ -368,8 +374,9 @@ waza suggest skills/my-skill --dry-run
 waza suggest skills/my-skill --apply
 
 # Discover shared registry graders and add one to an eval
+# (example.com/acme/fact is a placeholder: replace it with a published module's host/owner/repo)
 waza registry search factual --kind grader
-waza registry add github.com/waza-evals/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
+waza registry add example.com/acme/fact#factuality@v1.0.0 --eval eval.yaml --name factuality
 
 # Verify eval coverage against SKILL.md requirements
 waza spec verify skills/my-skill evals/my-skill/eval.yaml
@@ -452,6 +459,9 @@ to create or update evals and guide eval-driven implementation. It provides the
 canonical workflow, target-specific validation steps, and a reusable delegation prompt.
 
 ## Commands
+
+Use `waza <command> --help` for supported flags and arguments. An unknown
+subcommand or help topic exits nonzero, as do stray arguments to flag-only commands.
 
 ### `waza aggregate` (v0.41.0+)
 
@@ -658,8 +668,11 @@ but does not authenticate its assertion or change the execution outcome. See
 [portable external execution adapters](site/src/content/docs/guides/runner-adapters.mdx).
 
 **Release qualification (available in v0.42.0):** the manual `Release
-Qualification` workflow accepts only the exact current `main` commit and
-uploads evidence and an assurance package to that workflow run. It creates no
+Qualification` workflow accepts the exact current `main` commit or, after
+`main` moves on, the newest release-metadata commit while `main` still carries
+its version, dispatched from a pinned `release-candidate/vX.Y.Z` branch (see
+[candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)).
+It uploads evidence and an assurance package to that workflow run. It creates no
 version tag, GitHub Release, or public registry image. The tag release path
 reuses the same validation, binary/image build, attestations, offline
 verification, and evidence packaging before publication. Only the tag-release
@@ -779,6 +792,8 @@ enforcement**. Invalid configuration exits 1; unresolved/unsupported prerequisit
 warn and exit 0 unless `--strict` selects exit 1. Existing `run`, `grade`, `check`,
 and `gate` behavior is unchanged. The independently versioned `waza.preflight`
 report is not evaluation results and is excluded from results/dashboard discovery.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; the JSON `executor` field is unchanged.
 Ref-only eval graders with a missing pinned cache stay unresolved: their effective
 name is supplied by the preset/fallback after expansion. Known explicit duplicate
 names remain invalid. Task/checkpoint graders still require inline declarations.
@@ -930,7 +945,7 @@ wildcard-directory globs; otherwise they use a matching literal directory.
 Incompatible or unsafe configurations fail before writing. The task glob must
 select only generated task files, not evals, fixtures or metadata. For example,
 `fixtures/*.yaml` works, while `fixtures/*` also selects `.gitkeep` and is rejected.
-Scenario scaffolding rejects symlinked parent directories in the selected
+Eval and scenario scaffolding reject symlinked parent directories in the selected
 output path, including the scaffold root and generated task/fixture parents.
 Use a physical output path instead. Relative paths start at the retained working
 directory; absolute paths are admitted from their filesystem root. Only the
@@ -988,7 +1003,7 @@ waza new eval code-explainer --output evals/custom-code-explainer/eval.yaml
 
 ### `waza new task from-prompt <prompt> <task-path>`
 
-Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (response text, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root.
+Run a prompt through Copilot and generate a task YAML with inferred validators based on observed behavior (a non-blank response, tool usage, and invoked skills). Generated `tool_constraint` validators normalize recorded paths inside the temporary recording workspace to relative `path_pattern` regexes that match whole path components with portable `[/\\]` separators, and omit `path_pattern` when a tool targets the workspace root. The generated `check-response` `text` validator does not copy the recorded answer; its `regex_match` requires a non-blank response, so a reworded but equivalent rerun passes. Add `contains` phrases or a `prompt` grader to assert the answer's content.
 
 | Flag | Description |
 |------|-------------|
@@ -1034,7 +1049,7 @@ Run an evaluation benchmark from a spec file.
 | `--no-cache` | | Explicitly disable result caching |
 | `--cache-dir <dir>` | | Cache directory (default: `.waza-cache`) |
 | `--reporter <spec>` | | Output reporters: `json` (default), `junit:<path>` (repeatable; missing parent directories are created) |
-| `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores |
+| `--baseline` | | A/B testing mode — runs each task twice (without skill = baseline, with skill = normal) and computes improvement scores. With `--trials N`, run N of each arm is paired into `skill_impact.trials` with descriptive win/tie/loss and score-delta summaries plus actor-session efficiency deltas (tokens, AI credits, duration, tool calls) ([details](https://microsoft.github.io/waza/reference/cli/#repeated-baseline-trials)) |
 | `--discover` | | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | Generate a Copilot suggestion report based on test outcomes (`mock` engine emits a deterministic fake report) |
@@ -1098,8 +1113,10 @@ Resolve remote grader refs and write `waza.lock`. When passed an eval file, `waz
 
 ```bash
 waza get eval.yaml
-waza get github.com/waza-evals/fact#factuality@v1.0.0
+waza get example.com/acme/fact#factuality@v1.0.0
 ```
+
+`example.com/acme/fact` is a placeholder used throughout these docs; replace it with the `host/owner/repo` of a published module that contains a `waza.registry.yaml`. If git reports that the repository does not exist, Waza fails with `registry module <host/owner/repo> was not found at <url>` and suggests `git ls-remote <url>` to check the ref and your access.
 
 **Exit Codes**
 
@@ -1301,18 +1318,24 @@ waza run eval.yaml --snapshot ./snapshots/
 # Re-check internal consistency (offline, fast)
 waza replay ./snapshots/my-task-run1.json
 
-# Bisect two snapshots and find first divergent turn
+# Find the first divergent turn in two snapshots' tool-call sequences
 waza replay ./snapshots/a.json --bisect ./snapshots/b.json --json
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--mode <mode>` | Replay mode: `model-replay` (default, offline consistency check) or `live` (unsupported; exits `2`) |
-| `--bisect <file>` | Path to second snapshot to bisect against the primary |
+| `--bisect <file>` | Compare the ordered tool names and arguments in a second snapshot against the primary |
 | `--json` | Emit machine-readable JSON instead of human summary |
-| `--strict` | Re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
+| `--strict` | In `model-replay` mode, re-check final status against explicitly recorded grader and checkpoint outcomes (default true) |
 
-Exit codes: `0` match, `1` divergence, `2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
+With `--bisect`, a match means only that the ordered tool names and arguments
+match, including the number of calls; it does not mean the snapshots or their
+outcomes match. JSON keeps `match` and identifies its scope with
+`"comparison_scope": "tool_names_and_arguments"`.
+
+Exit codes: `0` tool-call sequences match or replay succeeds, `1` divergence,
+`2` snapshot load/parse/I/O, JSON output, unsupported live mode, or unknown mode error.
 
 ### `waza adversarial`
 
@@ -1366,6 +1389,8 @@ Generate a skill-to-eval coverage grid showing which skills are fully covered, p
 | `--format <fmt>` | `-f` | Output format: `text`, `markdown`, or `json` (default: `text`) |
 | `--path <dir>` | | Additional directory to scan for skills/evals (repeatable) |
 
+Skills are also discovered from a `SKILL.md` at the root and the `.waza.yaml` `paths.skills` directory; evals from `paths.evals`.
+
 ### `waza spec verify [skill-path] [eval.yaml]`
 
 Verify that an eval suite exercises the promises made in `SKILL.md`. The command deterministically parses the description, `USE FOR` triggers, `DO NOT USE FOR` triggers, and parameter blocks into requirement IDs such as `req-use-001` and `req-dont-001`, then maps each requirement to matching task IDs.
@@ -1380,6 +1405,8 @@ Verify that an eval suite exercises the promises made in `SKILL.md`. The command
 | `--threshold <n>` | Uncovered requirement threshold for `--fail` (default: 1) |
 | `--semantic` | Opt in to LLM-assisted semantic matching after deterministic matching |
 | `--judge-model <model>` | Judge model for `--semantic` (defaults to `config.judge_model`, then `config.model`) |
+
+Without an eval path, the eval is found next to `SKILL.md` or in the workspace layout `evals/<skill-name>/eval.yaml` (honoring `.waza.yaml` `paths.evals`).
 
 **Example:**
 
@@ -1448,9 +1475,9 @@ Clear cached evaluation results to force re-execution. `waza cache clear` valida
 
 ### `waza registry search <query>`
 
-Search configured registry indexes for reusable graders, eval bundles, and datasets. The default public registry source is `https://github.com/waza-evals`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
+Search configured registry indexes for reusable graders, eval bundles, and datasets. No public registry index is published yet (#1202), so the default `public` source is the reserved placeholder `https://example.com/waza-registry`; project-level `.waza.yaml` can override sources with a top-level `registries:` list.
 
-Registry search currently returns bundled sample metadata while live index integration is pending.
+Registry search currently returns bundled placeholder entries on the reserved `example.com` host, with zero stars. They are not published and will not resolve; the command prints a note to stderr in both table and JSON formats.
 
 | Flag | Description |
 |------|-------------|
@@ -1520,8 +1547,26 @@ Performs five types of checks:
 The optional [`compatibility` field](https://agentskills.io/specification#compatibility-field)
 must be a YAML string containing 1-500 decoded, untrimmed Unicode code points.
 Omitting the field passes; an empty string, `null`, or a mapping, sequence, number,
-or boolean produces an advisory spec warning. The check command still exits
-successfully for that warning, but the affected skill is not readiness-compliant.
+or boolean produces an advisory spec warning. By default the check command still exits
+successfully for that warning, but the affected skill is not readiness-compliant;
+`--strict` turns it into a failing exit.
+
+**Gating CI on spec compliance:** add `--strict` to exit 1 when any checked skill
+fails an Agent Skills spec check (`spec-*`, including an invalid optional
+`compatibility`). Heuristic readiness (compliance level, token budget, eval presence,
+links) and best-practice notes such as a missing `license` never affect the exit.
+Without `--strict`, output and exit codes are unchanged.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Check completed; with `--strict`, every checked skill is spec-valid |
+| `1` | `--strict` only: at least one skill failed a spec check (all skills are still reported) |
+| `2` | Usage, configuration, or runtime error, such as an unknown flag or a missing `SKILL.md` |
+
+```bash
+waza check skills/my-skill --strict             # single skill
+waza check --strict --format json > check.json  # every workspace skill, JSON report kept
+```
 
 Provides a plain-language summary and actionable next steps to improve the skill.
 
@@ -1683,7 +1728,7 @@ With two refs, compares the first ref to the second.
 | `--show-unchanged` | Include unchanged files in output |
 | `--strict` | Exit with code 1 if any file exceeds its absolute token limit |
 | `--skills` | Only compare SKILL.md files under configured skill roots |
-| `--threshold <n>` | Fail when any existing file increases by more than n percent (0 = disabled) |
+| `--threshold <n>` | Exit 1 when any existing file increases by more than n percent (0 = disabled) |
 
 Use `--skills` to restrict comparison to SKILL.md files under configured skill
 roots (`skills/`, `.github/skills/`, APM `.apm/skills/` outputs, and
@@ -1954,7 +1999,7 @@ injection or a complete waza verdict from filesystem rewards alone.
 
 Run graders against agent output without executing an agent. Designed for standalone grading of previous eval runs.
 
-File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model. The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
+File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model; legacy prompt graders judge the saved final output, and the judge starts only when such a grader runs (`continue_session` graders are rejected because the actor session has ended). The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
 
 Final prompt graders can opt into `config.evidence_context: {}` to judge frozen
 task/conversation/tool/output evidence in a fresh isolated session, without actor
@@ -2280,7 +2325,7 @@ mcp_mocks:
               issues: []
 
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     weight: 2.0
     config:
@@ -2455,7 +2500,7 @@ checks reject group/world-writable cache parents and private children with
 group/other mode bits. These retained-root checks do not certify Windows ACLs,
 cache confidentiality or whole-filesystem ancestry.
 
-A source build currently emits `results.json` at `schemaVersion` `1.9`; published `v0.39.1` writes `1.7`. Version `1.1` added per-turn checkpoints (`runs[].checkpoints[]`, see #358) and the normalized `runs[].tool_events[]` array (`turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, `duration_ms`; see #366). Version `1.2` added `runs[].snapshot_path` for `waza run --snapshot` artifacts (#367) and the eval-level `adversarial:` block consumed by `waza adversarial --spec` (#365). Version `1.3` adds `session_digest.tool_policy_mode` and `tool_policy_denials` (#585). Version `1.4` adds sanitized `runs[].command_invocations` for declarative CLI mocks (#634). Version `1.5` adds `tasks[].stats.pass_rate_ci` and `summary.statistics.success_rate_ci` and `pass_hat_k`, and stops writing `is_significant`. Version `1.6` adds optional `runs[].evidence` and `runs[].requirement_explanations`. Version `1.7` adds optional frozen `runs[].judge_evidence`, metadata-only `runs[].prompt_judging` observations and separate current-regrade `regrade_usage.sessions` for evidence-enabled prompt graders, plus configured live/mocked `runs[].dependency_modes`. Version `1.8` adds optional `runs[].host_lifecycle` model-turn and host shell evidence projected from structured native session events (omitted when unavailable). Version `1.9` adds optional `runs[].user_input_requests` records for native SDK question callbacks (`config.native_user_input`). Version `1.9` writers may also add optional `runs[].partial_validations` (and `checkpoints[].partial_validations`) when a later grader errors: these are the graders that completed first, kept as unscored evidence while `validations`, scores and the error status stay unchanged (#1114). The saved bundle contains sanitized evidence, whereas API/report metadata does not copy its bodies. See [docs/PRD](docs/PRD.md) and [schema-changes](site/src/content/docs/reference/schema-changes.md) for details.
+A source build currently emits `results.json` at `schemaVersion` `1.9`; published `v0.39.1` writes `1.7`. Version `1.1` added per-turn checkpoints (`runs[].checkpoints[]`, see #358) and the normalized `runs[].tool_events[]` array (`turn`, `sequence`, `tool_call_id`, `tool_name`, `args`, `result`, `success`, `error`, `duration_ms`; see #366). Version `1.2` added `runs[].snapshot_path` for `waza run --snapshot` artifacts (#367) and the eval-level `adversarial:` block consumed by `waza adversarial --spec` (#365). Version `1.3` adds `session_digest.tool_policy_mode` and `tool_policy_denials` (#585). Version `1.4` adds sanitized `runs[].command_invocations` for declarative CLI mocks (#634). Version `1.5` adds `tasks[].stats.pass_rate_ci` and `summary.statistics.success_rate_ci` and `pass_hat_k`, and stops writing `is_significant`. Version `1.6` adds optional `runs[].evidence` and `runs[].requirement_explanations`. Version `1.7` adds optional frozen `runs[].judge_evidence`, metadata-only `runs[].prompt_judging` observations and separate current-regrade `regrade_usage.sessions` for evidence-enabled prompt graders, plus configured live/mocked `runs[].dependency_modes`. Version `1.8` adds optional `runs[].host_lifecycle` model-turn and host shell evidence projected from structured native session events (omitted when unavailable). Version `1.9` adds optional `runs[].user_input_requests` records for native SDK question callbacks (`config.native_user_input`). Version `1.9` writers may also add optional `runs[].partial_validations` (and `checkpoints[].partial_validations`) when a later grader errors: these are the graders that completed first, kept as unscored evidence while `validations`, scores and the error status stay unchanged (#1114). Version `1.9` writers also add optional `summary.statistics.pass_at_k`, the unbiased pass@k curve next to `pass_hat_k` (#1518). The saved bundle contains sanitized evidence, whereas API/report metadata does not copy its bodies. See [docs/PRD](docs/PRD.md) and [schema-changes](site/src/content/docs/reference/schema-changes.md) for details.
 
 Free-form tool arguments (for example an `apply_patch` patch string) remain in
 `tool_events[].args` and the transcript; they are not converted into invented
@@ -2465,7 +2510,7 @@ other shapes log tool identity only, not argument contents or decoder errors.
 This is not artifact redaction: inspect results, transcripts, and session logs
 before sharing them.
 
-The dashboard displays these recorded Wilson intervals and pass^k estimates separately from bootstrap weighted-score intervals, with available trial counts. Missing historical statistics show **Not assessed**; readers never infer them from scores or successful outcomes. None of these intervals is a significance test between runs.
+The dashboard displays these recorded Wilson intervals, pass^k estimates and pass@k estimates separately from bootstrap weighted-score intervals, with available trial counts. Missing historical statistics show **Not assessed**; readers never infer them from scores or successful outcomes. None of these intervals is a significance test between runs.
 
 For custom `.agent.md` targets, `copilot-sdk` enforces the selected agent's `tools:` declaration on initial and resumed turns: omitted means unrestricted, `[]` denies all tools, and a populated list allows only named tools. Runtime enforcement and the implicit `tool_constraint` grader share built-in aliases such as `fileRead`/`readFile`/`view`. Denials fail the run and appear in results, `--session-log` run events, and the dashboard trajectory digest. This is a tool boundary, not host filesystem or network sandboxing. See [custom agent policies](site/src/content/docs/guides/custom-agents.mdx) for MCP names, task overrides, and limitations.
 
@@ -2690,7 +2735,7 @@ config:
   trigger_skill_routing: true
 ```
 
-`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior.
+`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior. An agent-only target (an `.agent.md` with no `SKILL.md`) cannot be invoked through the skill tool, so routing is omitted with a warning.
 
 ### CSV Dataset Support
 
@@ -2961,7 +3006,7 @@ curl -fsSL https://raw.githubusercontent.com/microsoft/waza/main/install.sh | ba
 
 **Option 2: Install from source**
 ```bash
-# Requires Go 1.27.4+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
+# Requires Go 1.27.5+, Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+, npm 9.6.5+
 git clone https://github.com/microsoft/waza.git
 cd waza
 git lfs install
@@ -2998,7 +3043,7 @@ jobs:
 
 | Requirement | Details |
 |-------------|---------|
-| **Go Version** | 1.27.4 or higher |
+| **Go Version** | 1.27.5 or higher |
 | **Executor** | Use `mock` with local graders for a harness check; inspect hooks and dependencies separately |
 | **Copilot Auth** | Required for the default `copilot-sdk` route; set `GITHUB_TOKEN` in CI. Custom providers can be configured with `COPILOT_BASE_URL` or `COPILOT_PROVIDER_BASE_URL` instead. |
 | **Exit Codes** | 0=success, 1=test failure, 2=config error |
@@ -3111,10 +3156,11 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 - **[Tutorial](docs/TUTORIAL.md)** - Getting started with writing skill evals
 - **[CI Integration](docs/SKILLS_CI_INTEGRATION.md)** - GitHub Actions workflows for skill evaluation
 - **[Token Management](docs/TOKEN-LIMITS.md)** - Tracking and optimizing skill context size
+- **[Troubleshooting Errors](https://microsoft.github.io/waza/reference/errors/)** - What the fault line after an error means, `WAZA_ERROR_FORMAT=json`, and every error code with its fix
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for coding guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how outside contributions are accepted (an accepted issue first, then a linked PR) and [AGENTS.md](AGENTS.md) for coding guidelines.
 
 - Use [conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, etc.)
 - Go CI is required: `Build and Test Go Implementation` and `Lint Go Code` must pass

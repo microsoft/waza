@@ -97,8 +97,9 @@ read-only and unavailable in the synthetic demo. See
 **External adapter dispatch** (available in v0.42.0) in **Runner contract**
 translates a pasted work descriptor offline through
 `POST /api/v1/adapter/translate` and shows either the rejection diagnostics or
-the exact public call. **Dispatch through public contract** sends that call once
-to its public HTTP route and shows the adapter status and **Returned manifest**
+the exact public call. A reply that violates the published translation schema
+shows an error and offers no dispatch. **Dispatch through public contract** sends
+that call once to its public HTTP route and shows the adapter status and **Returned manifest**
 (public status, outcome, engine calls, execution ID, manifest digest, logical
 work and provenance hook state). **Download public result JSON** saves the verbatim public reply. The view never
 retries or schedules, and is unavailable in the synthetic demo. See
@@ -291,7 +292,7 @@ judge observations. Invalid metadata is withheld; missing historical metadata is
 **Not assessed**. Digests and artifact references do not expose file contents or
 prove external state, requirement enforcement, or that a judge inspected every
 item. The synthetic demo does not fabricate these records.
-Malformed trial counts, intervals, and `pass^k` estimates are explicitly withheld
+Malformed trial counts, intervals, and `pass^k` or `pass@k` estimates are explicitly withheld
 rather than formatted as valid reliability evidence; recorded zeroes remain
 visible.
 
@@ -373,7 +374,7 @@ stream**; they do not claim an automatic retry is in progress.
   evidence requires a matching baseline.
 - Comparisons are descriptive, not claims of statistical significance.
 - Comparisons align weighted task scores; they do not compare confidence
-  intervals, `pass^k`, provenance, or prompt-judging observations.
+  intervals, `pass^k`, `pass@k`, provenance, or prompt-judging observations.
 - Eval names do not prove matching spec/grader revisions; verify compatibility
   before drawing conclusions. Git revisions and full configurations are unavailable.
 - JSON exports have their own report format marker and `synthetic: false`, with

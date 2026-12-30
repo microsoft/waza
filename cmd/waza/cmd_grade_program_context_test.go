@@ -247,7 +247,7 @@ func TestGradeCommand_ProgramGraderReceivesSavedRunContext(t *testing.T) {
 			require.Equal(t, "ready", string(status))
 			var fields map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(data, &fields))
-			require.JSONEq(t, "1", string(fields["version"]))
+			require.JSONEq(t, "2", string(fields["version"]))
 			require.JSONEq(t, `"saved output"`, string(fields["output"]))
 			require.JSONEq(t, "1000", string(fields["duration_ms"]))
 			raw, ok := fields["command_invocations"]

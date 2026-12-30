@@ -307,7 +307,7 @@ func FindSkill(ctx *WorkspaceContext, name string) (*SkillInfo, error) {
 			return &ctx.Skills[i], nil
 		}
 	}
-	return nil, fmt.Errorf("skill %q not found in workspace", name)
+	return nil, MarkSkillNotFound(fmt.Errorf("skill %q not found in workspace", name))
 }
 
 // FindEval finds an eval file for a skill using priority order:

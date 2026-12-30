@@ -31,7 +31,8 @@ func newSessionListCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List recorded session logs",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			absDir, err := filepath.Abs(dir)
 			if err != nil {
 				return err

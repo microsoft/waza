@@ -13,41 +13,42 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const extensionsKitVersionEnv = "AZD_EXTENSIONS_KIT_VERSION"
+// extensionPrepareCommand is the one extension-prep entry point that release.yml
+// and Release Qualification share. release.yml runs it from the workflow commit's
+// release logic; Release Qualification sets RELEASE_LOGIC to its own checkout.
+const extensionPrepareCommand = `bash "$RELEASE_LOGIC/extension_prepare.sh" "$VERSION" "$SOURCE_SHA" "` + extensionReleaseNotes + `"`
 
-var extensionsKitVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+// extensionTagCommand creates the extension tag, or reuses an unreleased one at the same source.
+const extensionTagCommand = `bash "$RELEASE_LOGIC/extension_tag.sh" "$VERSION" "$SOURCE_SHA"`
 
-func validateExtensionsKitPin(job releaseJob, steps map[string]releaseStep) error {
-	const install = "Install azd Extensions Developer Kit"
-	const verify = "Verify selected Extensions Kit contract"
-	if err := orderedReleaseSteps(job, []string{install, verify, "Sync Version Files"}); err != nil {
-		return err
+// extractReleaseLogic copies the workflow commit's release scripts beside, not into, the source checkout.
+const extractReleaseLogic = `logic="$RUNNER_TEMP/release-logic"
+mkdir "$logic"
+git archive "$GITHUB_SHA" .github/scripts | tar -x -f - -C "$logic"
+echo "RELEASE_LOGIC=$logic/.github/scripts" >> "$GITHUB_ENV"
+`
+
+var extensionKitCommand = regexp.MustCompile(`azd (config set alpha\.extensions|extension install|x (build|pack|version))\b`)
+
+func validateExtensionPrepare(job releaseJob, steps map[string]releaseStep) error {
+	if steps["Prepare extension packages"].Run != extensionPrepareCommand {
+		return fmt.Errorf("extension packages must come from the shared entry point %s", extensionPrepareCommand)
 	}
-	if !extensionsKitVersionPattern.MatchString(job.Env[extensionsKitVersionEnv]) {
-		return fmt.Errorf("Extensions Kit must have an exact job-level version pin")
-	}
-	for _, name := range []string{install, verify} {
-		if _, override := steps[name].Env[extensionsKitVersionEnv]; override {
-			return fmt.Errorf("%s must not override the job-level Extensions Kit version pin", name)
+	for _, step := range job.Steps {
+		if step.Name != "Prepare extension packages" && extensionKitCommand.MatchString(step.Run) {
+			return fmt.Errorf("%s must not bypass the shared extension prep entry point", step.Name)
 		}
-	}
-	if steps[install].Run != `azd extension install microsoft.azd.extensions --source azd --version "$AZD_EXTENSIONS_KIT_VERSION"` {
-		return fmt.Errorf("Extensions Kit install must use the job-level version pin")
 	}
 	return nil
 }
 
 func TestCLIReleaseHasOnePublisher(t *testing.T) {
-	var trigger struct {
-		On map[string]map[string][]string `yaml:"on"`
-	}
-	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &trigger); err != nil {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(trigger.On, map[string]map[string][]string{
-		"push": {"tags": {"v*.*.*"}},
-	}) {
-		t.Fatalf("Release must run only on version tag pushes, got %v", trigger.On)
+	if !releaseTriggersAdmitted(workflow.On) {
+		t.Fatal("Release must run only on version tag pushes and the extension recovery dispatch")
 	}
 
 	workflows := filepath.Join("..", "workflows")
@@ -149,32 +150,16 @@ func TestReleasePublisherGuardDetectsWrites(t *testing.T) {
 
 func validateExtensionTail(job releaseJob) error {
 	steps := releaseSteps(job)
-	if err := validateExtensionsKitPin(job, steps); err != nil {
+	if err := validateExtensionPrepare(job, steps); err != nil {
 		return err
 	}
-	if steps["Sync Version Files"].Shell != "bash" {
-		return fmt.Errorf("manifest admission must use explicit Bash pipefail semantics")
+	if steps["Create or reuse exact extension tag"].Run != extensionTagCommand {
+		return fmt.Errorf("the extension tag must come from %s", extensionTagCommand)
+	}
+	if extract := steps["Extract release logic"]; extract.Run != extractReleaseLogic || extract.Shell != "bash" {
+		return fmt.Errorf("release logic must come from the workflow commit with Bash pipeline failures")
 	}
 	contracts := map[string][]string{
-		"Verify selected Extensions Kit contract": {
-			`kit_info="$(azd x version)" || {`,
-			`kit_version="$(printf '%s\n' "$kit_info" | sed -n 's/^Version: //p')"`,
-			"\n" + `if [ "$kit_version" != "$AZD_EXTENSIONS_KIT_VERSION" ]; then` + "\n",
-		},
-		"Sync Version Files": {
-			`file_version="$(cat version.txt)"`,
-			`extension_version="$(sed -n -e 's/^version:[[:space:]]*//p' extension.yaml | sed -e 's/[[:space:]]\{1,\}#.*$//' -e 's/[[:space:]]*$//')"`,
-			`if [ "$file_version" != "$VERSION" ] || [ "$extension_version" != "$VERSION" ]; then`,
-		},
-		"Prepare extension release notes": {
-			`bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "` + extensionReleaseNotes + `"`,
-		},
-		"Create exact extension tag exclusively": {
-			`extension_tag="azd-ext-microsoft-azd-waza_${VERSION}"`,
-			`created_sha="$(gh api --method POST "repos/${{ github.repository }}/git/refs"`,
-			`-f "ref=refs/tags/$extension_tag" -f "sha=$GITHUB_SHA" --jq '.object.sha')" || {`,
-			`test "$created_sha" = "$GITHUB_SHA"`,
-		},
 		"Require package-only extension release": {
 			`asset_names="$(gh release view "azd-ext-microsoft-azd-waza_${VERSION}"`,
 			`--repo "${{ github.repository }}" --json assets --jq '.assets[].name')"`,
@@ -183,7 +168,7 @@ func validateExtensionTail(job releaseJob) error {
 			`exit 1`,
 		},
 		"Update registry guidance": {
-			`node .github/scripts/registry-guidance.cjs`,
+			`node "$RELEASE_LOGIC/registry-guidance.cjs"`,
 		},
 		"Prepare registry-sync handoff": {
 			`git add registry.json version.txt extension.yaml README.md`,
@@ -194,7 +179,7 @@ func validateExtensionTail(job releaseJob) error {
 			`Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`,
 			`.github/PULL_REQUEST_TEMPLATE.md > "$PR_BODY"`,
 			`matching README and site registry guidance`,
-			`node .github/scripts/release-registry-pr.cjs prepare "$sync_sha" "$PR_BODY"`,
+			`RELEASE_SOURCE_SHA="$SOURCE_SHA" node "$RELEASE_LOGIC/release-registry-pr.cjs" prepare "$sync_sha" "$PR_BODY"`,
 			`sync_sha="${existing_sha:-$(git rev-parse HEAD)}"`,
 		},
 	}
@@ -208,9 +193,7 @@ func validateExtensionTail(job releaseJob) error {
 			return fmt.Errorf("extension boundary %s must propagate failures", name)
 		}
 	}
-	if strings.Contains(steps["Sync Version Files"].Run, "> version.txt") ||
-		strings.Contains(steps["Sync Version Files"].Run, "sed -i") ||
-		strings.Contains(steps["Prepare registry-sync handoff"].Run, "--delete") ||
+	if strings.Contains(steps["Prepare registry-sync handoff"].Run, "--delete") ||
 		strings.Contains(steps["Publish Extension Provenance"].Run, "--clobber") {
 		return fmt.Errorf("publication must not repair source or replace existing refs/provenance")
 	}
@@ -239,9 +222,12 @@ func validateRegistryArtifact(step releaseStep, name, path string) error {
 func validateRegistrySync(workflow releaseWorkflow) error {
 	job := workflow.Jobs["registry-sync"]
 	if job.TimeoutMinutes != 40 || strings.Join(job.Needs, ",") != "setup-version,release-extension" ||
-		job.Env["REGISTRY_HANDOFF_RUN_ATTEMPT"] != "${{ needs.release-extension.outputs.extension_package_run_attempt }}" ||
-		job.Env["VERSION"] != "${{ needs.setup-version.outputs.version }}" ||
-		job.Env["GH_TOKEN"] != "${{ secrets.GITHUB_TOKEN }}" ||
+		!reflect.DeepEqual(job.Env, map[string]string{
+			"REGISTRY_HANDOFF_RUN_ATTEMPT": "${{ needs.release-extension.outputs.extension_package_run_attempt }}",
+			"VERSION":                      "${{ needs.setup-version.outputs.version }}",
+			"RELEASE_SOURCE_SHA":           "${{ needs.setup-version.outputs.source_sha }}",
+			"GH_TOKEN":                     "${{ secrets.GITHUB_TOKEN }}",
+		}) ||
 		job.Permissions["contents"] != "read" || job.Permissions["actions"] != "read" ||
 		job.Permissions["pull-requests"] != "write" || len(job.Permissions) != 3 {
 		return fmt.Errorf("registry-sync must retain its independent deadline and exact producer binding")
@@ -401,17 +387,13 @@ func TestReleaseRegistryBranchExclusive(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeReleaseFile(t, filepath.Join(dir, ".github", "PULL_REQUEST_TEMPLATE.md"), template)
-			for _, name := range []string{"release-registry-pr.cjs"} {
-				content, err := os.ReadFile(name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				target := filepath.Join(dir, ".github", "scripts", name)
-				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				writeReleaseFile(t, target, content)
+			// The handoff script runs from release logic outside the source checkout.
+			logic := t.TempDir()
+			content, err := os.ReadFile("release-registry-pr.cjs")
+			if err != nil {
+				t.Fatal(err)
 			}
+			writeReleaseFile(t, filepath.Join(logic, "release-registry-pr.cjs"), content)
 			writeReleaseFile(t, filepath.Join(dir, "registry.json"), []byte("{\"published\":true}\n"))
 			wrappers := `
 	git() {
@@ -431,7 +413,9 @@ func TestReleaseRegistryBranchExclusive(t *testing.T) {
 	}
 	`
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script)
-			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+current,
+			// A recovery dispatch runs from a workflow commit other than the checked-out source.
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "SOURCE_SHA="+current,
+				"RELEASE_LOGIC="+filepath.ToSlash(logic),
 				"REMOTE="+remote, "SOURCE="+source, "STATE="+state, "RUNNER_TEMP="+dir,
 				"GITHUB_REPOSITORY=microsoft/waza", "GITHUB_SERVER_URL=https://github.com",
 				"GITHUB_RUN_ID=123", "GITHUB_RUN_ATTEMPT=1", "GITHUB_STEP_SUMMARY="+filepath.Join(dir, "summary"))
@@ -493,6 +477,10 @@ func TestReleaseRegistryBranchExclusive(t *testing.T) {
 				if !strings.Contains(string(body), current) || !strings.Contains(string(body), "current-head CI remain required") {
 					t.Fatal("generated PR omitted source or claimed completed future CI")
 				}
+				if request, err := os.ReadFile(filepath.Join(dir, "registry-sync-handoff", "request.json")); err != nil ||
+					!strings.Contains(string(request), `"source_sha": "`+current+`"`) {
+					t.Fatalf("handoff must record the checked-out release source, not the workflow commit: %s, %v", request, err)
+				}
 				if !strings.Contains(publicationGit(t, dir, "log", "-1", "--format=%B"), "Co-authored-by: Copilot App") {
 					t.Fatal("generated commit lost required trailer")
 				}
@@ -521,34 +509,52 @@ func TestReleaseExtensionPublicationBoundary(t *testing.T) {
 	}
 	job := workflow.Jobs["release-extension"]
 	steps := releaseSteps(job)
-	names := []string{"Verify selected Extensions Kit contract", "Create exact extension tag exclusively", "Release Extension",
+	names := []string{"Create or reuse exact extension tag", "Release Extension",
 		"Require package-only extension release", "Publish Extension", "Publish Extension Provenance"}
+	logic, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := strings.NewReplacer("${{ github.repository }}", "microsoft/waza")
 	var script strings.Builder
 	for _, name := range names {
-		script.WriteString(strings.ReplaceAll(steps[name].Run, "${{ github.repository }}", "microsoft/waza"))
+		script.WriteString(local.Replace(steps[name].Run))
 		script.WriteByte('\n')
 	}
-	for _, state := range []string{"valid", "existing", "existing-same", "concurrent", "tag-error", "tag-output-error",
-		"kit-unknown", "kit-output-error", "sidecar-before-publish", "empty-inventory", "inventory-output-error", "registry-error", "sidecar-error"} {
+	for _, state := range []string{"valid", "existing", "existing-same", "existing-same-released", "concurrent", "tag-error", "tag-output-error",
+		"sidecar-before-publish", "empty-inventory", "inventory-output-error", "registry-error", "sidecar-error"} {
 		t.Run(state, func(t *testing.T) {
 			dir, remote, source, other := publicationRepository(t)
 			ref := "refs/tags/azd-ext-microsoft-azd-waza_1.2.3"
-			if state == "existing" || state == "existing-same" {
-				target := other
-				if state == "existing-same" {
-					target = source
-				}
-				publicationGit(t, dir, "--git-dir="+remote, "update-ref", ref, target)
+			published := state == "valid" || state == "existing-same" || state == "tag-output-error"
+			tagTarget := map[string]string{"valid": source, "existing": other, "existing-same": source,
+				"existing-same-released": source, "concurrent": other, "tag-output-error": source}[state]
+			if strings.HasPrefix(state, "existing") {
+				publicationGit(t, dir, "--git-dir="+remote, "update-ref", ref, tagTarget)
 			}
 			wrappers := `
 gh() {
+  case "$1 $2" in
+    "api repos/microsoft/waza/git/ref/tags/azd-ext-microsoft-azd-waza_1.2.3")
+      local target
+      target="$(git --git-dir="$REMOTE" rev-parse -q --verify refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" ||
+        { echo 'gh: Not Found (HTTP 404)' >&2; return 1; }
+      printf 'commit %s\n' "$target"
+      return
+      ;;
+    "api repos/microsoft/waza/releases/tags/azd-ext-microsoft-azd-waza_1.2.3")
+      if [ "$STATE" = existing-same-released ]; then printf '{}\n'; return; fi
+      echo 'gh: Not Found (HTTP 404)' >&2
+      return 1
+      ;;
+  esac
   if [ "$1" = api ]; then
     local ref='' sha=''
     for arg in "$@"; do
       case "$arg" in ref=*) ref="${arg#ref=}";; sha=*) sha="${arg#sha=}";; esac
     done
     test "$ref" = refs/tags/azd-ext-microsoft-azd-waza_1.2.3
-    test "$sha" = "$GITHUB_SHA"
+    test "$sha" = "$SOURCE_SHA"
     if [ "$STATE" = tag-error ]; then return 73; fi
     if [ "$STATE" = concurrent ]; then git --git-dir="$REMOTE" update-ref "$ref" "$OTHER"; fi
     git --git-dir="$REMOTE" update-ref "$ref" "$sha" 0000000000000000000000000000000000000000 || return
@@ -569,15 +575,12 @@ gh() {
   if [ "$STATE" = sidecar-error ]; then return 73; fi
   printf sidecar > sidecar-published
 }
+export -f gh
 azd() {
   test "$1" = x
   case "$2" in
-    version)
-      if [ "$STATE" = kit-unknown ]; then printf 'Version: unknown\n'; else printf 'Version: %s\nCommit: recorded\nBuild Date: recorded\n' "$AZD_EXTENSIONS_KIT_VERSION"; fi
-      if [ "$STATE" = kit-output-error ]; then return 73; fi
-      ;;
     release)
-      test "$(git --git-dir="$REMOTE" rev-parse refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" = "$GITHUB_SHA"
+      test "$(git --git-dir="$REMOTE" rev-parse refs/tags/azd-ext-microsoft-azd-waza_1.2.3)" = "$SOURCE_SHA"
       local previous='' notes=''
       for arg in "$@"; do
         if [ "$previous" = --notes-file ]; then notes="$arg"; fi
@@ -597,37 +600,78 @@ azd() {
 }
 `
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", wrappers+script.String())
-			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+source, "RUNNER_TEMP="+t.TempDir(),
-				"REMOTE="+remote, "OTHER="+other, "STATE="+state, extensionsKitVersionEnv+"="+job.Env[extensionsKitVersionEnv])
+			// The workflow commit (GITHUB_SHA) differs from the release source, as on a recovery dispatch.
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "VERSION=1.2.3", "GITHUB_SHA="+other, "RUNNER_TEMP="+t.TempDir(),
+				"REMOTE="+remote, "OTHER="+other, "STATE="+state, "SOURCE_SHA="+source, "GITHUB_REPOSITORY=microsoft/waza",
+				"RELEASE_LOGIC="+filepath.ToSlash(logic))
 			output, err := cmd.CombinedOutput()
-			if (err == nil) != (state == "valid") {
+			if (err == nil) != published {
 				t.Fatalf("actual publication tail %s: %v\n%s", state, err, output)
 			}
 			for _, marker := range []string{"package-released", "registry-published", "sidecar-published"} {
-				want := state == "valid"
+				want := published
 				switch marker {
 				case "package-released":
-					want = state == "valid" || state == "sidecar-before-publish" || state == "empty-inventory" ||
+					want = published || state == "sidecar-before-publish" || state == "empty-inventory" ||
 						state == "inventory-output-error" || state == "registry-error" || state == "sidecar-error"
 				case "registry-published":
-					want = state == "valid" || state == "sidecar-error"
+					want = published || state == "sidecar-error"
 				}
 				_, statErr := os.Stat(filepath.Join(dir, marker))
 				if want && statErr != nil || !want && !os.IsNotExist(statErr) {
 					t.Fatalf("%s reached incorrectly for %s: %v", marker, state, statErr)
 				}
 			}
-			if state == "existing" || state == "concurrent" || state == "existing-same" {
-				want := other
-				if state == "existing-same" {
-					want = source
-				}
-				if got := publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref); got != want {
-					t.Fatalf("competing tag changed: %s != %s", got, want)
-				}
+			if tagTarget == "" {
+				return
 			}
-			if state == "valid" && publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref) != source {
-				t.Fatal("extension tag followed moving default instead of validated source")
+			if got := publicationGit(t, dir, "--git-dir="+remote, "rev-parse", ref); got != tagTarget {
+				t.Fatalf("extension tag for %s is %s, want %s; tags are created only at the validated source and never replaced", state, got, tagTarget)
+			}
+		})
+	}
+}
+
+func TestReleaseLogicComesFromWorkflowCommit(t *testing.T) {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	extract := releaseSteps(workflow.Jobs["release-extension"])["Extract release logic"].Run
+	dir, _, source, _ := publicationRepository(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "scripts"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeReleaseFile(t, filepath.Join(dir, ".github", "scripts", "extension_tag.sh"), []byte("workflow logic\n"))
+	publicationGit(t, dir, "add", ".github")
+	publicationGit(t, dir, "commit", "-qm", "newer release logic")
+	workflowSHA := publicationGit(t, dir, "rev-parse", "HEAD")
+	publicationGit(t, dir, "checkout", "-q", source)
+	for _, tc := range []struct{ name, sha string }{{"workflow-commit", workflowSHA}, {"missing-commit", strings.Repeat("0", 40)}} {
+		t.Run(tc.name, func(t *testing.T) {
+			temp := filepath.ToSlash(t.TempDir())
+			env := filepath.Join(t.TempDir(), "github-env")
+			cmd := exec.CommandContext(t.Context(), "bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", extract)
+			cmd.Dir, cmd.Env = dir, append(os.Environ(), "GITHUB_SHA="+tc.sha, "RUNNER_TEMP="+temp, "GITHUB_ENV="+env)
+			output, err := cmd.CombinedOutput()
+			if (err == nil) != (tc.name == "workflow-commit") {
+				t.Fatalf("release logic extraction %s: %v\n%s", tc.name, err, output)
+			}
+			if head := publicationGit(t, dir, "rev-parse", "HEAD"); head != source || publicationGit(t, dir, "status", "--porcelain") != "" {
+				t.Fatal("release logic extraction changed the release source checkout")
+			}
+			if err != nil {
+				if _, statErr := os.Stat(env); !os.IsNotExist(statErr) {
+					t.Fatalf("failed extraction exported release logic: %v", statErr)
+				}
+				return
+			}
+			if got, err := os.ReadFile(env); err != nil || string(got) != "RELEASE_LOGIC="+temp+"/release-logic/.github/scripts\n" {
+				t.Fatalf("exported release logic = %q, %v", got, err)
+			}
+			got, err := os.ReadFile(filepath.Join(temp, "release-logic", ".github", "scripts", "extension_tag.sh"))
+			if err != nil || string(got) != "workflow logic\n" {
+				t.Fatalf("release logic must come from the workflow commit: %q, %v", got, err)
 			}
 		})
 	}

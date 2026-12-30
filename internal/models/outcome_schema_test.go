@@ -194,7 +194,7 @@ func TestParseEvaluationOutcome_LegacyStatisticsRoundTripWithoutInventedFields(t
 			if err != nil {
 				t.Fatalf("Marshal() error = %v", err)
 			}
-			for _, field := range []string{"success_rate_ci", "pass_hat_k"} {
+			for _, field := range []string{"success_rate_ci", "pass_hat_k", "pass_at_k"} {
 				if strings.Contains(string(data), field) {
 					t.Errorf("re-saved 1.4 artifact gained %q: %s", field, data)
 				}
@@ -209,20 +209,20 @@ func TestParseEvaluationOutcome_LegacyStatisticsRoundTripWithoutInventedFields(t
 }
 
 func TestParseEvaluationOutcome_CurrentStatisticsRoundTrip(t *testing.T) {
-	current := withSummaryStatistics(CurrentResultSchemaVersion, `{"bootstrap_ci": {"lower": 0.2, "upper": 0.9, "mean": 0.6, "confidence_level": 0.95, "num_bootstraps": 10000}, "success_rate_ci": {"lower": 0.0945, "upper": 0.9055, "mean": 0.5, "confidence_level": 0.95}, "pass_hat_k": [0.6667, 0.5]}`)
+	current := withSummaryStatistics(CurrentResultSchemaVersion, `{"bootstrap_ci": {"lower": 0.2, "upper": 0.9, "mean": 0.6, "confidence_level": 0.95, "num_bootstraps": 10000}, "success_rate_ci": {"lower": 0.0945, "upper": 0.9055, "mean": 0.5, "confidence_level": 0.95}, "pass_hat_k": [0.6667, 0.5], "pass_at_k": [0.6667, 0.8333]}`)
 	outcome, err := ParseEvaluationOutcome([]byte(current), "results.json")
 	if err != nil {
 		t.Fatalf("ParseEvaluationOutcome() error = %v", err)
 	}
 	s := outcome.Digest.Statistics
-	if s == nil || s.SuccessRateCI == nil || s.SuccessRateCI.Upper != 0.9055 || len(s.PassHatK) != 2 {
+	if s == nil || s.SuccessRateCI == nil || s.SuccessRateCI.Upper != 0.9055 || len(s.PassHatK) != 2 || len(s.PassAtK) != 2 {
 		t.Fatalf("statistics not decoded: %+v", s)
 	}
 	data, err := json.Marshal(outcome)
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
 	}
-	for _, want := range []string{`"schemaVersion":"` + CurrentResultSchemaVersion + `"`, `"success_rate_ci":{`, `"pass_hat_k":[0.6667,0.5]`} {
+	for _, want := range []string{`"schemaVersion":"` + CurrentResultSchemaVersion + `"`, `"success_rate_ci":{`, `"pass_hat_k":[0.6667,0.5]`, `"pass_at_k":[0.6667,0.8333]`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("round-tripped artifact missing %s: %s", want, data)
 		}

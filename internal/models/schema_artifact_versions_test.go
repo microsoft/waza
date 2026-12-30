@@ -87,6 +87,7 @@ func TestHistoricalResultVersionsSurviveWriterVersionBump(t *testing.T) {
 			require.NotContains(t, string(data), "pass_rate_ci")
 			require.NotContains(t, string(data), "success_rate_ci")
 			require.NotContains(t, string(data), "pass_hat_k")
+			require.NotContains(t, string(data), "pass_at_k")
 		})
 	}
 	for _, version := range []string{"2.0", "2.1", "3.0"} {

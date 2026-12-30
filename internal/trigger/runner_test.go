@@ -340,6 +340,20 @@ func TestEvalRunnerRunConfig_DisabledTargetDoesNotRoute(t *testing.T) {
 	require.Equal(t, otherDir, engine.LastReq().SkillPaths[0])
 }
 
+// #1688: an agent-only target never receives the skill-tool routing instruction.
+func TestEvalRunnerRunConfig_AgentOnlyTargetDoesNotRoute(t *testing.T) {
+	injectSkillBody := false
+	specDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(specDir, "my-skill.agent.md"), []byte("---\nname: my-skill\ndescription: test\n---\n"), 0644))
+	engine := &capturingEngine{}
+	cfg := config.NewEvalConfig(&models.EvalSpec{SkillName: "my-skill", Config: models.Config{
+		TimeoutSec: 120, InjectSkillBody: &injectSkillBody, TriggerSkillRouting: true,
+	}}, config.WithSpecDir(specDir))
+	_, err := NewRunner(&TestSpec{Skill: "my-skill", ShouldTriggerPrompts: []TestPrompt{{Prompt: "hello"}}}, engine, cfg, nil).Run(t.Context())
+	require.NoError(t, err)
+	require.False(t, engine.LastReq().TriggerSkillRouting)
+}
+
 type capturingEngine struct {
 	mu           sync.Mutex
 	lastReq      *execution.ExecutionRequest

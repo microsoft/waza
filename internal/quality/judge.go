@@ -23,22 +23,48 @@ type JudgeOptions struct {
 	Rubric     []Dimension // nil means use DefaultRubric()
 }
 
-// Judge runs an LLM-based quality assessment against a SKILL.md file.
-func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions) (*JudgeResponse, error) {
-	skillFile, err := resolveSkillFile(opts.SkillPath)
+// SkillInput is SKILL.md content that has been resolved, read and parsed.
+type SkillInput struct {
+	Path    string
+	Content []byte
+}
+
+// LoadSkill resolves, reads and parses a SKILL.md once, so callers can reject
+// invalid local input before starting a judge runtime.
+func LoadSkill(skillPath string) (*SkillInput, error) {
+	skillFile, err := resolveSkillFile(skillPath)
 	if err != nil {
 		return nil, err
 	}
 
 	content, err := os.ReadFile(skillFile)
 	if err != nil {
-		return nil, fmt.Errorf("reading SKILL.md: %w", err)
+		return nil, &SkillError{Err: fmt.Errorf("reading SKILL.md: %w", err)}
 	}
 
 	var sk skill.Skill
 	if err := sk.UnmarshalTextWithoutTokenCount(content); err != nil {
-		return nil, fmt.Errorf("parsing SKILL.md: %w", err)
+		return nil, &SkillError{Invalid: true, Err: fmt.Errorf("parsing SKILL.md: %w", err)}
 	}
+	return &SkillInput{Path: skillFile, Content: content}, nil
+}
+
+// Judge runs an LLM-based quality assessment against a SKILL.md file.
+func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions) (*JudgeResponse, error) {
+	input, err := LoadSkill(opts.SkillPath)
+	if err != nil {
+		return nil, err
+	}
+	return JudgeSkill(ctx, engine, input, opts)
+}
+
+// JudgeSkill runs an LLM-based quality assessment against admitted SKILL.md
+// content. opts.SkillPath is ignored.
+func JudgeSkill(ctx context.Context, engine execution.AgentEngine, input *SkillInput, opts JudgeOptions) (*JudgeResponse, error) {
+	if input == nil {
+		return nil, errors.New("skill input is required")
+	}
+	content := input.Content
 
 	rubric := opts.Rubric
 	if rubric == nil {
@@ -56,12 +82,15 @@ func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions)
 	resp, err := engine.Execute(execCtx, &execution.ExecutionRequest{
 		Message: prompt,
 	})
+	// Read before cancel: a missing or unparseable answer after a timeout or
+	// cancellation is that interruption, not a bad judge response.
+	interrupted := execCtx.Err()
 	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("judge execution: %w", err)
 	}
 	if resp == nil {
-		return nil, errors.New("empty engine response from judge")
+		return nil, judgeResponseFailure(interrupted, errors.New("empty engine response from judge"))
 	}
 	if err := resp.Failure(); err != nil {
 		return nil, fmt.Errorf("judge execution: %w", err)
@@ -69,15 +98,24 @@ func Judge(ctx context.Context, engine execution.AgentEngine, opts JudgeOptions)
 
 	judgeResp, err := ParseJudgeResponse(resp.FinalOutput)
 	if err != nil {
-		return nil, fmt.Errorf("parsing judge response: %w", err)
+		return nil, judgeResponseFailure(interrupted, fmt.Errorf("parsing judge response: %w", err))
 	}
 
 	issues := ValidateJudgeResponse(judgeResp, rubric)
 	if len(issues) > 0 {
-		return judgeResp, fmt.Errorf("judge response validation: %s", strings.Join(issues, "; "))
+		return judgeResp, &JudgeResponseError{Err: fmt.Errorf("judge response validation: %s", strings.Join(issues, "; "))}
 	}
 
 	return judgeResp, nil
+}
+
+// judgeResponseFailure admits a bad answer only when the judge ran to
+// completion; otherwise the timeout or cancellation is the cause.
+func judgeResponseFailure(interrupted, err error) error {
+	if interrupted != nil {
+		return fmt.Errorf("judge execution: %w", errors.Join(interrupted, err))
+	}
+	return &JudgeResponseError{Err: err}
 }
 
 // BuildJudgePrompt constructs the system prompt for the LLM judge.
@@ -155,10 +193,11 @@ func extractJSON(raw string) string {
 	return trimmed[start : end+1]
 }
 
-// resolveSkillFile resolves a path to a SKILL.md file.
+// resolveSkillFile resolves a path to a SKILL.md file. Every failure except
+// an unavailable working directory is a SkillError.
 func resolveSkillFile(input string) (string, error) {
 	if strings.TrimSpace(input) == "" {
-		return "", errors.New("skill path is required")
+		return "", &SkillError{Err: errors.New("skill path is required")}
 	}
 
 	resolved := input
@@ -173,9 +212,9 @@ func resolveSkillFile(input string) (string, error) {
 	info, err := os.Stat(resolved)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("skill path does not exist: %s", input)
+			return "", &SkillError{Err: fmt.Errorf("skill path does not exist: %s", input)}
 		}
-		return "", fmt.Errorf("checking skill path: %w", err)
+		return "", &SkillError{Err: fmt.Errorf("checking skill path: %w", err)}
 	}
 
 	if info.IsDir() {
@@ -183,13 +222,13 @@ func resolveSkillFile(input string) (string, error) {
 	}
 
 	if filepath.Base(resolved) != "SKILL.md" {
-		return "", fmt.Errorf("expected SKILL.md or skill directory, got %s", input)
+		return "", &SkillError{Err: fmt.Errorf("expected SKILL.md or skill directory, got %s", input)}
 	}
 	if _, err := os.Stat(resolved); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("no SKILL.md found in %s", input)
+			return "", &SkillError{Err: fmt.Errorf("no SKILL.md found in %s", input)}
 		}
-		return "", fmt.Errorf("checking SKILL.md: %w", err)
+		return "", &SkillError{Err: fmt.Errorf("checking SKILL.md: %w", err)}
 	}
 	return resolved, nil
 }

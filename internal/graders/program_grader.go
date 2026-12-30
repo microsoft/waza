@@ -45,7 +45,7 @@ const ProgramGradingContextEnv = "WAZA_GRADING_CONTEXT"
 
 // ProgramGradingContextVersion is the version of the program grading context
 // JSON. Additive fields keep the version; incompatible changes increment it.
-const ProgramGradingContextVersion = 1
+const ProgramGradingContextVersion = 2
 
 // programGrader runs an external program/script to grade agent output.
 // The agent output is passed via stdin, the workspace directory is available

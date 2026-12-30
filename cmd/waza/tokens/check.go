@@ -6,15 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/microsoft/waza/internal/checks"
 	"github.com/microsoft/waza/internal/clierrors"
-	"github.com/microsoft/waza/internal/skill"
 	"github.com/microsoft/waza/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -84,9 +80,9 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	rootDir, err := os.Getwd()
+	rootDir, opts, err := tokensWorkspace()
 	if err != nil {
-		return fmt.Errorf("getting current directory: %w", err)
+		return err
 	}
 	workspaceRoot := rootDir
 
@@ -98,7 +94,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	} else if len(args) > 0 {
 		// Skill name — resolve via workspace with config options, falling back
 		// to a path when no such skill exists but the path does
-		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], ConfigDetectOptions()...)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], opts...)
 		if resolveErr != nil {
 			return resolveErr
 		}
@@ -109,7 +105,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		}
 	} else {
 		// No args: workspace-aware mode
-		ctx, ctxErr := workspace.DetectContext(rootDir, ConfigDetectOptions()...)
+		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
 		if ctxErr == nil {
 			switch ctx.Type {
 			case workspace.ContextMultiSkill:
@@ -133,7 +129,7 @@ func runCheck(cmd *cobra.Command, args []string) error {
 	case "table":
 		output = checkTable(results)
 	default:
-		err = errors.New("invalid format: " + format)
+		err = invalidOptions(errors.New("invalid format: " + format))
 	}
 	if err != nil {
 		return err
@@ -144,13 +140,13 @@ func runCheck(cmd *cobra.Command, args []string) error {
 		if exceeded > 0 {
 			cmd.SilenceErrors = true
 			cmd.SilenceUsage = true
-			return &clierrors.ExitCodeError{Code: 1, Err: errors.New(output)}
+			return &clierrors.ExitCodeError{Code: 1, Err: errors.New(output), Verdict: true}
 		}
 	}
 
 	if !quiet {
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), output); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(cmd.OutOrStdout(), output); err != nil {
+			return err
 		}
 	}
 
@@ -241,16 +237,7 @@ func checkJSON(results []checkResult) (string, error) {
 
 // computeCheckResults runs the token limits checker and returns sorted results.
 func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix string, errW io.Writer) ([]checkResult, error) {
-	cfg, usedLegacy := resolveLimitsConfig(rootDir)
-	if usedLegacy {
-		_, _ = fmt.Fprintf(errW, "⚠️  Using legacy .token-limits.json — consider moving limits to .waza.yaml\n")
-	}
-	checker := &checks.TokenLimitsChecker{
-		Config:             cfg,
-		Paths:              paths,
-		WorkspaceRelPrefix: workspaceRelPrefix,
-	}
-	limitsData, err := checker.Limits(skill.Skill{Path: filepath.Join(rootDir, "SKILL.md")})
+	limitsData, err := skillLimits(rootDir, paths, workspaceRelPrefix, errW)
 	if err != nil {
 		return nil, err
 	}
@@ -276,6 +263,16 @@ func computeCheckResults(rootDir string, paths []string, workspaceRelPrefix stri
 	return results, nil
 }
 
+// appendSkillCheckFailure warns about a skill that could not be checked and,
+// for JSON output, records it in the batch report.
+func appendSkillCheckFailure(errW io.Writer, reports []skillCheckReport, name string, err error, format string) []skillCheckReport {
+	fmt.Fprintf(errW, "  ⚠️  %s: %s\n", name, err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
+	if format != "json" {
+		return reports
+	}
+	return append(reports, skillCheckReport{Skill: name, Error: err.Error()})
+}
+
 // batchCheckReport wraps per-skill check results for JSON output.
 type batchCheckReport struct {
 	Timestamp string             `json:"timestamp"`
@@ -291,6 +288,15 @@ type skillCheckReport struct {
 	Error         string        `json:"error,omitempty"`
 }
 
+// batchHeader returns a skill's section header, separated from the previous one.
+func batchHeader(i int, name string) string {
+	header := fmt.Sprintf("─── %s ───\n", name)
+	if i > 0 {
+		return "\n" + header
+	}
+	return header
+}
+
 // runCheckBatch runs token limit checks for each skill in a multi-skill workspace.
 func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format string, strict bool, quiet bool, workspaceRoot string) error {
 	out := cmd.OutOrStdout()
@@ -300,25 +306,20 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 	var checkErrors []error
 
 	for i, si := range skills {
-		if format == "table" {
-			if i > 0 && !quiet {
-				fmt.Fprintln(out) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
-			}
-			if !quiet {
-				fmt.Fprintf(out, "─── %s ───\n", si.Name) //nolint:errcheck // best-effort CLI output; a failed write to the stream is not actionable
+		if format == "table" && !quiet {
+			if wErr := writeReport(out, batchHeader(i, si.Name)); wErr != nil {
+				return wErr
 			}
 		}
 
 		results, err := computeCheckResults(si.Dir, nil, computeWorkspaceRelPrefix(workspaceRoot, si.Dir), cmd.ErrOrStderr())
 		if err != nil {
-			checkErrors = append(checkErrors, fmt.Errorf("checking skill %q: %w", si.Name, err))
-			fmt.Fprintf(cmd.ErrOrStderr(), "  ⚠️  %s: %s\n", si.Name, err) //nolint:errcheck // best-effort warning on stderr; a failed write is not actionable
-			if format == "json" {
-				skillReports = append(skillReports, skillCheckReport{
-					Skill: si.Name,
-					Error: err.Error(),
-				})
+			skillErr := fmt.Errorf("checking skill %q: %w", si.Name, err)
+			if isConfigInvalid(err) {
+				return skillErr
 			}
+			checkErrors = append(checkErrors, skillErr)
+			skillReports = appendSkillCheckFailure(cmd.ErrOrStderr(), skillReports, si.Name, err, format)
 			continue
 		}
 
@@ -337,12 +338,12 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			})
 		case "table":
 			if !quiet {
-				if _, wErr := fmt.Fprint(out, checkTable(results)); wErr != nil {
-					return fmt.Errorf("writing output: %w", wErr)
+				if wErr := writeReport(out, checkTable(results)); wErr != nil {
+					return wErr
 				}
 			}
 		default:
-			return errors.New("invalid format: " + format)
+			return invalidOptions(errors.New("invalid format: " + format))
 		}
 	}
 
@@ -357,8 +358,8 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 		if err := enc.Encode(report); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprint(out, buf.String()); err != nil {
-			return fmt.Errorf("writing output: %w", err)
+		if err := writeReport(out, buf.String()); err != nil {
+			return err
 		}
 	}
 
@@ -369,8 +370,9 @@ func runCheckBatch(cmd *cobra.Command, skills []workspace.SkillInfo, format stri
 			return errors.Join(checkErrors...)
 		}
 		return &clierrors.ExitCodeError{
-			Code: 1,
-			Err:  errors.New("one or more skills have files exceeding token limits"),
+			Code:    1,
+			Err:     errors.New("one or more skills have files exceeding token limits"),
+			Verdict: true,
 		}
 	}
 	return nil

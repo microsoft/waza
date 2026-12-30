@@ -12,6 +12,7 @@ import (
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/waza/internal/mcpmock"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/snapshot"
 	"github.com/stretchr/testify/require"
 )
 
@@ -60,6 +61,9 @@ func TestResolveMCPServersForAttemptOwnsRetainedState(t *testing.T) {
 	rel, err := filepath.Rel(canonical, configFile)
 	require.NoError(t, err)
 	require.True(t, filepath.IsLocal(rel))
+	// Uppercase rand.Text names could contain AKIA and fail snapshot capture (#1609).
+	require.Regexp(t, `^waza-mcp-attempt-[a-z2-7]{26}[/\\]mock-[a-z2-7]{26}[/\\]config\.json$`, rel)
+	require.Equal(t, rel, snapshot.DefaultPolicy().RedactString(rel))
 
 	_, other, err := ResolveMCPServersForAttempt(nil, []models.MCPMockConfig{sequenceMock("counter")}, tmp, models.ScenarioSchemaVersion, nil)
 	require.NoError(t, err)

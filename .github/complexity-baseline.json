@@ -234,7 +234,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseQualificationCandidateVersionUsesExactSource",
-      "complexity": 18
+      "complexity": 17
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
@@ -244,7 +244,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseVersionAdmissionParity",
-      "complexity": 45
+      "complexity": 43
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
@@ -354,7 +354,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "testQualifiedTagRelease",
-      "complexity": 52
+      "complexity": 47
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -394,7 +394,7 @@
     {
       "file": ".github/scripts/release_ci_test.go",
       "function": "validateQualifiedTagRelease",
-      "complexity": 77
+      "complexity": 72
     },
     {
       "file": ".github/scripts/release_ci_test.go",
@@ -417,19 +417,14 @@
       "complexity": 185
     },
     {
-      "file": ".github/scripts/release_metadata_test.go",
-      "function": "TestReleaseCommittedVersionAdmission",
-      "complexity": 17
-    },
-    {
       "file": ".github/scripts/release_publication_mutation_test.go",
       "function": "TestReleasePublicationMutations",
-      "complexity": 53
+      "complexity": 39
     },
     {
       "file": ".github/scripts/release_publication_test.go",
       "function": "TestReleaseExtensionPublicationBoundary",
-      "complexity": 28
+      "complexity": 24
     },
     {
       "file": ".github/scripts/release_publication_test.go",
@@ -439,7 +434,7 @@
     {
       "file": ".github/scripts/release_publication_test.go",
       "function": "validateRegistrySync",
-      "complexity": 20
+      "complexity": 18
     },
     {
       "file": ".github/scripts/runner_native_test.go",
@@ -469,7 +464,7 @@
     {
       "file": "cmd/waza/cmd_adversarial.go",
       "function": "runAdversarial",
-      "complexity": 36
+      "complexity": 33
     },
     {
       "file": "cmd/waza/cmd_assure.go",
@@ -527,11 +522,6 @@
       "complexity": 19
     },
     {
-      "file": "cmd/waza/cmd_check.go",
-      "function": "runCheck",
-      "complexity": 17
-    },
-    {
       "file": "cmd/waza/cmd_compare.go",
       "function": "computeToolMetrics",
       "complexity": 18
@@ -549,17 +539,12 @@
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "buildCoverageReport",
-      "complexity": 23
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_coverage.go",
       "function": "discoverEvalFiles",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/cmd_coverage.go",
-      "function": "discoverSkillFiles",
-      "complexity": 19
+      "complexity": 16
     },
     {
       "file": "cmd/waza/cmd_gate.go",
@@ -569,12 +554,12 @@
     {
       "file": "cmd/waza/cmd_grade.go",
       "function": "gradeRunWithJudge",
-      "complexity": 38
+      "complexity": 36
     },
     {
       "file": "cmd/waza/cmd_grade.go",
       "function": "runGradeWithJudge",
-      "complexity": 84
+      "complexity": 83
     },
     {
       "file": "cmd/waza/cmd_grade_judge_test.go",
@@ -589,7 +574,7 @@
     {
       "file": "cmd/waza/cmd_init.go",
       "function": "initCommandE",
-      "complexity": 95
+      "complexity": 93
     },
     {
       "file": "cmd/waza/cmd_init_ci_test.go",
@@ -679,7 +664,7 @@
     {
       "file": "cmd/waza/cmd_results.go",
       "function": "newResultsListCommand",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -694,7 +679,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "printSummary",
-      "complexity": 26
+      "complexity": 23
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -704,7 +689,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runCommandE",
-      "complexity": 76
+      "complexity": 73
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -714,7 +699,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "runDiscoverMode",
-      "complexity": 22
+      "complexity": 21
     },
     {
       "file": "cmd/waza/cmd_run.go",
@@ -759,7 +744,7 @@
     {
       "file": "cmd/waza/cmd_runner_checkpoint_process_linux_test.go",
       "function": "killCheckpointProcessAtBoundary",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "cmd/waza/cmd_runner_console_readiness_test.go",
@@ -862,11 +847,6 @@
       "complexity": 24
     },
     {
-      "file": "cmd/waza/cmd_scenario.go",
-      "function": "scenarioNewCommandE",
-      "complexity": 23
-    },
-    {
       "file": "cmd/waza/cmd_spec.go",
       "function": "runSpecVerifyCommand",
       "complexity": 21
@@ -933,13 +913,8 @@
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
-      "function": "TestRecoveryCommandMockOutput",
-      "complexity": 18
-    },
-    {
-      "file": "cmd/waza/recovery_output_unix_test.go",
       "function": "TestRecoveryCommandMockPassThroughOutput",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/recovery_output_unix_test.go",
@@ -979,7 +954,7 @@
     {
       "file": "cmd/waza/tokens/check.go",
       "function": "runCheckBatch",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/tokens/compare.go",
@@ -999,7 +974,7 @@
     {
       "file": "cmd/waza/tokens/compare.go",
       "function": "runCompare",
-      "complexity": 34
+      "complexity": 31
     },
     {
       "file": "cmd/waza/tokens/count.go",
@@ -3709,7 +3684,7 @@
     {
       "file": "internal/runnerunit/submit.go",
       "function": "(*Service).Submit",
-      "complexity": 76
+      "complexity": 74
     },
     {
       "file": "internal/runnerunit/submit.go",
@@ -3974,7 +3949,7 @@
     {
       "file": "internal/webapi/store.go",
       "function": "outcomeToDetail",
-      "complexity": 35
+      "complexity": 32
     },
     {
       "file": "internal/webapi/store.go",

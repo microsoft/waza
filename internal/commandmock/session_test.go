@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil"
 )
 
 func TestInvokeExactAndNonZeroResponse(t *testing.T) {
@@ -135,16 +136,22 @@ func TestInvokeSequenceCancellationRecordsAttemptAndAdvances(t *testing.T) {
 	session, err := NewSession(workspace, []models.CommandMockConfig{{Name: "az", Responses: []models.CommandMockResponse{{
 		Args: []string{"account", "show"},
 		Sequence: []models.CommandMockStep{
-			{DelayMS: 1000, ExitCode: 1},
+			{DelayMS: 300000, ExitCode: 1},
 			{Stdout: "recovered"},
 		},
 	}}}}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	result, err := InvokeContext(ctx, root, session.ID(), "az", []string{"account", "show"}, workspace)
+	// The mock publishes its started record before reserving this step.
+	marker := filepath.Join(session.dir, "sequences", "mock-0000-response-0000", "step-00000000")
+	var result invocationResult
+	testutil.DeadlineAfter(t, func() bool {
+		_, statErr := os.Stat(marker)
+		return statErr == nil
+	}, func(ctx context.Context) {
+		result, err = InvokeContext(ctx, root, session.ID(), "az", []string{"account", "show"}, workspace)
+	})
 	if !errors.Is(err, context.DeadlineExceeded) || result.ExitCode != 124 || len(result.Stdout) != 0 || result.Stderr != "" {
 		t.Fatalf("canceled sequence attempt = %+v, error = %v", result, err)
 	}

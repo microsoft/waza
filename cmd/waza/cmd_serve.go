@@ -48,7 +48,8 @@ JSON-RPC methods (when using --tcp or stdin/stdout):
   task.get       Get task details
   run.status     Get run status
   run.cancel     Cancel a running eval`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Apply .waza.yaml defaults when CLI flags not explicitly set.
 			cfg, err := projectconfig.Load(".")
 			if err != nil || cfg == nil {

@@ -41,18 +41,20 @@ Waza writes the same run evidence that inline [`code`](code.md) graders receive 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `version` | int | Context format version, currently `1`. Additive fields keep the version. |
+| `version` | int | Context format version, currently `2`. Additive fields keep the version. Version 2 changed `tool_calls[].arguments` from the fixed built-in fields (empty strings when unset) to the recorded arguments. |
 | `output` | string | Final agent output (same text as stdin) |
 | `outcome` | object | Outcome data (`{}` when none) |
 | `transcript` | list | Transcript events (`[]` when none) |
-| `tool_calls` | list | Tool calls derived from the transcript (`[]` when none) |
-| `tool_events` | list or `null` | Normalized per-call tool records |
+| `tool_calls` | list | Tool calls derived from the transcript (`[]` when none); each entry's `arguments` holds the call's recorded object arguments, including MCP tool keys and explicit empty values (`{}` when absent or for freeform non-object arguments) |
+| `tool_events` | list or `null` | Normalized per-call tool records (`args` preserves the raw engine payload verbatim, including freeform string arguments) |
 | `host_lifecycle` | object or `null` | Model turns and host shell calls/exits from native session events; `null` when unavailable |
 | `command_invocations` | list or `null` | Sanitized calls handled by `command_mocks`: `command`, `response_index`, and optional `args` and `exit_code` (absent when the attempt did not complete) |
 | `user_input_requests` | list or `null` | Native SDK user-input requests in arrival order: `sequence`, `session_id`, `question`, `choices`, `source`, and `answer`/`was_freeform` or `error` |
 | `duration_ms` | int | Run duration in milliseconds |
 
 `null` for `tool_events`, `command_invocations`, or `user_input_requests` means no evidence was recorded or preserved for this run (for example, no `command_mocks` were configured, or a results file omits the field). It is not proof that zero calls happened. An empty list means the evidence was present and contained no calls. `waza grade --results` builds the file offline from the saved run.
+
+Numbers are written exactly as recorded. Python's `json` keeps large integers; JavaScript's `JSON.parse` rounds integers beyond `Number.MAX_SAFE_INTEGER` (2^53 − 1).
 
 **Example: Python grader checking mocked CLI calls**
 

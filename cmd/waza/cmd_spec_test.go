@@ -132,6 +132,46 @@ func TestSpecVerifyCommandHumanOutputMatchesDocs(t *testing.T) {
 	assert.False(t, strings.ContainsAny(text, "✓✗→"))
 }
 
+// #1644: the workspace layout skills/<name>/SKILL.md plus evals/<name>/eval.yaml
+// resolves from the root and from the skill directory, as in `waza check`.
+func TestSpecVerifyCommandFindsWorkspaceEval(t *testing.T) {
+	root := t.TempDir()
+	evalDir := filepath.Join(root, "evals", "pr-summarizer")
+	fixtureSkill, _ := writeSpecVerifyFixture(t, evalDir, true)
+	skillDir := filepath.Join(root, "skills", "pr-summarizer")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.Rename(fixtureSkill, filepath.Join(skillDir, "SKILL.md")))
+
+	for _, dir := range []string{root, skillDir} {
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			t.Chdir(dir)
+			cmd := newSpecVerifyCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(new(bytes.Buffer))
+			cmd.SetArgs([]string{"--format", "json"})
+
+			require.NoError(t, cmd.Execute())
+			var decoded map[string]any
+			require.NoError(t, json.Unmarshal(out.Bytes(), &decoded))
+			assert.Contains(t, decoded, "summary")
+		})
+	}
+
+	t.Run("other skill name is not matched", func(t *testing.T) {
+		require.NoError(t, os.Rename(evalDir, filepath.Join(root, "evals", "other")))
+		t.Chdir(skillDir)
+		cmd := newSpecVerifyCommand()
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs(nil)
+
+		err := cmd.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no eval.yaml found")
+	})
+}
+
 func writeSpecVerifyFixture(t *testing.T, root string, includeNegative bool) (string, string) {
 	t.Helper()
 	skillPath := filepath.Join(root, "SKILL.md")

@@ -1,6 +1,6 @@
 ---
 title: Statistical Fields
-description: Understanding pass-rate confidence intervals, pass^k reliability, and score intervals in evaluation results.
+description: Understanding pass-rate confidence intervals, pass^k reliability, pass@k capability, and score intervals in evaluation results.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -14,7 +14,7 @@ When you run evaluations with multiple trials (`trials_per_task > 1`), waza quan
 - Per-task fields (`tasks[].stats.pass_rate_ci`, `tasks[].stats.bootstrap_ci`) appear when a task ran more than one trial.
 - The suite success-rate interval (`summary.statistics.success_rate_ci`) appears when `trials_per_task > 1` and at least one task outcome exists. Its denominator includes every task outcome, including failures before trial execution; missing trial statistics do not remove known task outcomes from this interval.
 - The suite bootstrap weighted-score interval requires at least two tasks with recorded scores from executed trials. It is omitted when those scores are unavailable.
-- The pass^k curve requires recorded trial counts for every task. Missing trial statistics omit the curve rather than inventing estimates.
+- The pass^k and pass@k curves require recorded trial counts for every task. Missing trial statistics omit both curves rather than inventing estimates.
 
 Single-trial runs skip statistical analysis.
 
@@ -37,7 +37,7 @@ Interpretation: 4 of 5 trials passed, but the task's true pass rate could plausi
 
 `summary.statistics.success_rate_ci` is the same interval for the suite's `success_rate`, counting each task as one sample.
 
-The dashboard's **Trial Pass Rate** column shows each recorded task estimate and Wilson interval with available passed/total trial counts. **Recorded reliability** shows the suite interval and the stored pass^k curve, independently of the bootstrap weighted-score interval. The API maps these to `tasks[].passRateCI`, `tasks[].trials`, `statistics.successRateCI`, and `statistics.passHatK` on run detail. Confidence levels and estimates come from the artifact; readers do not recompute them. Historical absence is omitted from the API and shown as **Not assessed**, never zero or inferred success.
+The dashboard's **Trial Pass Rate** column shows each recorded task estimate and Wilson interval with available passed/total trial counts. **Recorded reliability** shows the suite interval and the stored pass^k and pass@k curves side by side, independently of the bootstrap weighted-score interval. The API maps these to `tasks[].passRateCI`, `tasks[].trials`, `statistics.successRateCI`, `statistics.passHatK`, and `statistics.passAtK` on run detail. Confidence levels and estimates come from the artifact; readers do not recompute them. Historical absence is omitted from the API and shown as **Not assessed**, never zero or inferred success.
 
 `waza run` prints both:
 
@@ -68,8 +68,32 @@ Reliability:    pass^1=73%  pass^2=57%  pass^3=47%  pass^4=40%  pass^5=33%
 Interpretation: a single trial passes 73% of the time, but five trials of the same task all pass only 33% of the time.
 
 <Aside type="note">
-With `max_attempts > 1`, a trial that passes on a retry counts as passed, so these intervals and pass^k describe reliability *with* retries.
+With `max_attempts > 1`, a trial that passes on a retry counts as passed, so these intervals, pass^k and pass@k describe behavior *with* retries.
 </Aside>
+
+---
+
+## Capability (`pass_at_k`)
+
+`summary.statistics.pass_at_k` is the pass@k curve from [Chen et al., 2021](https://arxiv.org/abs/2107.03374) (section 2.1). Element *k−1* is the probability that **at least one** of *k* fresh trials of a task passes, averaged over tasks. For a task with *c* passes in *n* trials, the unbiased estimate is 1 − C(n−c, k) / C(n, k). It uses the same recorded trial counts, range and omission rules as `pass_hat_k`, so `pass_at_k[0]` equals `pass_hat_k[0]`. Results written before this field existed are not backfilled and show **Not assessed**.
+
+```json
+"statistics": {
+  "pass_hat_k": [0.7333, 0.5667, 0.4667, 0.4, 0.3333],
+  "pass_at_k": [0.7333, 0.9, 0.9667, 1, 1]
+}
+```
+
+```text
+Reliability:    pass^1=73%  pass^2=57%  pass^3=47%  pass^4=40%  pass^5=33%
+Any-pass:       pass@1=73%  pass@2=90%  pass@3=97%  pass@4=100%  pass@5=100%
+```
+
+Use pass@k for capability questions, where one success within *k* tries is enough, for example a tool whose output a person or test then checks. Use pass^k when users need the same result every time. A task whose pass@*n* is 0 across many trials more often points to a broken task or grader than to an incapable agent.
+
+pass@k is the chance that a successful result exists among *k* trials, not evidence that a system can pick that result out. If one answer must be selected, measure the selection step separately.
+
+`waza gate` does not read `pass_at_k`. Task status, `success_rate`, `pass_hat_k`, intervals and exit codes are unchanged.
 
 ---
 
@@ -168,8 +192,9 @@ In the second example, a 0.10 improvement from 0.80 is more impressive (50% of r
 The run step removes any earlier artifact and fails if this invocation does not
 produce a nonempty result. A failed evaluation may still produce a valid result
 for the interval gate; a command failure without results cannot reuse stale data.
-Recorded one-element `pass_hat_k` curves are valid `pass^1` evidence in the CLI,
-API, and dashboard; they do not imply any unrecorded higher-*k* estimates.
+Recorded one-element `pass_hat_k` and `pass_at_k` curves are valid `pass^1` and
+`pass@1` evidence in the CLI, API, and dashboard; they do not imply any unrecorded
+higher-*k* estimates.
 
 ### Gate Strategies
 
@@ -209,7 +234,8 @@ Three tasks with 5 trials each; the tasks passed 5, 4, and 2 of their trials (fi
     "statistics": {
       "bootstrap_ci": { "lower": 0.52, "upper": 0.93, "mean": 0.74, "confidence_level": 0.95, "num_bootstraps": 10000 },
       "success_rate_ci": { "lower": 0.0615, "upper": 0.7923, "mean": 0.3333, "confidence_level": 0.95 },
-      "pass_hat_k": [0.7333, 0.5667, 0.4667, 0.4, 0.3333]
+      "pass_hat_k": [0.7333, 0.5667, 0.4667, 0.4, 0.3333],
+      "pass_at_k": [0.7333, 0.9, 0.9667, 1, 1]
     }
   },
   "tasks": [

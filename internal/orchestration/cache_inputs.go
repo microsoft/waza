@@ -436,12 +436,12 @@ func (r *EvalRunner) consumedCacheInputs(tc *models.TestCase) (*cache.ConsumedIn
 	skillPaths := r.taskSkillPaths(tc)
 	inputs.SkillDirs = append([]string{}, skillPaths...)
 	// The engine also discovers the target skill or agent in the working
-	// directory, which is too broad to hash as a whole tree.
+	// directory and the eval directory, which are too broad to hash whole.
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("resolving skill working directory: %w", err)
 	}
-	definition, err := execution.ResolveSkillDefinitionPath(append([]string{cwd}, skillPaths...), spec.SkillName)
+	definition, err := execution.ResolveSkillDefinitionPath(r.targetDefinitionDirs(tc, cwd), spec.SkillName)
 	if err != nil {
 		return nil, err
 	}

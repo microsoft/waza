@@ -16,6 +16,7 @@ import (
 	_ "embed"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
+	"github.com/microsoft/waza/internal/copilotevents"
 	"github.com/microsoft/waza/internal/models"
 )
 
@@ -218,6 +219,19 @@ func (isg *InlineScriptGrader) runScript(ctx context.Context, gradingContext *Co
 	return failures, passed, evaluationErrors, nil
 }
 
+// gradingContextToolCall is the JSON representation of a tool call exposed to
+// code and program graders. Unlike models.ToolCall (whose typed Arguments
+// struct omits Extra and serializes unset built-in fields as empty strings),
+// Arguments here carries the call's structured object arguments directly.
+type gradingContextToolCall struct {
+	ID                 string                               `json:"id,omitempty"`
+	Name               string                               `json:"name"`
+	Arguments          map[string]any                       `json:"arguments"`
+	ArgumentProjection json.RawMessage                      `json:"argument_projection,omitempty"`
+	Result             *copilot.ToolExecutionCompleteResult `json:"result,omitempty"`
+	Success            bool                                 `json:"success"`
+}
+
 // gradingContextPayload is the run evidence shared by inline script graders
 // (on stdin) and program graders (via WAZA_GRADING_CONTEXT). Nil tool_events
 // and command_invocations serialize as null: no evidence was recorded.
@@ -225,12 +239,80 @@ type gradingContextPayload struct {
 	Output             string                     `json:"output"`
 	Outcome            map[string]any             `json:"outcome"`
 	Transcript         []models.TranscriptEvent   `json:"transcript"`
-	ToolCalls          []models.ToolCall          `json:"tool_calls"`
+	ToolCalls          []gradingContextToolCall   `json:"tool_calls"`
 	ToolEvents         []models.ToolEvent         `json:"tool_events"`
 	HostLifecycle      *models.HostLifecycle      `json:"host_lifecycle"`
 	CommandInvocations []models.CommandInvocation `json:"command_invocations"`
 	UserInputRequests  []models.UserInputRecord   `json:"user_input_requests"`
 	DurationMS         int64                      `json:"duration_ms"`
+}
+
+// decodeGradingContextArgs returns recorded arguments as a JSON object,
+// keeping numbers as json.Number so large integers are not rounded. ok is
+// false for non-object (e.g. freeform string) arguments.
+func decodeGradingContextArgs(value any) (args map[string]any, ok bool) {
+	if value == nil {
+		return map[string]any{}, true
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&args); err != nil {
+		return nil, false
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	return args, true
+}
+
+// gradingContextToolCallArgs prefers the canonical tool event and otherwise
+// uses the transcript start's raw arguments, which, unlike the typed digest,
+// distinguish an explicit empty string from an unset field. Non-object
+// arguments stay in tool_events[].args and transcript as {} here.
+func gradingContextToolCallArgs(call models.ToolCall, index int, events []models.ToolEvent, startArgs any) map[string]any {
+	recorded := startArgs
+	if event := findToolEventForCall(call, index, events); event != nil {
+		recorded = event.Args
+	}
+	if args, ok := decodeGradingContextArgs(recorded); ok {
+		return args
+	}
+	return map[string]any{}
+}
+
+// toolStartArguments returns the raw arguments of the tool starts that
+// models.FilterToolCalls keeps, in the same order.
+func toolStartArguments(sessionEvents []copilot.SessionEvent) []any {
+	var out []any
+	for _, evt := range sessionEvents {
+		start, ok := copilotevents.ToolStart(evt)
+		if !ok || start.ToolName == "" || start.ToolCallID == "" {
+			continue
+		}
+		out = append(out, start.Arguments)
+	}
+	return out
+}
+
+func buildGradingContextToolCalls(sessionEvents []copilot.SessionEvent, events []models.ToolEvent) []gradingContextToolCall {
+	calls := models.FilterToolCalls(sessionEvents)
+	startArgs := toolStartArguments(sessionEvents)
+	out := make([]gradingContextToolCall, len(calls))
+	for i, call := range calls {
+		out[i] = gradingContextToolCall{
+			ID:                 call.ID,
+			Name:               call.Name,
+			Arguments:          gradingContextToolCallArgs(call, i, events, startArgs[i]),
+			ArgumentProjection: call.ArgumentProjection,
+			Result:             call.Result,
+			Success:            call.Success,
+		}
+	}
+	return out
 }
 
 func newGradingContextPayload(gradingContext *Context) gradingContextPayload {
@@ -252,11 +334,7 @@ func newGradingContextPayload(gradingContext *Context) gradingContextPayload {
 		transcriptEvents = []models.TranscriptEvent{}
 	}
 
-	toolCalls := models.FilterToolCalls(sessionEvents)
-
-	if toolCalls == nil {
-		toolCalls = []models.ToolCall{}
-	}
+	toolCalls := buildGradingContextToolCalls(sessionEvents, gradingContext.ToolEvents)
 
 	return gradingContextPayload{
 		Output:             gradingContext.Output,
