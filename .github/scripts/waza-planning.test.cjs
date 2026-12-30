@@ -22,7 +22,8 @@ const outsider = { author_association: 'NONE', user: { login: 'drive-by', type: 
 const bot = { login: 'github-actions[bot]' };
 const context = (eventName, payload) => ({ repo: { owner: 'microsoft', repo: 'waza' }, actor: 'spboyer', runId: 7, eventName, payload });
 
-function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [], published = [], closingPulls = {} }) {
+function fake({ issues, history = [], approvals = [], repoLabels = [], events = [], milestones = [], published = [], closingPulls = {},
+  collaboratorPermissions = {}, lastEditedAt = {} }) {
   const writes = [];
   const get = n => issues.find(item => item.number === n);
   const log = (verb, data) => writes.push([verb, data]);
@@ -30,6 +31,11 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
     paginate: (fn, input) => fn(input),
     request: async () => ({ data: approvals }),
     graphql: async (query, repo) => {
+      if (query.includes('lastEditedAt')) {
+        assert.deepEqual(repo, { owner: 'microsoft', repo: 'waza', number: get(repo.number).number });
+        const edited = Object.hasOwn(lastEditedAt, repo.number) ? lastEditedAt[repo.number] : null;
+        return { repository: { issue: { lastEditedAt: edited } } };
+      }
       assert.deepEqual(repo, { owner: 'microsoft', repo: 'waza' });
       assert.match(query, /nodes \{ number state baseRefName baseRepository \{ nameWithOwner \}/);
       return { repository: Object.fromEntries([...query.matchAll(/i(\d+): issue\(number: \1\)/g)].map(([, n]) => {
@@ -38,7 +44,14 @@ function fake({ issues, history = [], approvals = [], repoLabels = [], events = 
       })) };
     },
     rest: {
-      repos: { listReleases: async () => published },
+      repos: {
+        listReleases: async () => published,
+        getCollaboratorPermissionLevel: async ({ username }) => {
+          const result = collaboratorPermissions[username];
+          if (result instanceof Error) throw result;
+          return { status: 200, data: result };
+        },
+      },
       actions: {
         createWorkflowDispatch: async data => log('dispatch', data),
         getWorkflowRun: async () => ({ data: { run_started_at: '2026-12-10T23:00:00Z' } }),
@@ -462,6 +475,151 @@ test('planner skips scope changes for withheld issues even when the agent claims
       assert.equal(applied.issues.some(item => item.title === 'Release v0.42.9'), change.release === 'v0.42.9');
     }
   }
+});
+
+const maintainer = { id: 9, login: 'maintainer', type: 'User' };
+const approval = '2026-12-10T20:00:02Z';
+const manualPlacementEvents = (issue, version) => [
+  { event: 'milestoned', milestone: { title: version }, created_at: '2026-12-10T20:00:01Z' },
+  { event: 'labeled', label: { name: `release:${version}` }, created_at: approval },
+  { event: 'labeled', label: { name: 'agent:ready' }, created_at: approval },
+].map((event, index) => ({ id: index + 1, issue, actor: maintainer, ...event }));
+const writableMaintainer = () => ({ maintainer: { permission: 'write', user: { id: maintainer.id } } });
+
+function withheldRelease() {
+  const version = 'v0.42.7';
+  const release = `release:${version}`;
+  const milestone = { number: 7, title: version, state: 'open' };
+  const approvalEvents = manualPlacementEvents(42, version);
+  const events = [];
+  const history = [];
+  const lastEditedAt = {};
+  const collaboratorPermissions = writableMaintainer();
+  const member = issue(42, [...readyTags, release, 'agent:ready'], { ...outsider, body: 'Withheld contents.', milestone, updated_at: approval });
+  const f = fake({ issues: [member], repoLabels: plannerLabels(), milestones: [milestone],
+    events, history, lastEditedAt, collaboratorPermissions });
+  const run = context('schedule', {});
+  const sweep = (proposal = { issues: [{ ...keep(42), verified: false, evidence: 'Text withheld.' }] }, ctx = run) =>
+    planRelease(f.github, ctx, fullPlan(proposal.issues, {
+      releases: [{ version, summary: 'Patch.' }], ...proposal,
+    }), true);
+  const tracker = () => f.issues.find(item => item.title === `Release ${version}`);
+  const ready = () => tracker().labels.some(label => label.name === 'release:ready');
+  const marker = () => tracker().body.match(/<!-- waza-release-verified:(\S*) -->/)[1];
+  return { f, member, approvalEvents, events, history, lastEditedAt, collaboratorPermissions, sweep, ready, marker, tracker };
+}
+
+test('maintainer placement verifies a withheld member and grants release readiness on the second sweep', async () => {
+  const { member, approvalEvents, events, history, sweep, ready, marker } = withheldRelease();
+  // GitHub timestamps and event order are independent of the issue's timestamp.
+  member.updated_at = '2026-12-10T20:00:03Z';
+  events.push(...approvalEvents.toReversed());
+  await sweep();
+  assert.equal(marker(), `42@${member.updated_at}`);
+  assert.equal(ready(), false);
+  await sweep();
+  assert.equal(ready(), true);
+
+  history.push({ issue: 42, id: 100, user: outsider.user, body: 'An ordinary comment.' });
+  member.updated_at = '2026-12-10T20:00:04Z';
+  await sweep();
+  assert.equal(marker(), `42@${member.updated_at}`);
+  assert.equal(ready(), true);
+
+  member.labels.push({ name: 'documentation' });
+  member.updated_at = '2026-12-10T20:00:05Z';
+  events.push({ id: 4, issue: 42, actor: { ...bot, type: 'Bot' }, event: 'labeled',
+    label: { name: 'documentation' }, created_at: member.updated_at });
+  await sweep();
+  assert.equal(marker(), `42@${member.updated_at}`);
+  assert.equal(ready(), true);
+});
+
+test('withheld release verification requires current human placement and permission evidence', async t => {
+  const warnings = t.mock.method(console, 'warn', () => {});
+  for (const [name, change, reason] of [
+    ['missing events', ({ events }) => events.splice(0), /readiness must follow/],
+    ['superseded milestone', ({ events }) => events.push({
+      ...events[0], id: 4, event: 'demilestoned', created_at: approval,
+    }), /readiness must follow/],
+    ['readiness removed', ({ events }) => events.push({
+      ...events[2], id: 4, event: 'unlabeled', created_at: approval,
+    }), /readiness must follow/],
+    ['sticky approval predates replacement label', ({ events }) => events[1].id = 4, /readiness must follow/],
+    ['placement by bot', ({ events }) => events[1].actor = { ...bot, type: 'Bot' }, /human actors/],
+    ['approval by app', ({ events }) => events[2].performed_via_github_app = { slug: 'app' }, /human actors/],
+    ['read access', ({ collaboratorPermissions }) => collaboratorPermissions.maintainer.permission = 'read', /lacks repository write access/],
+    ['missing permission', ({ collaboratorPermissions }) => delete collaboratorPermissions.maintainer.permission, /response did not verify/],
+    ['lookup denied', ({ collaboratorPermissions }) => {
+      collaboratorPermissions.maintainer = Object.assign(new Error('Resource not accessible by integration'), { status: 403 });
+    }, /permission lookup failed \(HTTP 403\)/],
+  ]) {
+    const fixture = withheldRelease();
+    const { approvalEvents, events, member, f, sweep, ready, marker, tracker } = fixture;
+    events.push(...approvalEvents);
+    // An unrelated trusted member must still be verified and keep progressing.
+    f.issues.push(issue(43, member.labels.map(label => label.name),
+      { milestone: member.milestone, updated_at: member.updated_at }));
+    const proposal = { issues: [keep(43)], keep: [42] };
+    await sweep(proposal);
+    assert.equal(marker(), `42@${member.updated_at},43@${member.updated_at}`, name);
+    await sweep(proposal);
+    assert.equal(ready(), true, name);
+
+    change(fixture);
+    await sweep(proposal);
+    assert.equal(ready(), false, name);
+    assert.equal(marker(), `43@${member.updated_at}`, name);
+    assert.match(warnings.mock.calls.at(-1).arguments[0], reason, name);
+    assert(tracker().body.includes('- #42'), name);
+  }
+});
+
+test('title and body edits withdraw withheld verification, even in the approval second', async () => {
+  for (const [field, seconds] of [['title', 0], ['body', 0], ['title', 1], ['body', 1]]) {
+    const { f, member, approvalEvents, events, lastEditedAt, sweep, ready, marker } = withheldRelease();
+    events.push(...approvalEvents);
+    // The withheld member is not the selected issue when the edit is detected.
+    const trusted = issue(43, member.labels.map(label => label.name), { milestone: member.milestone, updated_at: member.updated_at });
+    f.issues.push(trusted);
+    const plan = { issues: [{ ...keep(42), verified: false }, keep(43)] };
+    await sweep(plan);
+    await sweep(plan);
+    assert.equal(ready(), true);
+    const edit = `2026-12-10T20:00:0${2 + seconds}Z`;
+    member[field] += ' Edited by the author.';
+    member.updated_at = edit;
+    if (field === 'title') events.push({ id: 4, event: 'renamed', issue: 42, created_at: edit, actor: outsider.user });
+    else lastEditedAt[42] = edit;
+    await sweep({ issues: [keep(43)] }, context('workflow_dispatch', { inputs: { issue_number: '43' } }));
+    assert.equal(marker(), `43@${trusted.updated_at}`, `${field} +${seconds}s`);
+    assert.equal(ready(), false, `${field} +${seconds}s`);
+
+    member.updated_at = '2026-12-10T20:00:04Z';
+    events.push({ ...approvalEvents[2], id: 5, event: 'unlabeled', created_at: member.updated_at },
+      { ...approvalEvents[2], id: 6, created_at: member.updated_at });
+    await sweep(plan);
+    assert.equal(marker(), `42@${member.updated_at},43@${trusted.updated_at}`);
+    assert.equal(ready(), true, 'a new maintainer approval covers the revised content');
+  }
+});
+
+test('agent proposals cannot grant or revoke readiness on withheld members', async () => {
+  const { f, member, approvalEvents, events, sweep, ready, marker } = withheldRelease();
+  member.labels = member.labels.filter(l => l.name !== 'agent:ready');
+  const grant = await sweep({ issues: [{ ...keep(42), readiness: 'ready', dependencies: [],
+    evidence: 'Claimed evidence.', acceptance: 'Claimed criteria.', size: { lines: 42 } }] });
+  assert.match(grant, /Ready proposal #42: ready not applied because the issue text is withheld/);
+  assert(!member.labels.some(l => l.name === 'agent:ready'));
+  assert.equal(marker(), '');
+  member.labels.push({ name: 'agent:ready' });
+  events.push(...approvalEvents);
+  const rejection = { issues: [{ ...keep(42), readiness: 'not-ready', evidence: 'Claimed rejection.' }] };
+  const summary = await sweep(rejection);
+  assert.match(summary, /Ready proposal #42: not-ready not applied because the issue text is withheld/);
+  assert.equal(marker(), `42@${member.updated_at}`);
+  assert.equal(ready(), true);
+  assert(!f.writes.some(([verb, data]) => ['add', 'remove', 'comment'].includes(verb) && data.issue_number === 42));
 });
 
 test('a skipped change seeds no tracker in an open milestone unless the release is otherwise in use', async () => {
@@ -1648,8 +1806,9 @@ test('an open release prerequisite blocks release readiness even when agent:read
   const member = (n, extra = {}) => issue(n, [...readyTags, 'release:v0.42.6', 'agent:ready'],
     { milestone: structuredClone(milestone), author_association: 'MEMBER', user: { login: 'spboyer', type: 'User' }, ...extra });
   const prerequisite = { body: "This is a release prerequisite: v0.42.6 isn't marked `release:ready` until this lands." };
-  const run = async (issues, numbers) => {
-    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues });
+  const run = async (issues, numbers, events = []) => {
+    const f = fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues, events,
+      collaboratorPermissions: writableMaintainer() });
     const plan = fullPlan(numbers.map(keep), { releases: [{ version: 'v0.42.6', summary: 'Patch.' }] });
     await planRelease(f.github, context('schedule', {}), plan, true);
     await planRelease(f.github, context('schedule', {}), plan, true);
@@ -1668,9 +1827,10 @@ test('an open release prerequisite blocks release readiness even when agent:read
     assert(mention.labels.some(label => label.name === 'release:ready'), body);
     assert.doesNotMatch(mention.body, /Open release prerequisites/, body);
   }
-  const outsider = await run([member(1253), member(1281, { ...prerequisite, author_association: 'NONE', user: { login: 'drive-by', type: 'User' } })],
-    [1253, 1281]);
-  assert(outsider.labels.some(label => label.name === 'release:ready'));
+  const withheldTracker = await run([member(1253), member(1281, { ...prerequisite, ...outsider, updated_at: approval })],
+    [1253, 1281], manualPlacementEvents(1281, milestone.title));
+  assert(withheldTracker.labels.some(label => label.name === 'release:ready'));
+  assert.doesNotMatch(withheldTracker.body, /Open release prerequisites/);
   const landed = await run([member(1253), member(1254), member(1281, { ...prerequisite, state: 'closed' })], [1253, 1254]);
   assert(landed.labels.some(label => label.name === 'release:ready'));
 });
