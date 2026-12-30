@@ -1753,6 +1753,9 @@ waza tokens compare main --skills --threshold 10 --strict --format json
 
 Structural analysis of SKILL.md files — reports token count, section count, code block count, and workflow step detection with a one-line summary and warnings.
 
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
+
 | Flag | Description |
 |------|-------------|
 | `--format <fmt>` | Output format: `text` or `json` (default: `text`) |
@@ -1768,6 +1771,9 @@ Structural analysis of SKILL.md files — reports token count, section count, co
 
 Suggest ways to reduce token usage in markdown files. Paths may be files or
 directories (scanned recursively for `.md`/`.mdx`).
+
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
 
 | Flag | Description |
 |------|-------------|
