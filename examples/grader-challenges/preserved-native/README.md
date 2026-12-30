@@ -17,6 +17,16 @@ cases across the 12 domains/scenarios. The tool path can vary where the native
 declaration permits it. Tests assert actual grader verdicts, scores and feedback,
 not completeness metadata as a substitute for results.
 
+To exercise the original committed labels and snapshots specifically:
+
+```bash
+NO_COLOR=1 go test ./internal/assurance -run '^TestBenchmarkCorpusCommittedReplay$' -count=1
+```
+
+The report remains nonpassing: these labels have no accepted review or expected
+executable digest. Windows verifies boundary verdicts and explicit errors for
+unsupported file observations instead of claiming full replay support.
+
 ## Separate operation
 
 An evaluator supplies an admitted eval/task inventory, original reference and
