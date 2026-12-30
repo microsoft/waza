@@ -89,6 +89,27 @@ func TestToolConstraintSavedNumberKeepsOriginalToken(t *testing.T) {
 	require.Equal(t, json.Number("9007199254740993"), resolved[0].Arguments.Extra["limit"])
 }
 
+func TestToolConstraintKeepsLegacyNumberComparisonWithoutVerifiedSavedSource(t *testing.T) {
+	const count = "9007199254740992"
+	grader, err := NewToolConstraintGrader("count", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+			"count": {Kind: argmatcher.KindEquals, Equals: int64(9007199254740993)},
+		}}},
+	})
+	require.NoError(t, err)
+	call := models.ToolCall{ID: "x", Name: "search", ArgumentProjection: json.RawMessage(`{"count":` + count + `}`),
+		Arguments: models.ToolCallArgs{Extra: map[string]any{"count": json.Number(count)}}}
+	ctx := &Context{Session: &models.SessionDigest{ToolCalls: []models.ToolCall{call}},
+		ToolEvents: []models.ToolEvent{{ToolCallID: "x", ToolName: "search", Args: call.Arguments.Extra}}}
+	result, err := grader.Grade(t.Context(), ctx)
+	require.NoError(t, err)
+	require.True(t, result.Passed, "live evidence with json.Number")
+	ctx.SavedToolArguments, ctx.ToolEvents = true, nil
+	result, err = grader.Grade(t.Context(), ctx)
+	require.NoError(t, err)
+	require.True(t, result.Passed, "digest-only fallback with no verified canonical event")
+}
+
 func TestToolConstraintTypedPatternIgnoresUnverifiedNumericExtra(t *testing.T) {
 	grader, err := NewToolConstraintGrader("command", models.ToolConstraintGraderParameters{
 		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", CommandPattern: "^safe$"}},

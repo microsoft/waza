@@ -70,9 +70,10 @@ and its matching tool event establish that no named arguments were supplied.
 Historical results can use supported typed fields and unambiguous string extras;
 unknown keys without event evidence, and numeric extras without the saved
 projection, report insufficient evidence when the constraint needs those extras.
-Saved `tool_events`, including Harbor imports, retain JSON number tokens for
-argument regrading. Exact large-integer `equals` comparison is tracked
-separately in #1241; numeric range matching continues to use floating-point bounds.
+When `waza grade` verifies a saved tool event against its recorded argument
+projection, `equals` and `range` compare numbers exactly, including integers
+beyond the floating-point precision limit. Live and digest-only matching
+continue to use floating-point comparisons.
 
 | Matcher | Meaning |
 |---------|---------|
