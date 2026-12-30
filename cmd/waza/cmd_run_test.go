@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -751,6 +752,74 @@ func TestRunCommand_MockEngineRun(t *testing.T) {
 
 	err := cmd.Execute()
 	assert.NoError(t, err)
+}
+
+func TestRunCommand_OpenTelemetryTraceKeys(t *testing.T) {
+	for _, mode := range []string{"default", "include-payloads"} {
+		t.Run(mode, func(t *testing.T) {
+			resetRunGlobals()
+			t.Cleanup(resetRunGlobals)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "trace.jsonl")
+			args := []string{"run", createTestSpec(t, "mock"), "--output", filepath.Join(dir, "results.json"),
+				"--otel-exporter", "file", "--otel-file", path}
+			include := mode == "include-payloads"
+			if include {
+				args = append(args, "--otel-include-payloads")
+			}
+			cmd := newRootCommand()
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(args)
+			require.NoError(t, cmd.Execute())
+
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var turns []map[string]any
+			for line := range bytes.Lines(raw) {
+				var span struct {
+					Name       string
+					Attributes []map[string]any
+					Events     []struct{ Attributes []map[string]any }
+				}
+				require.NoError(t, json.Unmarshal(line, &span))
+				readAttrs := func(entries []map[string]any) map[string]any {
+					attrs := make(map[string]any)
+					for _, entry := range entries {
+						maps.Copy(attrs, entry)
+					}
+					for _, legacy := range []string{"gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.arguments",
+						"gen_ai.tool.result", "gen_ai.usage.cache_read_tokens"} {
+						require.NotContains(t, attrs, legacy)
+					}
+					return attrs
+				}
+				attrs := readAttrs(span.Attributes)
+				for _, event := range span.Events {
+					readAttrs(event.Attributes)
+				}
+				if span.Name == "waza.turn" {
+					turns = append(turns, attrs)
+				}
+			}
+			require.Len(t, turns, 1)
+			require.NotContains(t, turns[0], "gen_ai.operation.name")
+			for key, value := range map[string]string{
+				"waza.prompt":     "Explain this code",
+				"waza.completion": "Mock response for: Explain this code\nTask: Test Task",
+			} {
+				if include {
+					require.Equal(t, value, turns[0][key])
+					require.NotContains(t, turns[0], key+".sha256")
+					require.NotContains(t, turns[0], key+".length")
+				} else {
+					require.NotContains(t, turns[0], key)
+					require.Equal(t, fmt.Sprintf("%x", sha256.Sum256([]byte(value))), turns[0][key+".sha256"])
+					require.Equal(t, float64(len(value)), turns[0][key+".length"])
+				}
+			}
+		})
+	}
 }
 
 func TestRunCommand_MockEngineVerbose(t *testing.T) {
