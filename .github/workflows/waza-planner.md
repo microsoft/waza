@@ -163,7 +163,10 @@ exact `microsoft/waza:main` merge. A `null` list means unknown, not absent.
 Text from authors without write access, including issue and pull request
 titles and branch names, is withheld (`body_withheld`, `title_withheld`,
 `withheld`) to match the approved-integrity GitHub reads; plan those issues
-from their labels and metadata only.
+from their labels and metadata only. Never propose a `release` or `priority`
+change for an issue you cannot verify, including one whose text is withheld:
+omit both fields. The apply job skips and reports such a change when it is
+marked `verified: false`.
 
 Run each command below as its own shell request, and run the `cat` command
 for every file in `issue_files`, replacing `NN`. Do not use `cd`, `&&`, `;`,

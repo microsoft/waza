@@ -358,11 +358,52 @@ test('planner requires the canonical letter record, including for linked decisio
 });
 
 test('planner validates the whole batch before any mutation', async () => {
-  const f = fake({ issues: [issue(42, readyTags)], repoLabels: plannerLabels() });
-  const plan = fullPlan([{ ...keep(42), release: 'v0.42.9', verified: false, evidence: 'Unverified.' }],
-    { releases: [{ version: 'v0.42.9', summary: 'Patch.' }] });
-  await assert.rejects(planRelease(f.github, context('schedule', {}), plan, true), /verified evidence/);
-  assert.deepEqual(f.writes, []);
+  // An unverified change is dropped rather than applied, but a malformed unverified entry still rejects the batch.
+  const unverified = { ...keep(43), release: 'backlog', verified: false, evidence: 'Text withheld.' };
+  const omitted = { ...unverified };
+  delete omitted.verified;
+  for (const [entry, pattern] of [
+    [{ ...unverified, evidence: 'Ask @octocat.' }, /Invalid generated text/],
+    [{ ...unverified, verified: 'false' }, /verified must be a boolean/],
+    [{ ...unverified, verified: null }, /verified must be a boolean/],
+    [omitted, /verified must be a boolean/],
+  ]) {
+    const f = fake({ issues: [issue(42, readyTags), issue(43)], repoLabels: plannerLabels() });
+    await assert.rejects(planRelease(f.github, context('schedule', {}), fullPlan([reprioritize(42), entry]), true), pattern);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('planner skips unverified scope changes and applies the verified rest of the batch', async () => {
+  // Replays run 52767372653: an unverified backlog move for an issue with withheld text discarded a verified placement.
+  const milestone = { number: 1, title: 'v0.42.6', state: 'open' };
+  const make = () => fake({ milestones: [structuredClone(milestone)], repoLabels: plannerLabels(), issues: [issue(42, readyTags),
+    issue(43, [...readyTags, 'release:v0.42.6'], { milestone: structuredClone(milestone) }), issue(44, ['type:bug'])] });
+  const plan = fullPlan([
+    { ...keep(42), release: 'v0.42.7', evidence: 'Verified release scope.' },
+    { ...keep(43), release: 'backlog', priority: 'p2', verified: false, evidence: 'Text withheld.' },
+    { ...keep(44), release: 'v0.42.9', verified: false, evidence: 'Text withheld.' },
+  ], { releases: [{ version: 'v0.42.7', summary: 'Patch.' }, { version: 'v0.42.9', summary: 'Unverified.' }] });
+  const skipped = [
+    /^- Scope or priority change #43: release backlog and priority p2 not applied without verified evidence\.$/m,
+    /^- Scope or priority change #44: release v0\.42\.9 not applied without verified evidence\.$/m,
+  ];
+  const dry = make();
+  const preview = await planRelease(dry.github, context('schedule', {}), plan, false);
+  skipped.forEach(line => assert.match(preview, line));
+  assert.deepEqual(dry.writes, []);
+  const live = make();
+  const untouched = structuredClone(live.issues.slice(1));
+  const summary = await planRelease(live.github, context('schedule', {}), plan, true);
+  assert.equal(live.issues[0].milestone?.title, 'v0.42.7');
+  assert(live.issues[0].labels.some(label => label.name === 'release:v0.42.7'));
+  assert.deepEqual(live.issues.slice(1, 3), untouched);
+  assert(!live.writes.some(([, data]) => [43, 44].includes(data.issue_number)));
+  assert(!live.writes.some(([, data]) => /v0\.42\.9/.test(`${data.title} ${data.name}`)));
+  assert.deepEqual(live.issues.filter(item => /^Release v/.test(item.title)).map(item => item.title), ['Release v0.42.7']);
+  const tracker = live.issues.find(item => item.title === 'Release plan (maintained by release planner)');
+  for (const text of [summary, tracker.body]) skipped.forEach(line => assert.match(text, line));
+  assert.doesNotMatch(tracker.body, /Scope or priority change #42/);
 });
 
 test('focused planner applies only the focused proposal and reports all skipped entries', async () => {

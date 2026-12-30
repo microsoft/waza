@@ -414,11 +414,13 @@ function normalizePlan(plan, focused) {
   } : item), ...kept] };
 }
 
+// Returns the well-formed but unverified scope or priority changes it kept unchanged, so the rest of the batch applies.
 function validatePlan(plan, focused) {
   if (!Array.isArray(plan?.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
   const unique = new Set();
+  const unverified = [];
   for (const item of plan.issues) {
     const problem = item && typeof item === 'object' ? issueProblem(item, unique) : 'not an object';
     if (problem) throw new Error(`Invalid issue proposal #${item?.number ?? '?'}: ${problem}.`);
@@ -428,7 +430,9 @@ function validatePlan(plan, focused) {
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
     item.size?.layers?.forEach(layer => bodyText(layer.title, 60));
     if ((item.release !== null || item.priority !== null) && item.verified !== true) {
-      throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
+      if (item.verified !== false) throw new Error(`Invalid issue proposal #${item.number}: verified must be a boolean.`);
+      unverified.push({ number: item.number, release: item.release, priority: item.priority });
+      Object.assign(item, { release: null, priority: null });
     }
     unique.add(item.number);
   }
@@ -440,6 +444,9 @@ function validatePlan(plan, focused) {
     bodyText(release.summary, 3000);
     versions.add(release.version);
   }
+  // As with a discarded out-of-focus assignment, a dropped change must not seed a release or steer gating intake.
+  const dropped = new Set(unverified.map(({ release }) => release));
+  plan.releases = plan.releases.filter(({ version }) => !dropped.has(version) || plan.issues.some(item => item.release === version));
   // A focused pass may reuse an existing tracker's summary; planRelease checks that tracker once releases are loaded.
   if (!focused && plan.issues.some(item => VERSION.test(item.release) && !versions.has(item.release))) {
     throw new Error('Release mapping is missing its release summary.');
@@ -469,6 +476,7 @@ function validatePlan(plan, focused) {
   }
   if (typeof plan.snapshot !== 'string' || Number.isNaN(Date.parse(plan.snapshot))) throw new Error('Missing digest snapshot time.');
   bodyText(plan.summary, 5000);
+  return unverified;
 }
 
 function focusPlan(plan, proposal, focus) {
@@ -545,7 +553,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const plan = normalizePlan(proposal, focus !== null);
-  validatePlan(plan, focus !== null);
+  const unverified = validatePlan(plan, focus !== null);
   // Gating reconciliation may rewrite readiness later, so keep the submitted rejections for verification.
   const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready' && (focus === null || item.number === focus))
     .map(item => item.number));
@@ -557,6 +565,11 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const report = (kind, number, reason) => unapplied.push({ number, line: `- ${kind} #${number}: ${reason}.` });
   const reportReady = (number, reason) => report('Ready proposal', number, reason);
   const reportBrief = (number, reason) => report('Decision brief', number, reason);
+  // Out-of-focus entries are already listed as skipped.
+  for (const { number, release, priority } of unverified.filter(({ number }) => focus === null || number === focus)) {
+    const changes = [release !== null && `release ${release}`, priority !== null && `priority ${priority}`].filter(Boolean);
+    report('Scope or priority change', number, `${changes.join(' and ')} not applied without verified evidence`);
+  }
   if (focus) {
     for (const item of plan.issues.filter(item => item.number !== focus && item.readiness === 'ready')) {
       reportReady(item.number, `outside focused issue #${focus}`);
