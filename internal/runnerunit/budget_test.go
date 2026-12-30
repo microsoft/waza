@@ -2,8 +2,6 @@ package runnerunit
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"testing"
 	"testing/synctest"
@@ -210,42 +208,49 @@ func TestCountedAndWallBudgetsTerminateFakeEngines(t *testing.T) {
 	}
 }
 
-// A counted-budget stop stays a cancellation when attempt shutdown also
+// shutdownDeadlineEngine reports a deadline from runtime shutdown, as a
+// runtime that cannot stop within its bound does.
+type shutdownDeadlineEngine struct {
+	*toolCallingEngine
+	timeout bool
+}
+
+func (e *shutdownDeadlineEngine) Shutdown(ctx context.Context) error {
+	if err := e.toolCallingEngine.Shutdown(ctx); err != nil || !e.timeout {
+		return err
+	}
+	return context.DeadlineExceeded
+}
+
+// A counted-budget stop stays a cancellation when runtime shutdown also
 // reports a deadline, and the shutdown diagnostic survives terminalization.
 func TestCountedBudgetStopKeepsCancellationWhenShutdownTimesOut(t *testing.T) {
-	shutdown := fmt.Errorf("attempt shutdown: %w", context.DeadlineExceeded)
 	for _, tc := range []struct {
 		name     string
 		limits   executionbudget.Limits
 		tools    int
-		shutdown error
+		timeout  bool
 		outcome  runnerterminal.Outcome
+		boundary string
 		resource executionbudget.Resource
 	}{
-		{"budget stop and shutdown deadline", executionbudget.Limits{ToolCalls: limit(1)}, 2, shutdown, runnerterminal.Canceled, executionbudget.ToolCalls},
-		{"budget stop only", executionbudget.Limits{ToolCalls: limit(1)}, 2, nil, runnerterminal.Canceled, executionbudget.ToolCalls},
-		{"shutdown deadline only", executionbudget.Limits{ToolCalls: limit(5)}, 1, shutdown, runnerterminal.Timeout, ""},
+		{"budget stop and shutdown deadline", executionbudget.Limits{ToolCalls: limit(1)}, 2, true, runnerterminal.Canceled, "shutdown", executionbudget.ToolCalls},
+		{"budget stop only", executionbudget.Limits{ToolCalls: limit(1)}, 2, false, runnerterminal.Canceled, "execution", executionbudget.ToolCalls},
+		{"shutdown deadline only", executionbudget.Limits{ToolCalls: limit(5)}, 1, true, runnerterminal.Timeout, "shutdown", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report, input := admit(budgeted(t, executionbudget.Request{Limits: tc.limits}))
 			require.NotNil(t, input)
 			report.Mode = "mock"
-			engine := &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID)}, tools: tc.tools}
-			report = metered(t.Context(), input, func(ctx context.Context) Report {
-				result := execute(ctx, report, input, engine)
-				if tc.shutdown == nil {
-					return result
-				}
-				if result.failure == nil {
-					result.executionError("execution", tc.shutdown)
-				} else {
-					result.failure = errors.Join(result.failure, tc.shutdown)
-				}
-				return result
-			})
+			engine := &shutdownDeadlineEngine{
+				toolCallingEngine: &toolCallingEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID)}, tools: tc.tools},
+				timeout:           tc.timeout,
+			}
+			report = metered(t.Context(), input, func(ctx context.Context) Report { return execute(ctx, report, input, engine) })
 			envelope, binding := terminal(report)
+			require.Equal(t, 1, engine.shutdowns, "runtime shutdown ran")
 			require.Equal(t, tc.outcome, envelope.Outcome, "%+v", envelope)
-			require.Equal(t, "execution", envelope.FailureBoundary)
+			require.Equal(t, tc.boundary, envelope.FailureBoundary, "%+v", envelope)
 			codes := make([]string, 0, len(envelope.Diagnostics))
 			for _, diagnostic := range envelope.Diagnostics {
 				codes = append(codes, diagnostic.Code)
@@ -258,15 +263,16 @@ func TestCountedBudgetStopKeepsCancellationWhenShutdownTimesOut(t *testing.T) {
 			} else {
 				require.Nil(t, envelope.Budget.Termination)
 			}
-			if tc.shutdown != nil {
-				require.Contains(t, envelope.Diagnostics[0].Message, "attempt shutdown: context deadline exceeded",
-					"the attempt diagnostic is retained")
+			if tc.timeout {
+				require.Contains(t, envelope.Diagnostics[0].Message, "runtime shutdown: context deadline exceeded",
+					"the shutdown diagnostic is retained")
+			} else {
+				require.NotContains(t, envelope.Diagnostics[0].Message, "runtime shutdown")
 			}
 			encodeTerminal(t, envelope, binding)
 		})
 	}
 }
-
 func TestWallBudgetReachedAfterEngineReturnsEndsAttempt(t *testing.T) {
 	report, input := admit(budgeted(t, executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(20)}}))
 	require.NotNil(t, input)
