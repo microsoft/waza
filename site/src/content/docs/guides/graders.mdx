@@ -65,6 +65,13 @@ model, and does not change current commands, defaults or golden-task semantics.
 The [challenge inventory](https://github.com/microsoft/waza/blob/main/docs/GRADER-CHALLENGES.md)
 describes its state predicates and limitations.
 
+Contributors can also replay the unchanged committed labels and snapshots
+through the preserved-native verifier with
+`go test ./internal/assurance -run '^TestBenchmarkCorpusCommittedReplay$' -count=1`.
+The test checks all 96 scoped verdicts on Linux/macOS. On Windows it checks the
+48 boundary verdicts and explicit errors for unsupported file observations.
+The report remains nonpassing without review and executable provenance.
+
 <Aside type="caution" title="Candidate coverage is not reviewed assurance">
 These labels are not independently human-reviewed. MCP/CLI state is synthetic,
 not proof of a live external operation, and recorded calls do not establish

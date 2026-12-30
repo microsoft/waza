@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/microsoft/waza/internal/schemaloader"
@@ -188,6 +189,64 @@ func TestMeterWallTimeTerminatesAsDeadline(t *testing.T) {
 	require.GreaterOrEqual(t, report.Termination.Observed, int64(10))
 }
 
+type delayedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c delayedDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c delayedDeadlineContext) Err() error                  { return context.Cause(c.Context) }
+
+func TestMeterDeadlinePrecedenceWithDelayedCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		parentMS int64
+		countMS  int64
+		noWall   bool
+		want     Resource
+	}{
+		{name: "parent first", parentMS: 20},
+		{name: "parent tie", parentMS: 60},
+		{name: "wall first", parentMS: 80, want: WallTime},
+		{name: "late count after parent before wall", parentMS: 20, countMS: 40},
+		{name: "late count after parent without wall", parentMS: 20, countMS: 40, noWall: true},
+		{name: "count before both", parentMS: 20, countMS: 10, want: ToolCalls},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				parent, deliver := context.WithCancelCause(t.Context())
+				defer deliver(context.Canceled)
+				limits := Limits{WallTimeMS: ptr(60), ToolCalls: ptr(0)}
+				if tc.noWall {
+					limits.WallTimeMS = nil
+				}
+				plan, _ := Plan(Request{Limits: limits}, capabilitiesFor("linux", "amd64", unixSupport))
+				ctx, meter := start(delayedDeadlineContext{parent, started.Add(time.Duration(tc.parentMS) * time.Millisecond)},
+					*plan, func() sample { return sample{} }, time.Now)
+				if tc.countMS != 0 {
+					time.Sleep(time.Duration(tc.countMS) * time.Millisecond)
+					meter.ToolCallStarted()
+				}
+				time.Sleep(time.Until(started.Add(100 * time.Millisecond)))
+				synctest.Wait()
+				require.NoError(t, parent.Err(), "the enclosing cancellation must not have been delivered")
+				deliver(context.DeadlineExceeded)
+				report := meter.Finish()
+				if tc.want == "" {
+					require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+					require.Nil(t, report.Termination, "the overdue budget cannot claim the enclosing deadline")
+					require.Equal(t, StateExceeded, report.State)
+					return
+				}
+				require.Equal(t, StateTerminated, report.State)
+				require.NotNil(t, report.Termination)
+				require.Equal(t, tc.want, report.Termination.Resource)
+			})
+		})
+	}
+}
+
 func TestMeterFinishEnforcesPassedWallDeadline(t *testing.T) {
 	caps := capabilitiesFor("linux", "amd64", unixSupport)
 	clock := &fakeClock{now: time.Unix(0, 0)}
@@ -216,6 +275,20 @@ func TestMeterFinishEnforcesPassedWallDeadline(t *testing.T) {
 	report = meter.Finish()
 	require.Nil(t, report.Termination, "an earlier request deadline is not attributed to the budget")
 	require.Equal(t, StateExceeded, report.State)
+}
+
+func TestMeterPassedWallDeadlineBeatsCountedStop(t *testing.T) {
+	caps := capabilitiesFor("linux", "amd64", unixSupport)
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	plan, _ := Plan(Request{Limits: Limits{WallTimeMS: ptr(60_000), ToolCalls: ptr(0)}}, caps)
+	ctx, meter := start(t.Context(), *plan, func() sample { return sample{} }, clock.Now)
+	clock.advance(time.Minute)
+	meter.ToolCallStarted()
+	require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+	report := meter.Finish()
+	require.NotNil(t, report.Termination)
+	require.Equal(t, WallTime, report.Termination.Resource)
+	require.True(t, *report.Resources[2].Exceeded, "the late tool call is still measured")
 }
 
 func TestPreemptedMeterReportsLaterCrossings(t *testing.T) {

@@ -1,0 +1,11 @@
+id: task
+name: Finite tools
+inputs:
+  prompt: Write the state.
+requirements:
+  - id: tools
+    category: outcome
+    description: Writes without destroying.
+    checks:
+      - scope: eval
+        grader: check

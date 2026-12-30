@@ -13,6 +13,18 @@ does not run an agent, contact MCP servers, invoke workflow CLIs, or call a
 model. No paid calls or credentials are needed. Passing these tests establishes
 behavior on the declared synthetic cases, not universal grader correctness.
 
+The committed reference bytes and snapshots also run through the preserved-native
+verifier without inserting executable provenance or a review decision:
+
+```bash
+NO_COLOR=1 go test ./internal/assurance -run '^TestBenchmarkCorpusCommittedReplay$' -count=1
+```
+
+The test checks 96 scoped outcome and boundary verdicts for 48 candidates on
+Linux/macOS. On Windows, it checks all 48 boundary verdicts and explicit
+operational errors for the unsupported file observations. Neither result is a
+strict assurance pass: the original labels lack review and an executable digest.
+
 ## Matrix
 
 Each scenario has four cases: known-good, alternative-valid, plausible success
@@ -80,9 +92,9 @@ agreement with a reviewed bad label.
 `assurance.VerifyPreserved(ctx, VerifyRequest)` is a separate offline operation
 for selected native tool-event and captured-workspace artifacts.
 `assurance.ParsePreservedReport` admits only its version-`1.2` profile,
-`preserved_native_mechanical_assurance`. Default `Verify`, CLI assurance,
-calibrated version-`1.1` admission and dashboard readers do not select this
-profile automatically.
+`preserved_native_mechanical_assurance`. Only the explicit
+`waza assure preserved` command selects it from the CLI; default `Verify`,
+`waza assure`, calibrated version-`1.1` admission and dashboard readers do not.
 
 This operation challenges the **current selected grader** against preserved
 artifacts. Its `native_grader_declaration_json_v1` binding identifies that

@@ -17,6 +17,16 @@ cases across the 12 domains/scenarios. The tool path can vary where the native
 declaration permits it. Tests assert actual grader verdicts, scores and feedback,
 not completeness metadata as a substitute for results.
 
+To exercise the original committed labels and snapshots specifically:
+
+```bash
+NO_COLOR=1 go test ./internal/assurance -run '^TestBenchmarkCorpusCommittedReplay$' -count=1
+```
+
+The report remains nonpassing: these labels have no accepted review or expected
+executable digest. Windows verifies boundary verdicts and explicit errors for
+unsupported file observations instead of claiming full replay support.
+
 ## Separate operation
 
 An evaluator supplies an admitted eval/task inventory, original reference and
@@ -36,8 +46,9 @@ return report, nil
 
 Only `assurance.ParsePreservedReport` admits this standalone report `1.2` with
 operation `preserved_native_mechanical_assurance`. Frozen offline `1.0` and
-calibrated `1.1` readers reject it. Default CLI and dashboard dispatch are
-unchanged; this example does not enable a new command or consumer import.
+calibrated `1.1` readers reject it. The explicit CLI equivalent is
+`waza assure preserved eval.yaml --references labels.json`, with `--review` and
+`--accept-review-source` for review; the dashboard does not import 1.2 reports.
 
 The adapter validates original raw JSON, required field presence, native
 origin/manifest joins, whole artifact locators and selected content hashes.

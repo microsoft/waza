@@ -90,14 +90,14 @@ func TestSpanHierarchyAndGenAIAttributes(t *testing.T) {
 	require.Equal(t, time.Unix(100, 0), tool.StartTime())
 	require.Equal(t, time.Unix(102, 0), tool.EndTime())
 
-	// GenAI conformance: required keys present with expected types.
 	turnAttrs := attrMap(turn)
-	require.NotContains(t, turnAttrs, AttrGenAISystem)
+	require.NotContains(t, turnAttrs, attribute.Key("gen_ai.system"))
 	require.Equal(t, "copilot", turnAttrs[AttrWazaEvalEngine].AsString())
 	require.Equal(t, "gpt-4o", turnAttrs[AttrGenAIRequestModel].AsString())
-	require.Equal(t, GenAIOperationChat, turnAttrs[AttrGenAIOperationName].AsString())
+	require.NotContains(t, turnAttrs, AttrGenAIOperationName)
 
 	toolAttrs := attrMap(tool)
+	require.Equal(t, "execute_tool", toolAttrs[AttrGenAIOperationName].AsString())
 	require.Equal(t, "view", toolAttrs[AttrGenAIToolName].AsString())
 	require.Equal(t, "tc-1", toolAttrs[AttrGenAIToolCallID].AsString())
 	require.True(t, toolAttrs[AttrWazaToolSuccess].AsBool())
@@ -119,10 +119,10 @@ func TestPayloadRedactionDefault(t *testing.T) {
 	for _, s := range spans {
 		attrs := attrMap(s)
 		// Raw payload keys must not be present.
-		_, hasPrompt := attrs[AttrGenAIPromptText]
-		_, hasCompletion := attrs[AttrGenAICompletionText]
-		_, hasArgs := attrs[AttrGenAIToolArguments]
-		_, hasResult := attrs[AttrGenAIToolResult]
+		_, hasPrompt := attrs[AttrWazaPromptText]
+		_, hasCompletion := attrs[AttrWazaCompletionText]
+		_, hasArgs := attrs[AttrWazaToolArguments]
+		_, hasResult := attrs[AttrWazaToolResult]
 		require.False(t, hasPrompt, "prompt text must be redacted by default in span %q", s.Name())
 		require.False(t, hasCompletion, "completion text must be redacted by default in span %q", s.Name())
 		require.False(t, hasArgs, "tool arguments must be redacted by default in span %q", s.Name())
@@ -154,8 +154,8 @@ func TestPayloadRedactionDefault(t *testing.T) {
 		toolAttrs[kv.Key] = kv.Value
 	}
 	require.Equal(t, "unavailable", toolAttrs[AttrWazaTiming].AsString())
-	require.NotContains(t, toolAttrs, AttrGenAIToolArguments)
-	require.NotContains(t, toolAttrs, AttrGenAIToolResult)
+	require.NotContains(t, toolAttrs, AttrWazaToolArguments)
+	require.NotContains(t, toolAttrs, AttrWazaToolResult)
 	require.NotEmpty(t, toolAttrs[AttrWazaToolArgsHash].AsString())
 	require.Greater(t, toolAttrs[AttrWazaToolArgsLength].AsInt64(), int64(0))
 	require.NotEmpty(t, toolAttrs[AttrWazaToolResultHash].AsString())
@@ -178,12 +178,12 @@ func TestPayloadIncludeOptIn(t *testing.T) {
 	spans := exp.GetSpans().Snapshots()
 
 	turnSpan := findSpan(t, spans, "waza.turn")
-	require.Equal(t, "hello", attrMap(turnSpan)[AttrGenAIPromptText].AsString())
+	require.Equal(t, "hello", attrMap(turnSpan)[AttrWazaPromptText].AsString())
 
 	toolSpan := findSpan(t, spans, "waza.tool_call")
 	toolAttrs := attrMap(toolSpan)
-	require.Equal(t, `{"path":"x"}`, toolAttrs[AttrGenAIToolArguments].AsString())
-	require.Equal(t, "ok", toolAttrs[AttrGenAIToolResult].AsString())
+	require.Equal(t, `{"path":"x"}`, toolAttrs[AttrWazaToolArguments].AsString())
+	require.Equal(t, "ok", toolAttrs[AttrWazaToolResult].AsString())
 }
 
 func TestDisabledProviderEmitsNothing(t *testing.T) {

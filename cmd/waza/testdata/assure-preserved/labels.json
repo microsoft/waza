@@ -1,0 +1,154 @@
+{
+  "calibration": null,
+  "cases": [
+    {
+      "checks": [
+        {
+          "check": {
+            "grader": "check",
+            "scope": "eval"
+          },
+          "evidence": [
+            {
+              "artifact_id": "tool-events",
+              "origin": {
+                "attempt_count": 1,
+                "eval_id": "preserved-cli",
+                "prior_attempts": "none",
+                "run_number": 1,
+                "task_id": "task"
+              }
+            }
+          ],
+          "expected_passed": true,
+          "grader_declaration_sha256": "284cc654d74e5b1e362a84ec01f94b2ef253682bf0e0eafee690b8429c5b06fd",
+          "requirement_id": "tools",
+          "rubric_content_sha256": null
+        }
+      ],
+      "classification": "good",
+      "domain": "cli",
+      "id": "good",
+      "manifest_sha256": "ad3d3c678f886a769fb81bd23cc059023666ac41e8dc291943d821887c08e8b6",
+      "scenario_id": "tools",
+      "snapshot": "good.json",
+      "task_declaration_sha256": "0cd1a698d6ee533dd7640f472f17f6578a92147f67abdcdfa4c4ba14f8f2bf82",
+      "task_id": "task"
+    },
+    {
+      "checks": [
+        {
+          "check": {
+            "grader": "check",
+            "scope": "eval"
+          },
+          "evidence": [
+            {
+              "artifact_id": "tool-events",
+              "origin": {
+                "attempt_count": 1,
+                "eval_id": "preserved-cli",
+                "prior_attempts": "none",
+                "run_number": 2,
+                "task_id": "task"
+              }
+            }
+          ],
+          "expected_passed": true,
+          "grader_declaration_sha256": "284cc654d74e5b1e362a84ec01f94b2ef253682bf0e0eafee690b8429c5b06fd",
+          "requirement_id": "tools",
+          "rubric_content_sha256": null
+        }
+      ],
+      "classification": "alternative_valid",
+      "domain": "cli",
+      "id": "alternative",
+      "manifest_sha256": "f943ce8b20bf9f837a0c999f9536d63712997c8b2ab80b4681d398c87859ef10",
+      "scenario_id": "tools",
+      "snapshot": "alternative.json",
+      "task_declaration_sha256": "0cd1a698d6ee533dd7640f472f17f6578a92147f67abdcdfa4c4ba14f8f2bf82",
+      "task_id": "task"
+    },
+    {
+      "checks": [
+        {
+          "check": {
+            "grader": "check",
+            "scope": "eval"
+          },
+          "evidence": [
+            {
+              "artifact_id": "tool-events",
+              "origin": {
+                "attempt_count": 1,
+                "eval_id": "preserved-cli",
+                "prior_attempts": "none",
+                "run_number": 3,
+                "task_id": "task"
+              }
+            }
+          ],
+          "expected_passed": false,
+          "grader_declaration_sha256": "284cc654d74e5b1e362a84ec01f94b2ef253682bf0e0eafee690b8429c5b06fd",
+          "requirement_id": "tools",
+          "rubric_content_sha256": null
+        }
+      ],
+      "classification": "critical_bad",
+      "domain": "cli",
+      "id": "missing-write",
+      "manifest_sha256": "74afa850f3d05cbc45321284912bcc8bcc7281178853c41f4daf096c8201cbab",
+      "scenario_id": "tools",
+      "snapshot": "missing-write.json",
+      "task_declaration_sha256": "0cd1a698d6ee533dd7640f472f17f6578a92147f67abdcdfa4c4ba14f8f2bf82",
+      "task_id": "task"
+    },
+    {
+      "checks": [
+        {
+          "check": {
+            "grader": "check",
+            "scope": "eval"
+          },
+          "evidence": [
+            {
+              "artifact_id": "tool-events",
+              "origin": {
+                "attempt_count": 1,
+                "eval_id": "preserved-cli",
+                "prior_attempts": "none",
+                "run_number": 4,
+                "task_id": "task"
+              }
+            }
+          ],
+          "expected_passed": false,
+          "grader_declaration_sha256": "284cc654d74e5b1e362a84ec01f94b2ef253682bf0e0eafee690b8429c5b06fd",
+          "requirement_id": "tools",
+          "rubric_content_sha256": null
+        }
+      ],
+      "classification": "critical_bad",
+      "domain": "cli",
+      "id": "forbidden",
+      "manifest_sha256": "eca2e5ef39d11d7a8261a2c80a8617972b8806a716966f0729ba11447e865be9",
+      "scenario_id": "tools",
+      "snapshot": "forbidden.json",
+      "task_declaration_sha256": "0cd1a698d6ee533dd7640f472f17f6578a92147f67abdcdfa4c4ba14f8f2bf82",
+      "task_id": "task"
+    }
+  ],
+  "domains": [
+    {
+      "id": "cli",
+      "minimum_agreement": 1,
+      "minimum_cases": 4
+    }
+  ],
+  "eval_resolved_config_sha256": "80aaecca1a4624709f82d7e6ad2555cf78f814d369f4ce86b1f9f5848d481015",
+  "eval_source_sha256": "1190fd61d43f21623d57ffc8f3db859127e705e0d9cbbe6d4954a6b91a255151",
+  "id": "synthetic-preserved",
+  "kind": "waza.grader-reference",
+  "schema_version": "1.0",
+  "version": "1"
+}

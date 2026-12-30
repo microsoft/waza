@@ -396,8 +396,8 @@ waza assure eval.yaml --references labels.json
 # running RAM or authenticity; unavailable provenance cannot pass.
 # A separate `assure calibrate` command requires reviewed inputs and explicit
 # --accept-paid-calls; it can incur provider usage and is never enabled by default.
-# Internal preserved-native mechanical assurance has a separately selected 1.2
-# API/profile; default CLI and dashboard readers do not admit it automatically.
+# `waza assure preserved` replays current native graders over preserved
+# snapshots offline (report 1.2); default dashboard readers do not admit 1.2.
 
 # Note: 'generate' is available as an alias for 'new' (see below for new command)
 # Note: Custom agents (.agent.md) are supported — see https://microsoft.github.io/waza/guides/custom-agents/
@@ -1068,7 +1068,7 @@ Run an evaluation benchmark from a spec file.
 | `--otel-endpoint` | | OTLP endpoint (host:port or URL); only used with `--otel-exporter=otlp` |
 | `--otel-headers` | | Comma-separated `key=value` OTLP headers (e.g. for auth) |
 | `--otel-file` | | File path for span JSON when `--otel-exporter=file` |
-| `--otel-include-payloads` | | Include prompt/tool-arg/tool-result/completion content in spans (default: redacted to `sha256`+length) |
+| `--otel-include-payloads` | | Include prompt, completion, and tool payloads under `waza.*` trace keys (default: redacted to `sha256`+length). See the [trace query migration](https://microsoft.github.io/waza/guides/otel/#migrate-existing-trace-queries). |
 | `--snapshot <dir>` | | Capture redacted per-trial observations and portable evidence for [`waza replay`](#waza-replay-snapshotjson); not a complete workspace. |
 | `--snapshot-file <path>` | | Repeatable reviewed agent-visible UTF-8 regular-file allow-list; requires `--snapshot`. Linux/macOS only. |
 | `--snapshot-evaluator-only <path>` | | Repeatable evaluator-only file/directory exclusions; requires `--snapshot` and `--snapshot-file`. Metadata inventory capped at 256 inspections/depth 32 before selected content. Never select credentials or evaluator-only files. |
@@ -1721,6 +1721,7 @@ Compare markdown token counts between git refs.
 With no arguments, compares HEAD to the working tree.
 With one ref, compares that ref to the working tree.
 With two refs, compares the first ref to the second.
+A ref you pass that cannot be resolved (for example a typo, or a branch missing from a shallow CI checkout) is an error.
 
 | Flag | Description |
 |------|-------------|
@@ -1753,6 +1754,9 @@ waza tokens compare main --skills --threshold 10 --strict --format json
 
 Structural analysis of SKILL.md files — reports token count, section count, code block count, and workflow step detection with a one-line summary and warnings.
 
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
+
 | Flag | Description |
 |------|-------------|
 | `--format <fmt>` | Output format: `text` or `json` (default: `text`) |
@@ -1768,6 +1772,9 @@ Structural analysis of SKILL.md files — reports token count, section count, co
 
 Suggest ways to reduce token usage in markdown files. Paths may be files or
 directories (scanned recursively for `.md`/`.mdx`).
+
+A bare argument that names an existing directory is treated as a path when no
+skill by that name is configured.
 
 | Flag | Description |
 |------|-------------|

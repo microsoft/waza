@@ -70,7 +70,7 @@
         "root", "unknown",
         "adversarial", "aggregate",
         "artifact", "artifact create", "artifact finalize", "artifact inspect", "artifact upload",
-        "assure", "assure calibrate",
+        "assure", "assure calibrate", "assure preserved",
         "cache", "cache clear",
         "check", "compare", "compare-assurance-plan", "compare-collect", "compare-plan", "coverage",
         "dev", "export", "export harbor", "gate", "get", "grade", "grade harbor", "init",

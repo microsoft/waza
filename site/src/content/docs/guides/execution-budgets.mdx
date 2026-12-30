@@ -128,7 +128,8 @@ eval/task timeout expires first (or the attempt otherwise fails first), the
 attempt keeps that outcome even if a budget is crossed later while the engine
 drains or during shutdown;
 the crossing is reported as `exceeded`. A wall deadline that has passed when the attempt ends or fails is
-enforced even if its timer has not fired yet.
+enforced even if its timer has not fired yet. An earlier or equal `timeout_ms`
+deadline still takes priority if its cancellation has not been delivered.
 
 ## For operators
 
