@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/microsoft/waza/internal/preflight"
 	"github.com/microsoft/waza/internal/projectconfig"
@@ -472,7 +473,11 @@ func separatedWorkspaceEvals(wsCtx *workspace.WorkspaceContext) ([]string, error
 }
 
 func renderPreflightHuman(w io.Writer, r *preflight.Report) error {
-	if _, err := fmt.Fprintf(w, "Offline preflight: %s\nExecutor: %s\nInventory complete: %t (not assurance)\n", r.Source, r.Executor, r.Complete); err != nil {
+	executor := r.Executor
+	if strings.TrimSpace(executor) == "" {
+		executor = "unavailable"
+	}
+	if _, err := fmt.Fprintf(w, "Offline preflight: %s\nExecutor: %s\nInventory complete: %t (not assurance)\n", r.Source, executor, r.Complete); err != nil {
 		return fmt.Errorf("writing preflight summary: %w", err)
 	}
 	for _, task := range r.Tasks {
