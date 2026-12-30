@@ -124,6 +124,57 @@ func TestAssurePreservedStrictPassRequiresExplicitReviewAcceptance(t *testing.T)
 	require.ErrorContains(t, err, `required flag(s) "references"`)
 }
 
+// TestAssurePreservedExportActualCLIReports writes actual command stdout for
+// the dashboard's explicit 1.2 inspector when WAZA_PRESERVED_CLI_REPORT_DIR is set.
+func TestAssurePreservedExportActualCLIReports(t *testing.T) {
+	specPath, labelsPath, reviewPath := copyPreservedAssuranceFixture(t, nil)
+	report, positive, err := runAssurePreserved(t, specPath, "--references", labelsPath,
+		"--review", reviewPath, "--accept-review-source", "synthetic-source")
+	require.NoError(t, err)
+	require.Equal(t, assurance.AssessmentPassed, report.State)
+
+	specPath, labelsPath, reviewPath = copyPreservedAssuranceFixture(t, func(labels []byte) []byte {
+		var document map[string]any
+		require.NoError(t, json.Unmarshal(labels, &document))
+		accepted := document["cases"].([]any)[0].(map[string]any)
+		require.Equal(t, "good", accepted["id"])
+		accepted["classification"] = "critical_bad"
+		accepted["checks"].([]any)[0].(map[string]any)["expected_passed"] = false
+		edited, err := json.Marshal(document)
+		require.NoError(t, err)
+		return edited
+	})
+	report, failed, err := runAssurePreserved(t, specPath, "--references", labelsPath,
+		"--review", reviewPath, "--accept-review-source", "synthetic-source")
+	requireAssureExit(t, err, 1, "critical false acceptance")
+	require.Equal(t, assurance.AssessmentFailed, report.State)
+	require.Equal(t, assurance.AssessmentFailed, report.Requirements[0].State)
+	observation := report.Requirements[0].Observations[0]
+	require.True(t, observation.Result.Passed)
+	require.Equal(t, new(false), observation.Agreement)
+
+	directory := os.Getenv("WAZA_PRESERVED_CLI_REPORT_DIR")
+	if directory == "" {
+		return
+	}
+	cache, err := filepath.Abs(filepath.Join("..", "..", ".cache"))
+	require.NoError(t, err)
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(filepath.Dir(cache), directory)
+	}
+	relative, err := filepath.Rel(cache, directory)
+	require.NoError(t, err)
+	require.True(t, filepath.IsLocal(relative), "report export must remain under this worktree's .cache")
+	require.NoError(t, os.MkdirAll(cache, 0o700))
+	root, err := os.OpenRoot(cache)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, root.Close()) }()
+	require.NoError(t, root.MkdirAll(relative, 0o700))
+	for name, data := range map[string][]byte{"cli-positive.json": positive, "cli-failed.json": failed} {
+		require.NoError(t, root.WriteFile(filepath.Join(relative, name), data, 0o600))
+	}
+}
+
 func TestAssurePreservedInvalidDeclarationBindingExitsTwo(t *testing.T) {
 	specPath, labelsPath, _ := copyPreservedAssuranceFixture(t, func(labels []byte) []byte {
 		declaration := []byte("284cc654d74e5b1e362a84ec01f94b2ef253682bf0e0eafee690b8429c5b06fd")

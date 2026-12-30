@@ -2,6 +2,7 @@ import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
 import reportSchema from "../../../schemas/grader-assurance-1.0.schema.json";
 import calibratedSchema from "../../../schemas/grader-assurance-1.1.schema.json";
+import preservedSchema from "../../../schemas/grader-assurance-1.2.schema.json";
 import referenceSchema from "../../../schemas/grader-reference-1.0.schema.json";
 import evidenceSchema from "../../../schemas/evidence-manifest-1.0.schema.json";
 import { lazy, lazyValidator } from "../lib/lazyValidator";
@@ -25,7 +26,7 @@ export interface AssuranceObservation {
   scenario_id: string;
   domain: string;
   classification: string;
-  source_scope: "preserved_file_subset" | "authored_finite_output";
+  source_scope: "preserved_file_subset" | "authored_finite_output" | "preserved_native_selected_artifacts";
   expected_passed: boolean;
   state: string;
   reason: string;
@@ -95,8 +96,12 @@ interface CalibrationClaims {
 export type AssuranceReport = AssuranceReportBase & (
   { schema_version: "1.0"; assessment_mode?: never; calibration: CalibrationClaims } |
   { schema_version: "1.1"; assessment_mode: "independent_authored_rubric_calibration";
-    calibration: CalibrationClaims & { execution_ledger: JudgeExecution[] } }
+    calibration: CalibrationClaims & { execution_ledger: JudgeExecution[] } } |
+  { schema_version: "1.2"; assessment_mode: "preserved_native_mechanical_assurance"; calibration: CalibrationClaims;
+    limitations: string[] }
 );
+
+export interface AssuranceReaderOptions { allowCalibrated?: boolean; allowPreserved?: boolean }
 
 const compiler = lazy(() => {
   const ajv = new Ajv2020({ strict: false, strictNumbers: true, allErrors: false });
@@ -107,10 +112,13 @@ const compiler = lazy(() => {
 });
 const validateReport = lazyValidator(() => compiler().compile<AssuranceReport & { schema_version: "1.0" }>(reportSchema));
 const validateCalibrated = lazyValidator(() => compiler().compile<AssuranceReport & { schema_version: "1.1" }>(calibratedSchema));
+const validatePreserved = lazyValidator(() => compiler().compile<AssuranceReport & { schema_version: "1.2" }>(preservedSchema));
 
-export function parseAssuranceReport(text: string, allowCalibrated = false): AssuranceReport {
+export function parseAssuranceReport(text: string, options: boolean | AssuranceReaderOptions = false): AssuranceReport {
+  const { allowCalibrated = false, allowPreserved = false } = typeof options === "boolean" ? { allowCalibrated: options } : options;
   const value = parseStrictJSON(text);
-  if (!validateReport(value) && !(allowCalibrated && validateCalibrated(value))) {
+  if (!validateReport(value) && !(allowCalibrated && validateCalibrated(value)) &&
+    !(allowPreserved && validatePreserved(value))) {
     throw new Error("Unsupported or incomplete assurance report.");
   }
   const observations = value.requirements.reduce((count, item) => count + item.observations.length, 0);
