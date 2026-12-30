@@ -2,13 +2,17 @@ package tokens
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/microsoft/waza/internal/clierrors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,6 +27,15 @@ func commit(t *testing.T, dir, msg string) {
 		cmd.Dir = dir
 		require.NoError(t, cmd.Run(), "failed to run: %v", args)
 	}
+}
+
+// requireBudgetExitCode asserts a budget breach is a completed negative result
+// (exit 1), not a configuration or runtime error (exit 2). See #1646.
+func requireBudgetExitCode(t *testing.T, err error) {
+	t.Helper()
+	exitErr, ok := errors.AsType[*clierrors.ExitCodeError](err)
+	require.True(t, ok, "budget breach must be an ExitCodeError, got %T", err)
+	require.Equal(t, 1, exitErr.Code)
 }
 
 func initRepo(t *testing.T) string {
@@ -685,6 +698,7 @@ func TestCompare_Threshold(t *testing.T) {
 		err := cmd.Execute()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "exceeded")
+		requireBudgetExitCode(t, err)
 		require.Contains(t, out.String(), "⚠️")
 	})
 
@@ -749,6 +763,7 @@ func TestCompare_Threshold(t *testing.T) {
 		err := cmd.Execute()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "over absolute token limit")
+		requireBudgetExitCode(t, err)
 	})
 
 	t.Run("json report includes threshold and passed", func(t *testing.T) {
@@ -823,4 +838,24 @@ func TestCompare_Threshold(t *testing.T) {
 		require.Contains(t, err.Error(), "exceeded")
 		require.Contains(t, err.Error(), "over absolute token limit")
 	})
+}
+
+type shortWriter struct{ err error }
+
+func (w shortWriter) Write(p []byte) (int, error) { return len(p) / 2, w.err }
+
+func TestCompareReportWriteFailuresAreCoded(t *testing.T) {
+	require.NoError(t, os.WriteFile(filepath.Join(initRepo(t), "README.md"), []byte("# V1"), 0o644))
+	for _, format := range []string{"json", "table"} {
+		for _, cause := range []error{errors.New("pipe closed"), nil} {
+			cmd := newCompareCmd()
+			cmd.SetOut(shortWriter{err: cause})
+			cmd.SetErr(new(bytes.Buffer))
+			cmd.SetArgs([]string{"--format", format})
+			err := cmd.Execute()
+			var output *tokensOutputError
+			require.ErrorAs(t, err, &output, format)
+			require.ErrorIs(t, err, cmp.Or(cause, io.ErrShortWrite))
+		}
+	}
 }

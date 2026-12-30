@@ -1,13 +1,14 @@
 package execution
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/microsoft/waza/internal/randname"
 )
 
 type evidenceJudgeDirs struct {
@@ -52,7 +53,7 @@ func createEvidenceJudgeDirs(cache string) (_ *evidenceJudgeDirs, resultErr erro
 	if err != nil {
 		return nil, fmt.Errorf("opening judge cache parent: %w", err)
 	}
-	name := "judge-" + rand.Text()
+	name := "judge-" + randname.Text()
 	if err := parent.Mkdir(name, 0o700); err != nil {
 		return nil, errors.Join(fmt.Errorf("creating private judge directory: %w", err), parent.Close())
 	}

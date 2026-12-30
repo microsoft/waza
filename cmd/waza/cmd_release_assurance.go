@@ -148,7 +148,7 @@ func runAssuredAssessment(cmd *cobra.Command, flags *assuranceFlags, policyPath,
 		return &ExitCodeError{Code: 1, Err: assessmentErr}
 	}
 	if !d.Accepted {
-		return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected additive offline assurance policy did not pass")}
+		return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected additive offline assurance policy did not pass"), Verdict: true}
 	}
 	return nil
 }

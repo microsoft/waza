@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -408,6 +409,9 @@ func TestFindSkill_NotFound(t *testing.T) {
 	_, err = FindSkill(ctx, "nonexistent")
 	if err == nil {
 		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, ErrSkillNotFound) || err.Error() != `skill "nonexistent" not found in workspace` {
+		t.Errorf("FindSkill miss = %q, want ErrSkillNotFound with unchanged text", err)
 	}
 }
 

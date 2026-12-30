@@ -353,6 +353,98 @@ func TestPreflightHumanAndErrors(t *testing.T) {
 	require.Error(t, cmd.Execute())
 }
 
+func TestPreflightExecutorSummary(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "tasks"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tasks", "t.yaml"), []byte("id: t\nname: t\ninputs: {prompt: hello}\n"), 0o600))
+	const validSettings = "  trials_per_task: 1\n  timeout_seconds: 30"
+	for _, tc := range []struct {
+		name, executor, settings, schemaReason, jsonExecutor string
+		complete                                             bool
+	}{
+		{"both missing", "mock", "", "missing properties 'trials_per_task', 'timeout_seconds'", `""`, false},
+		{"trials missing", "mock", "  timeout_seconds: 30", "missing property 'trials_per_task'", `""`, false},
+		{"timeout missing", "mock", "  trials_per_task: 1", "missing property 'timeout_seconds'", `""`, false},
+		{"empty executor", `""`, validSettings, "", `""`, true},
+		{"null executor", "null", validSettings, "", `""`, true},
+		{"whitespace executor", `"   "`, validSettings, "", `"   "`, true},
+		{"valid mock", "mock", validSettings, "", `"mock"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, "eval.yaml")
+			spec := fmt.Sprintf(`name: defaults-min
+skill: defaults-min
+version: "1.0"
+config:
+  executor: %s
+  model: mock
+%s
+metrics:
+  - name: completion
+    weight: 1
+    threshold: 0.5
+tasks:
+  - tasks/*.yaml
+`, tc.executor, tc.settings)
+			require.NoError(t, os.WriteFile(path, []byte(spec), 0o600))
+
+			valid := tc.jsonExecutor == `"mock"`
+			run := func(format string) string {
+				t.Helper()
+				cmd := newPreflightCommand()
+				cmd.SilenceUsage = true
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetErr(io.Discard)
+				cmd.SetArgs([]string{path, "--format", format})
+				err := cmd.Execute()
+				if valid {
+					require.NoError(t, err)
+				} else {
+					var exit *ExitCodeError
+					require.ErrorAs(t, err, &exit)
+					require.Equal(t, 1, exit.Code)
+				}
+				return out.String()
+			}
+
+			executor := "unavailable"
+			if valid {
+				executor = "mock"
+			}
+			human := run("human")
+			require.Contains(t, human, "\nExecutor: "+executor+"\n")
+			require.Contains(t, human, fmt.Sprintf("\nInventory complete: %t (not assurance)\n", tc.complete))
+			if tc.schemaReason != "" {
+				require.Contains(t, human, "invalid eval.schema [error]")
+				require.Contains(t, human, "at /config: "+tc.schemaReason+".")
+			}
+
+			var report struct {
+				Executor    json.RawMessage        `json:"executor"`
+				Complete    json.RawMessage        `json:"complete"`
+				Diagnostics []preflight.Diagnostic `json:"diagnostics"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(run("json")), &report))
+			require.Equal(t, tc.jsonExecutor, string(report.Executor))
+			require.Equal(t, fmt.Sprint(tc.complete), string(report.Complete))
+
+			var diagnostics []string
+			for _, d := range report.Diagnostics {
+				diagnostics = append(diagnostics, fmt.Sprintf("%s %s", d.State, d.Code))
+			}
+			switch {
+			case valid:
+				require.Empty(t, diagnostics)
+			case tc.schemaReason != "":
+				require.ElementsMatch(t, []string{"invalid eval.schema", "invalid eval.configuration"}, diagnostics)
+			default:
+				require.ElementsMatch(t, []string{"invalid eval.schema", "unsupported runtime.executor"}, diagnostics)
+			}
+		})
+	}
+}
+
 func TestPreflightWorkspaceJSONUsesNativeDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	skillDir := filepath.Join(dir, "skills", "reviewed")

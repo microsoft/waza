@@ -20,7 +20,7 @@ allowlist; inspect it when adding new required embedded resources. This referenc
 does not modify the root Dockerfile or its cache optimization.
 
 The Node and Go build bases are pinned by multi-platform registry index digest;
-Go is fixed at 1.27.4 and `GOTOOLCHAIN=local` prevents toolchain auto-download.
+Go is fixed at 1.27.5 and `GOTOOLCHAIN=local` prevents toolchain auto-download.
 `npm ci` uses the lockfile and Go checks module checksums. The default
 `reference` target starts from `scratch`, with the statically linked production
 binary, real embedded web assets and a non-root numeric user. It remains

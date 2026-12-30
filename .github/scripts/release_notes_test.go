@@ -89,16 +89,13 @@ func TestExtensionReleaseNotesStepContract(t *testing.T) {
 	}
 }
 
-// runReleaseNotesStep executes the production step in a scratch checkout.
+// runReleaseNotesStep executes the notes extraction exactly as extension_prepare.sh invokes it.
 func runReleaseNotesStep(t *testing.T, version string, changelog []byte, existing bool) ([]byte, string, error) {
 	t.Helper()
-	var workflow releaseWorkflow
-	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
-		t.Fatal(err)
-	}
-	run := releaseSteps(workflow.Jobs["release-extension"])["Prepare extension release notes"].Run
-	if run == "" {
-		t.Fatal("missing production release notes step")
+	run := `bash .github/scripts/release_notes.sh "$VERSION" CHANGELOG.md "` + extensionReleaseNotes + `"`
+	prepare, err := os.ReadFile("extension_prepare.sh")
+	if err != nil || !strings.Contains(string(prepare), `bash "$scripts/release_notes.sh" "$version" CHANGELOG.md "$notes"`) {
+		t.Fatalf("extension_prepare.sh must prepare notes with release_notes.sh: %v", err)
 	}
 	script, err := os.ReadFile("release_notes.sh")
 	if err != nil {

@@ -1,7 +1,7 @@
 'use strict';
 
-// A body- or title-only PR edit starts a new Go Build and Test run on the same
-// head. Branch rules evaluate required checks from that newest run, so the
+// A body- or title-only PR edit, or a label other than ci:full-suite, starts a
+// new Go Build and Test run on the same head. Branch rules evaluate required checks from that newest run, so the
 // metadata run re-reports each required check from the latest validation run
 // of the same workflow and head. It never validates anything itself: missing,
 // stale, failed, cancelled or still-running validation is reported as a
@@ -56,8 +56,13 @@ function newestFirst(runs, headSha, currentRunId) {
     .map(({ run }) => run);
 }
 
+function settledCancelled(run, jobs) {
+  return run.status === 'completed' && run.conclusion === 'cancelled' && jobs.length > 0 &&
+    jobs.every((job) => job.status === 'completed' && (job.run_attempt === undefined || Number(job.run_attempt) <= Number(run.run_attempt)));
+}
+
 function editedSource(event) {
-  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit may carry validation forward');
+  requireValue(prEventMode(event) === 'metadata', 'Only a body- or title-only PR edit or a non-full-suite label may carry validation forward');
   const source = {
     number: event.number ?? event.pull_request?.number,
     headSha: event.pull_request?.head?.sha,
@@ -97,19 +102,26 @@ function decide({ event, pr, runs, jobsByRun, check, currentRunId, attested }) {
   if (changed) return result('failure', changed);
 
   const ordered = newestFirst(runs, edited.headSha, currentRunId);
-  for (const run of ordered) {
-    const jobs = jobsByRun.get(String(run.id));
-    requireValue(Array.isArray(jobs), `Missing jobs for run ${run.id}`);
-    const kind = classifyRun(run, jobs);
-    if (kind === 'metadata') continue;
-    const tied = ordered.filter((candidate) => chronology(candidate) === chronology(run));
-    for (const candidate of tied) {
+  for (const newest of ordered) {
+    const newestJobs = jobsByRun.get(String(newest.id));
+    requireValue(Array.isArray(newestJobs), `Missing jobs for run ${newest.id}`);
+    if (classifyRun(newest, newestJobs) === 'metadata') continue;
+    const tied = ordered.filter((candidate) => chronology(candidate) === chronology(newest)).filter((candidate) => {
       const peerJobs = jobsByRun.get(String(candidate.id));
       requireValue(Array.isArray(peerJobs), `Missing jobs for run ${candidate.id}`);
-      if (String(candidate.id) !== String(run.id) && classifyRun(candidate, peerJobs) !== 'metadata') {
-        return result('failure', 'Latest validation start time is ambiguous; tied runs must not carry a possibly stale result');
-      }
+      return classifyRun(candidate, peerJobs) !== 'metadata';
+    });
+    // Opening a labeled PR starts two runs in the same second and concurrency
+    // cancels one. A cancelled tied run has no result to carry, so it never
+    // makes the start time ambiguous. Its latest jobs must agree with the run
+    // snapshot: a rerun started after listing leaves the tie ambiguous.
+    const live = tied.length > 1 ? tied.filter((candidate) => !settledCancelled(candidate, jobsByRun.get(String(candidate.id)))) : tied;
+    if (live.length !== 1) {
+      return result('failure', 'Latest validation start time is ambiguous; tied runs must not carry a possibly stale result');
     }
+    const [run] = live;
+    const jobs = jobsByRun.get(String(run.id));
+    const kind = classifyRun(run, jobs);
     const source = { source_run_id: run.id, source_run_url: run.html_url, source_run_attempt: run.run_attempt };
     if (kind === 'unknown') return result('pending', 'Newest run has not yet reported whether it validates', source);
     if (attested) {

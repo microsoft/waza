@@ -239,7 +239,7 @@ func TestCheckReadiness_InvalidTargetConfig(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: my-skill\ndescription: Target skill.\n---\n# Body\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".waza.yaml"), []byte("unknown_field: true\n"), 0o644))
 	_, err := checkReadiness(dir, nil)
-	require.ErrorContains(t, err, "finding evaluation suite")
+	require.ErrorContains(t, err, `.waza.yaml line 1: unknown key "unknown_field"`)
 }
 
 func TestCheckCommand_ExplicitCompiledSkillPath(t *testing.T) {
@@ -324,6 +324,25 @@ func TestCheckCommand_WorkspaceByName(t *testing.T) {
 	assert.Contains(t, result, "named-skill")
 	// Should NOT contain the other skill or multi-skill summary
 	assert.NotContains(t, result, "CHECK SUMMARY")
+}
+
+func TestCheckCommand_WorkspaceUnknownNameReportsLookupError(t *testing.T) {
+	dir := t.TempDir()
+	skillDir := filepath.Join(dir, "skills", "alpha")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	content := "---\nname: alpha\ndescription: \"A test skill description.\"\n---\n# Body\n"
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(content), 0o644))
+	t.Chdir(dir)
+
+	cmd := newCheckCommand()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"bogus"})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `skill "bogus" not found`)
+	assert.NotContains(t, err.Error(), "no SKILL.md found")
 }
 
 func TestCheckCommand_ExplicitPathStillWorks(t *testing.T) {

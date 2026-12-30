@@ -456,6 +456,43 @@ test('homepage preflight commands execute without a model', () => {
   }
 });
 
+const normalizedLines = (text) => text.replace(/\r\n/g, '\n').split('\n')
+  .map((line) => line.trim().replace(/\s+/g, ' ')).filter(Boolean);
+
+function isOrderedSubsequence(expected, actual) {
+  let position = 0;
+  for (const line of actual) if (line === expected[position]) position += 1;
+  return position === expected.length;
+}
+
+function assertGettingStartedTreeAndCheck(run, project, scaffoldedTasks) {
+  const page = read('site/src/content/docs/getting-started.mdx').replace(/\r\n/g, '\n');
+  const tree = page.match(/### Step 1:[\s\S]*?```\n(my-eval-suite\/\n[\s\S]*?)```/)?.[1]?.split('\n');
+  assert.ok(tree, 'Step 1 publishes the scaffolded project tree');
+  const tasksLine = tree.findIndex((line) => line.endsWith('tasks/'));
+  const fixturesLine = tree.findIndex((line, index) => index > tasksLine && line.endsWith('fixtures/'));
+  assert.ok(tasksLine >= 0 && fixturesLine > tasksLine);
+  const treeTasks = tree.slice(tasksLine + 1, fixturesLine).map((line) => line.match(/([\w.-]+\.yaml)$/)?.[1]);
+  assert.deepEqual(treeTasks.sort(), scaffoldedTasks, 'Step 1 tree must list the task files waza new skill creates');
+
+  const skill = page.match(/### Step 3:[\s\S]*?```yaml\n(---\nname: code-explainer\n[\s\S]*?)```/)?.[1];
+  const output = page.match(/### Step 8:[\s\S]*?```\n(🔍[\s\S]*?)```/)?.[1];
+  assert.ok(skill && output, 'Step 3 SKILL.md and Step 8 output are published');
+  const shown = normalizedLines(output).filter((line) => !/^\[.* elided\]$/.test(line));
+  assert.ok(shown.some((line) => line.includes('Compliance Score:')) && shown.some((line) => line.includes('submission')));
+  const skillPath = join(project, 'skills/code-explainer/SKILL.md');
+  writeFileSync(skillPath, skill);
+  const actual = normalizedLines(run(['check', 'code-explainer'], project));
+  assert.ok(isOrderedSubsequence(shown, actual), `Step 8 output must match waza check:\n${actual.join('\n')}`);
+
+  const routing = skill.match(/\n {2}\*\*ANALYSIS SKILL\*\*[^\n]*/)?.[0];
+  assert.ok(routing, 'Step 3 description carries the routing marker the control removes');
+  writeFileSync(skillPath, replaceExactlyOnce(skill, routing, ''));
+  const control = normalizedLines(run(['check', 'code-explainer'], project));
+  assert.ok(control.some((line) => /Compliance Score: Low/.test(line)), control.join('\n'));
+  assert.ok(!isOrderedSubsequence(shown, control), 'a short description must not reproduce the published output');
+}
+
 test('all published explanation walkthroughs execute only their selected task, including negative controls', () => {
   const fixture = allocateExampleFixture(root);
   const run = cliRunner(fixture.env);
@@ -489,6 +526,7 @@ test('all published explanation walkthroughs execute only their selected task, i
       const result = JSON.parse(readFileSync(join(project, 'results.json'), 'utf8'));
       assert.deepEqual(result.tasks.map((task) => [task.test_id, task.status]), [['basic-usage-001', 'passed']], path);
       assert.deepEqual(readdirSync(tasksDirectory).sort(), originalTasks);
+      if (path === canonical) assertGettingStartedTreeAndCheck(run, project, originalTasks);
       const predicates = [...suite.matchAll(/regex_match: \[[^\n]+\]/g)];
       assert.equal(predicates.length, 1);
       writeFileSync(destination, replaceExactlyOnce(suite, predicates[0][0], 'regex_match: ["^IMPOSSIBLE_EXPLANATION_SENTINEL$"]'));

@@ -418,7 +418,7 @@ config:
 **Key differences:**
 
 - Use `skill: <name>` to target either a skill or a custom agent
-- Waza discovers `.agent.md` files the same way as `SKILL.md` — in the current directory or `agents/` subdirectories
+- Waza discovers `.agent.md` files the same way as `SKILL.md` — in the current directory, configured `skill_directories`, and the eval file's directory, each including one level of subdirectories such as `agents/`
 - If both `SKILL.md` and `.agent.md` exist in the same directory, `SKILL.md` takes priority
 - Custom agents can declare a `tools:` field in frontmatter, which auto-injects a `tool_constraint` grader
 
@@ -448,8 +448,8 @@ config:
 
 | Field               | Type      | Default           | Description                                                 |
 | ------------------- | --------- | ----------------- | ----------------------------------------------------------- |
-| `trials_per_task`   | int       | 1                 | Number of times each task runs (for statistical analysis)   |
-| `timeout_seconds`   | int       | 300               | Task timeout in seconds                                     |
+| `trials_per_task`   | int       | _required_        | Number of times each task runs (for statistical analysis)   |
+| `timeout_seconds`   | int       | _required_        | Task timeout in seconds                                     |
 | `first_event_timeout_seconds` | int | 0 (off)      | Abort a run that produces no first event within N seconds (session-start hang); 0 disables |
 | `parallel`          | bool      | false             | Run tasks concurrently                                      |
 | `workers`           | int       | 0                 | Number of parallel workers; 0 auto-sizes                    |
@@ -554,7 +554,7 @@ tasks:
   - "tasks/trigger/*.yaml"
 ```
 
-`trigger_skill_routing` is optional and scoped to trigger-precision runs. It helps distinguish skill routing from general model fluency by telling the agent to invoke the target skill when the task is in scope, while still withholding the skill body. It has no effect unless `inject_skill_body` is `false`.
+`trigger_skill_routing` is optional and scoped to trigger-precision runs. It helps distinguish skill routing from general model fluency by telling the agent to invoke the target skill when the task is in scope, while still withholding the skill body. It has no effect unless `inject_skill_body` is `false`. The target skill must be in a session skill directory: the working directory or a `skill_directories` entry (use `skill_directories: ["."]` for a skill beside `eval.yaml`). If Waza cannot find it there, it logs a warning and omits the routing instruction. An agent-only target (an `.agent.md` with no `SKILL.md`) cannot be invoked through the skill tool, so routing is omitted with a warning.
 
 With this setting, Waza still discovers skills and passes their directories to the Copilot SDK, but it does not add the full target `<skill_context>` body (normally prefixed with the skill's absolute base directory) or a synthetic `<available_skills>` summary. This lets `behavior` graders with `required_tools` or `forbidden_tools` and `skill_invocation` graders observe whether the `skill` tool was used. If you also set `disabled_skills: ["*"]`, all skill loading is disabled and this setting has no effect.
 
@@ -737,7 +737,7 @@ Graders validate task outputs. Define once, reuse across tasks:
 
 ```yaml
 graders:
-  - ref: github.com/waza-evals/fact#factuality@v1.0.0
+  - ref: example.com/acme/fact#factuality@v1.0.0
     name: factuality_strict
     weight: 2.0
     config:
@@ -767,7 +767,7 @@ graders:
 
 Each grader accepts an optional `weight` (default `1.0`) that controls its influence on the composite score. See **[Validators & Graders](../graders/#weighted-scoring)** for details.
 
-Remote grader presets can be referenced with `ref` instead of `type`. Refs use `<host>/<owner>/<repo>[/path][#export]@<version>` and resolve through `waza get`, which writes `waza.lock` with the pinned commit SHA and content digest. Local `name`, `weight`, top-level grader fields, and `config` values override the remote preset; nested `config` maps are deep-merged, while lists are replaced.
+Remote grader presets can be referenced with `ref` instead of `type`. Refs use `<host>/<owner>/<repo>[/path][#export]@<version>` and resolve through `waza get`, which writes `waza.lock` with the pinned commit SHA and content digest. `example.com/acme/fact` above is a placeholder; replace it with a published module. Local `name`, `weight`, top-level grader fields, and `config` values override the remote preset; nested `config` maps are deep-merged, while lists are replaced.
 
 ```bash
 waza get eval.yaml

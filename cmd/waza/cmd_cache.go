@@ -34,6 +34,7 @@ func newCacheClearCommand() *cobra.Command {
 
 This removes all cached test outcomes. The next evaluation run will re-execute
 all tests from scratch.`,
+		Args: cobra.NoArgs,
 		RunE: cacheClearE,
 	}
 

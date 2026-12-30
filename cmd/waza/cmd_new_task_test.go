@@ -23,6 +23,9 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+// generatedNonBlankPattern is the response check from-prompt writes (#1499).
+const generatedNonBlankPattern = `[^\s\v\p{Z}\x{85}]`
+
 type fakeTaskList struct {
 	tasks  []ux.TaskOptions
 	runErr error
@@ -558,7 +561,7 @@ func TestNewTaskFromPromptCommand_EndToEndCreatesTaskFileWithoutSessionLog(t *te
 				Identifier: "check-response",
 				Kind:       models.GraderKindText,
 				Parameters: models.TextGraderParameters{
-					ContainsCS: []string{"yes"},
+					RegexMatch: []string{generatedNonBlankPattern},
 				},
 			},
 		},
@@ -624,7 +627,7 @@ func TestNewTaskFromPromptCommand_TextOnlyWithoutUserMessage(t *testing.T) {
 	require.Equal(t, []models.ValidatorInline{{
 		Identifier: "check-response",
 		Kind:       models.GraderKindText,
-		Parameters: models.TextGraderParameters{ContainsCS: []string{"HELLO_SYNTHETIC"}},
+		Parameters: models.TextGraderParameters{RegexMatch: []string{generatedNonBlankPattern}},
 	}}, actual.Validators)
 	require.NoDirExists(t, filepath.Join(home, ".copilot", "session-state"))
 }

@@ -1362,17 +1362,20 @@ func checkTriggers(source []byte, want workflowTriggers) error {
 // Evaluate only the literal expressions admitted by checkCanonicalGoWorkflow,
 // rather than approximating arbitrary GitHub Actions expression semantics.
 // goValidationIf is the only admitted condition for always-required Go
-// validation jobs: pushes, new commits, and base retargets validate, while
-// metadata-only PR edits skip.
-const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null)"
+// validation jobs: pushes, new commits, base retargets and adding ci:full-suite
+// validate, while metadata-only PR edits and other labels skip.
+const goValidationIf = "(github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite')"
 
 // goNotCancelled lets gates run after a dependency fails but not after the run is superseded.
 const goNotCancelled = "!cancelled()" //nolint:misspell // GitHub's exact status function.
 
 const goLintAggregateIf = "${{ " + goNotCancelled + " && " + goValidationIf + " }}"
 
-// goMetadataIf selects only body and title edits, which re-report validation.
-const goMetadataIf = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"
+// goMetadataAction selects body and title edits and labels other than ci:full-suite.
+const goMetadataAction = "((github.event.action == 'edited' && github.event.changes.base == null) || (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite'))"
+
+// goMetadataIf selects only metadata PR events, which re-report validation.
+const goMetadataIf = "github.event_name == 'pull_request' && " + goMetadataAction
 
 const goFastTier = "(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-suite'))"
 
@@ -1396,7 +1399,7 @@ const goValidationCancel = "${{ github.event_name == 'pull_request' && " + goVal
 // goRequiredName matches the declared conditional name, not the observed name
 // of a skipped job; GitHub records the unevaluated expression for metadata edits.
 func goRequiredName(check, value string) string {
-	return "${{ github.event.action == 'edited' && github.event.changes.base == null && 'PR metadata (" + check + " not selected)' || " + value + " }}"
+	return "${{ " + goMetadataAction + " && 'PR metadata (" + check + " not selected)' || " + value + " }}"
 }
 
 func goConcurrencyGroup(group, workflow, event, ref, runID string, metadata bool) string {
@@ -1452,6 +1455,8 @@ func TestGoWorkflowConcurrency(t *testing.T) {
 		{"PR base retarget", workflow.Name, "pull_request", "refs/pull/829/merge", "109", "Go Build and Test-pull_request-refs/pull/829/merge", false, "829"},
 		{"PR body edit", workflow.Name, "pull_request", "refs/pull/829/merge", "110", "Go Build and Test-pull_request-110", true, ""},
 		{"PR title edit", workflow.Name, "pull_request", "refs/pull/829/merge", "111", "Go Build and Test-pull_request-111", true, ""},
+		{"PR full-suite label", workflow.Name, "pull_request", "refs/pull/829/merge", "114", "Go Build and Test-pull_request-refs/pull/829/merge", false, "829"},
+		{"PR other label", workflow.Name, "pull_request", "refs/pull/829/merge", "115", "Go Build and Test-pull_request-115", true, ""},
 		{"merge group", workflow.Name, "merge_group", "refs/heads/gh-readonly-queue/main/pr-829-" + strings.Repeat("a", 40), "112", "Go Build and Test-merge_group-112", false, ""},
 		{"next merge group", workflow.Name, "merge_group", "refs/heads/gh-readonly-queue/main/pr-830-" + strings.Repeat("b", 40), "113", "Go Build and Test-merge_group-113", false, ""},
 	}
@@ -1908,6 +1913,11 @@ func TestCanonicalGoWorkflow(t *testing.T) {
 		{"if: ${{ " + goNotCancelled + " && " + goMetadataIf + " }}", "if: ${{ " + goMetadataIf + " }}"},
 		{"if: ${{ " + goNotCancelled + " && " + goMetadataIf + " }}", "if: ${{ " + goNotCancelled + " && github.event.action == 'edited' }}"},
 		{"    if: " + goMetadataIf, "    if: github.event.action == 'edited'"},
+		{"    if: " + goMetadataIf, "    if: github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null"},
+		{"github.event.label.name == 'ci:full-suite') && github.ref", "github.event.label.name != 'ci:full-suite') && github.ref"},
+		{"cancel-in-progress: " + goValidationCancel, "cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}"},
+		{"    name: Linux build and support checks\n    if: " + goValidationIf, "    name: Linux build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)"},
+		{"|| (github.event.action == 'labeled' && github.event.label.name != 'ci:full-suite')) && 'PR metadata (Lint not selected)'", ") && 'PR metadata (Lint not selected)'"},
 		{`verify "$REQUIRED_CHECK"`, `verify Lint`},
 		{`run: node .github/scripts/pr-metadata-carry-forward.cjs verify "$REQUIRED_CHECK"`, "run: true"},
 		{"fail-fast: false\n      matrix:\n        check:", "fail-fast: true\n      matrix:\n        check:"},
@@ -2353,16 +2363,16 @@ done
 			"          for control in TestReadFileOpensOrdinaryWindowsFile; do\n            grep -Fxq",
 		},
 		{
-			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)\n",
+			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: " + goValidationIf + "\n",
 			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: ${{ false }}\n",
 		},
 		{
-			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)\n    runs-on: windows-latest",
-			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)\n    runs-on: ubuntu-latest",
+			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: " + goValidationIf + "\n    runs-on: windows-latest",
+			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: " + goValidationIf + "\n    runs-on: ubuntu-latest",
 		},
 		{
-			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)\n    runs-on: windows-latest\n    timeout-minutes: 60\n    strategy:\n      matrix:\n        os: [windows-latest]",
-			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: (github.event.action != 'edited' || github.event.changes.base != null)\n    runs-on: windows-latest\n    timeout-minutes: 60\n    strategy:\n      matrix:\n        os: [ubuntu-latest]",
+			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: " + goValidationIf + "\n    runs-on: windows-latest\n    timeout-minutes: 60\n    strategy:\n      matrix:\n        os: [windows-latest]",
+			"  build-and-test-windows:\n    name: Windows build and support checks\n    if: " + goValidationIf + "\n    runs-on: windows-latest\n    timeout-minutes: 60\n    strategy:\n      matrix:\n        os: [ubuntu-latest]",
 		},
 		{
 			"      - name: Test native Windows release dashboard checker\n        if: matrix.os == 'windows-latest'\n",
@@ -2562,7 +2572,7 @@ func TestGoWorkflowTriggers(t *testing.T) {
 		pushBranches []string
 		prFilters    map[string][]string
 	}{
-		{"go-ci.yml", []string{"main", "develop", "dev", "insider"}, map[string][]string{"types": {"opened", "synchronize", "reopened", "edited"}}},
+		{"go-ci.yml", []string{"main", "develop", "dev", "insider"}, map[string][]string{"types": {"opened", "synchronize", "reopened", "edited", "labeled"}}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			source, err := os.ReadFile(filepath.Join("..", "workflows", tc.file))
@@ -2594,8 +2604,8 @@ func TestGoWorkflowTriggers(t *testing.T) {
 				"feature/stack-base", "squad/782-release", "spboyer-release-layer",
 				"release/0.40.0", "main-near-miss",
 			} {
-				for _, action := range []string{"opened", "synchronize", "reopened", "closed", "edited", "labeled", "ready_for_review"} {
-					want := slices.Contains([]string{"opened", "synchronize", "reopened", "edited"}, action)
+				for _, action := range []string{"opened", "synchronize", "reopened", "closed", "edited", "labeled", "unlabeled", "ready_for_review"} {
+					want := slices.Contains([]string{"opened", "synchronize", "reopened", "edited", "labeled"}, action)
 					if got := selects(triggers, "pull_request", branch, action); got != want {
 						t.Errorf("pull_request base=%q action=%q selected=%v; want %v", branch, action, got, want)
 					}
@@ -2626,7 +2636,7 @@ func TestGoWorkflowTriggers(t *testing.T) {
 						t.Fatal("mutation did not change workflow source")
 					}
 					if name == "event widening" {
-						mutated = strings.Replace(mutated, "    types: [opened, synchronize, reopened, edited]\n", "", 1)
+						mutated = strings.Replace(mutated, "    types: [opened, synchronize, reopened, edited, labeled]\n", "", 1)
 					}
 					if _, err := readTriggers([]byte(mutated)); err != nil {
 						t.Fatalf("mutation must remain valid YAML: %v", err)
@@ -2636,6 +2646,7 @@ func TestGoWorkflowTriggers(t *testing.T) {
 					}
 				})
 			}
+			checkLabelTriggers(t, source, want)
 			t.Run("reject broadened pushes", func(t *testing.T) {
 				lines := strings.Split(string(source), "\n")
 				for i, line := range lines {
@@ -2654,6 +2665,21 @@ func TestGoWorkflowTriggers(t *testing.T) {
 			})
 			checkMergeGroupTrigger(t, triggers, source, want)
 		})
+	}
+}
+
+// checkLabelTriggers requires adding a label to start a run, so ci:full-suite
+// can promote an open PR, and removing one to start none.
+func checkLabelTriggers(t *testing.T, source []byte, want workflowTriggers) {
+	t.Helper()
+	for name, types := range map[string]string{
+		"dropped label trigger": "[opened, synchronize, reopened, edited]",
+		"unlabeled trigger":     "[opened, synchronize, reopened, edited, labeled, unlabeled]",
+	} {
+		mutated := strings.Replace(string(source), "[opened, synchronize, reopened, edited, labeled]", types, 1)
+		if mutated == string(source) || checkTriggers([]byte(mutated), want) == nil {
+			t.Errorf("%s regression was accepted", name)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -27,10 +28,25 @@ func StartRunSetup(ctx context.Context, cfg *config.EvalConfig, verbose bool) (*
 	if before := cfg.Spec().Hooks.BeforeRun; len(before) > 0 {
 		if err := setup.hooks.Execute(ctx, "before_run", before); err != nil {
 			setup.Teardown(ctx)
-			return nil, fmt.Errorf("before_run hook failed: %w", err)
+			return nil, setupHookFailure(ctx, fmt.Errorf("before_run hook failed: %w", err))
 		}
 	}
 	return setup, nil
+}
+
+// SetupHookError marks a failed before_run hook so usage telemetry can
+// classify it without reading text. It never changes the error text.
+type SetupHookError struct{ Err error }
+
+func (e *SetupHookError) Error() string { return e.Err.Error() }
+func (e *SetupHookError) Unwrap() error { return e.Err }
+
+// setupHookFailure marks err unless the run was canceled or timed out.
+func setupHookFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &SetupHookError{Err: err}
 }
 
 // interruptedTeardownTimeout bounds after_run when the run was interrupted, so

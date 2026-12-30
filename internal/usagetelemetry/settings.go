@@ -30,6 +30,10 @@ const (
 	staleLockAge          = 10 * time.Second
 )
 
+// A spool writer's deadline must expire well inside the stale-lock age, so its
+// lock cannot be broken while it may still publish. Fails to compile otherwise.
+const _ = uint64(staleLockAge/2 - ShutdownTimeout)
+
 var errSettingsLocked = errors.New("telemetry settings are locked by another process")
 var errSettingsLockDeleting = errors.New("telemetry settings lock deletion is pending")
 
@@ -243,7 +247,7 @@ func SaveSettings(path string, s Settings) error {
 }
 
 // Disable persists the disabled choice, deletes the installation ID, and
-// discards any pending in-memory events. It never sends anything.
+// discards pending events, including the spool. It never sends anything.
 func Disable(path string) error {
 	discardPending()
 	// Waiting past staleLockAge lets a disable break an abandoned lock without
@@ -256,7 +260,7 @@ func Disable(path string) error {
 			// An unread ID may survive without a fingerprint.
 			markErr = errors.Join(markErr, writeRevocationFile(revocationPath(path), incompleteRevocationMarker))
 		}
-		return errors.Join(markErr, saveErr)
+		return errors.Join(markErr, saveErr, removeSpool(path))
 	})
 }
 
@@ -293,10 +297,13 @@ func ResetID(path string) error {
 		}
 		markErr := markRevoked(path, s.InstallationID)
 		if s.InstallationID == "" {
-			return markErr
+			return errors.Join(markErr, removeSpool(path))
 		}
 		s.InstallationID = ""
-		return errors.Join(markErr, SaveSettings(path, s))
+		// Save before removing the spool, as Disable does, so any writer whose
+		// staged copy the removal misses sees the cleared ID at its publish check.
+		saveErr := SaveSettings(path, s)
+		return errors.Join(markErr, saveErr, removeSpool(path))
 	})
 }
 

@@ -109,6 +109,7 @@ export default defineConfig({
 						{ label: 'YAML Schema', slug: 'reference/schema' },
 						{ label: 'Rubric Library', slug: 'reference/rubrics' },
 						{ label: 'Schema Changes', slug: 'reference/schema-changes' },
+						{ label: 'Troubleshooting Errors', slug: 'reference/errors' },
 						{
 							label: 'Releases',
 							items: [
