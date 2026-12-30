@@ -367,6 +367,7 @@ test('planner validates the whole batch before any mutation', async () => {
     [{ ...unverified, verified: 'false' }, /verified must be a boolean/],
     [{ ...unverified, verified: null }, /verified must be a boolean/],
     [omitted, /verified must be a boolean/],
+    [{ ...unverified, release: 'v0.42.9' }, /Release mapping is missing its release summary/],
   ]) {
     const f = fake({ issues: [issue(42, readyTags), issue(43)], repoLabels: plannerLabels() });
     await assert.rejects(planRelease(f.github, context('schedule', {}), fullPlan([reprioritize(42), entry]), true), pattern);
@@ -404,6 +405,22 @@ test('planner skips unverified scope changes and applies the verified rest of th
   const tracker = live.issues.find(item => item.title === 'Release plan (maintained by release planner)');
   for (const text of [summary, tracker.body]) skipped.forEach(line => assert.match(text, line));
   assert.doesNotMatch(tracker.body, /Scope or priority change #42/);
+  // Like other unapplied entries, a skipped change stays listed until its issue is reviewed again.
+  await planRelease(live.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }), fullPlan([keep(42)]), true);
+  skipped.forEach(line => assert.match(tracker.body, line));
+  await planRelease(live.github, context('workflow_dispatch', { inputs: { issue_number: '43' } }), fullPlan([keep(43)]), true);
+  assert.doesNotMatch(tracker.body, /Scope or priority change #43/);
+  assert.match(tracker.body, skipped[1]);
+
+  // A summary for an existing open milestone is kept, so a focused pass still creates the focus's release tracker.
+  const current = { number: 2, title: 'v0.42.7', state: 'open' };
+  const focused = fake({ milestones: [structuredClone(current)], repoLabels: plannerLabels(),
+    issues: [issue(42, [...readyTags, 'release:v0.42.7'], { milestone: structuredClone(current) }), issue(43, readyTags)] });
+  await planRelease(focused.github, context('workflow_dispatch', { inputs: { issue_number: '42' } }),
+    fullPlan([keep(42), { ...keep(43), release: 'v0.42.7', verified: false, evidence: 'Text withheld.' }],
+      { releases: [{ version: 'v0.42.7', summary: 'Patch.' }] }), true);
+  assert.equal(focused.issues.find(item => item.title === 'Release v0.42.7')?.body.split('\n\n')[0], 'Patch.');
+  assert(!focused.writes.some(([, data]) => data.issue_number === 43));
 });
 
 test('focused planner applies only the focused proposal and reports all skipped entries', async () => {
