@@ -23,6 +23,10 @@ commit. Release tracking is [#1197](https://github.com/microsoft/waza/issues/119
 
 ### Added
 
+- `waza assure preserved` replays current native graders over preserved
+  snapshot evidence offline and writes report 1.2, with no task agent or judge.
+  Review counts only with explicit `--accept-review-source` (#661).
+
 - Usage error taxonomy 1.2 publishes a fault class (`user`, `external` or
   `waza`), the outside service of external faults, and a one-sentence fix hint
   for every error code. Telemetry events are unchanged; a failure with no code

@@ -6,7 +6,7 @@
   "artifacts": [
     {
       "path": "../../usage-error-telemetry-1.5.schema.json",
-      "sha256": "21674cb9aa71dc5e8f26bf7a1e6fc390126385ab9f0f2d513e3b4aa21e79f538"
+      "sha256": "85296f5807db2277b6edaa15d66829c167a1c2975d79c96fb628410b558a76fe"
     },
     {
       "path": "../../usage-error-taxonomy-1.3.json",
