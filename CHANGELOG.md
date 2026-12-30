@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
+
 ## [0.43.0] - 2026-12-30
 
 **Waza v0.43.0 feature release.** This entry covers changes merged to `main`
