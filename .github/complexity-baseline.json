@@ -467,11 +467,6 @@
       "complexity": 33
     },
     {
-      "file": "cmd/waza/cmd_assure.go",
-      "function": "newAssureCommand",
-      "complexity": 25
-    },
-    {
       "file": "cmd/waza/cmd_assure_calibrate.go",
       "function": "newAssureCalibrateCommandWithOptions",
       "complexity": 45

@@ -2017,6 +2017,23 @@ offline version `1.0`. See the
 [evaluator boundary](/waza/guides/graders/) for selection, notice, supported
 rubric modes and missing/operational evidence.
 
+### waza assure preserved
+
+Applies the current native graders to preserved snapshot artifacts named by the
+same reference labels. It never starts a task agent, judge or model.
+
+```bash
+waza assure preserved eval.yaml --references labels.json \
+  --review current-review.json --accept-review-source selected-source
+```
+
+Flags match `waza assure` without `--calibrate`. Review counts only with an
+explicit matching `--accept-review-source`. Tool calls, tool constraints, action
+sequences and bounded required-file checks are supported; file observations run
+on Linux/macOS only and report an operational error elsewhere. The report uses
+version `1.2`. Exit 0: strict pass; 1: failed, not assessed or insufficient
+evidence; 2: invalid or operational error.
+
 ### waza assure calibrate
 
 This distinctly selected command can incur paid provider usage. It is not enabled
