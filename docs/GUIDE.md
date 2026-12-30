@@ -195,7 +195,9 @@ checks harness wiring, not agent quality. Other evals may use model-backed
 graders or external dependencies even with a mock actor. See
 [sanitized scenario examples](../examples/scenarios/README.md).
 
-Scaffolding is offline. From v0.42.3, fresh project defaults use the Copilot
+Scaffolding is offline. `waza init` stops with exit code 2 if the target
+already contains an invalid `.waza.yaml`; it does not overwrite that file.
+From v0.42.3, fresh project defaults use the Copilot
 SDK `auto` routing alias; eval scaffolds use the configured project default.
 v0.42.2 and earlier scaffolded `claude-sonnet-4.6`. `auto` requests dynamic
 selection, not a fixed catalog ID, access entitlement or a successful run.
@@ -444,6 +446,8 @@ waza preflight --workspace --skills-dir skills --evals-dir evals --eval-file eva
 
 Preflight verifies only local schemas/configuration, task discovery/IDs, paths,
 locked cached graders, mock matching, references, and static capability support.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; `--format json` preserves the original `executor` string.
 For `inputs.repos`, it neither resolves nor inspects the selected Git revision
 and neither materializes nor inspects its worktree; `repository.revision` remains
 unresolved even when `workspace_capture_precheck` is enabled. The opt-in is a
@@ -1979,7 +1983,8 @@ fix hint. Unclassified errors count as possible waza bugs. Set
 `WAZA_ERROR_FORMAT=json` to get the error as one JSON object on stderr. Exit
 codes are unchanged. The
 [troubleshooting errors reference](https://microsoft.github.io/waza/reference/errors/)
-lists every code.
+lists every code. The commands that validate `.waza.yaml` during setup report
+invalid project configuration as a setup problem, with a hint to fix the file.
 
 ### Port Already in Use
 

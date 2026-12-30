@@ -1638,6 +1638,37 @@ func (r *EvalRunner) recordOperationalCause(cause error) {
 	r.operationalCause = errors.Join(r.operationalCause, cause)
 }
 
+// TrialTimeoutError marks a trial that exceeded its own time budget while the
+// run itself was still live. Its text is the wrapped text.
+type TrialTimeoutError struct{ Err error }
+
+func (e *TrialTimeoutError) Error() string { return e.Err.Error() }
+func (e *TrialTimeoutError) Unwrap() error { return e.Err }
+
+// trialLedger returns a turn's cause ledger that owns turnCtx's deadline when
+// it is the trial's own time budget: earlier than any run deadline it
+// inherits. turnCtx keeps DeadlineExceeded once that deadline wins, so a later
+// run cancellation cannot change the attribution.
+func trialLedger(runCtx, turnCtx context.Context) *execution.TurnLedger {
+	ledger := &execution.TurnLedger{}
+	timeout := fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
+	turnDeadline, _ := turnCtx.Deadline()
+	runDeadline, runBounded := runCtx.Deadline()
+	owned := !runBounded || turnDeadline.Before(runDeadline)
+	ledger.Own(func() bool { return owned && errors.Is(turnCtx.Err(), context.DeadlineExceeded) },
+		timeout, &TrialTimeoutError{Err: timeout})
+	return ledger
+}
+
+// attemptLedger returns the initial turn's ledger. Controlled executions keep
+// their existing causes, so they own no trial deadline.
+func attemptLedger(runCtx, turnCtx context.Context, controlled bool) *execution.TurnLedger {
+	if controlled {
+		return nil
+	}
+	return trialLedger(runCtx, turnCtx)
+}
+
 // IncompleteOperationalCause wraps the retained causes when another errored
 // run retained none, so they do not explain the whole run. Its text is the
 // wrapped text.
@@ -1894,6 +1925,7 @@ func (r *EvalRunner) executeAttemptWithRequest(ctx context.Context, tc *models.T
 		}, err)
 	}
 	execCtx, cancelExec := context.WithTimeout(ctx, timeout)
+	req.Causes = attemptLedger(ctx, execCtx, controlled)
 	diagnosticCategory = "execution"
 	resp, err = r.executeTracedActor(execCtx, req, telemetry.TurnInfo{
 		Number: 1, Trial: runNum, Kind: "initial",
@@ -2604,6 +2636,14 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		return nil, err
 	}
 
+	evalDir := "" // definition fallback only; definitions are not loaded without skills
+	if !noSkills {
+		evalDir = r.cfg.SpecDir()
+	}
+	triggerSkillRouting, err := r.triggerSkillRouting(tc, noSkills)
+	if err != nil {
+		return nil, err
+	}
 	return &execution.ExecutionRequest{
 		Message:           tc.Stimulus.Message,
 		Context:           tc.Stimulus.Metadata,
@@ -2615,11 +2655,12 @@ func (r *EvalRunner) buildExecutionRequestWithMCP(
 		TaskName:          tc.DisplayName,
 		TaskDescription:   tc.Summary,
 		SkillPaths:        resolvedSkillPaths,
+		EvalDir:           evalDir,
 		AgentPaths:        agentPaths,
 		NoSkills:          noSkills,
 		SuppressSkillBody: !spec.Config.ShouldInjectSkillBody(),
-		TriggerSkillRouting: spec.Config.ShouldTriggerSkillRouting() &&
-			execution.IsSkillAvailable(resolvedSkillPaths, spec.SkillName),
+
+		TriggerSkillRouting:      triggerSkillRouting,
 		MCPServers:               mcpServers,
 		CommandMocks:             effectiveCommandMocks(tc, spec),
 		CommandMocksBaseDir:      r.cfg.SpecDir(),
@@ -2874,7 +2915,7 @@ func (r *EvalRunner) resolveTaskAgent(tc *models.TestCase) (string, *skill.Agent
 	if err != nil {
 		return "", nil, fmt.Errorf("resolving agent working directory: %w", err)
 	}
-	return execution.ResolveAgentDefinition(append([]string{cwd}, r.taskSkillPaths(tc)...), r.cfg.Spec().SkillName)
+	return execution.ResolveAgentDefinition(r.targetDefinitionDirs(tc, cwd), r.cfg.Spec().SkillName)
 }
 
 func (r *EvalRunner) executionTimeout(tc *models.TestCase) (time.Duration, error) {
@@ -2949,6 +2990,7 @@ func (r *EvalRunner) executeFollowUps(ctx context.Context, tc *models.TestCase, 
 		}
 		// Follow-ups are sibling turns under the task, starting at turn 2.
 		followCtx, cancelFollow := context.WithTimeout(ctx, timeout)
+		followReq.Causes = trialLedger(ctx, followCtx)
 		followResp, err := r.executeTracedActor(followCtx, followReq, telemetry.TurnInfo{
 			Number:       i + 2,
 			Kind:         "follow_up",
@@ -3092,6 +3134,7 @@ func (r *EvalRunner) sendResponderReply(ctx context.Context, tc *models.TestCase
 	}
 	// Responder replies are sibling actor turns, excluding classification.
 	followCtx, cancelFollow := context.WithTimeout(ctx, timeout)
+	followReq.Causes = trialLedger(ctx, followCtx)
 	followResp, err := r.executeTracedActor(followCtx, followReq, telemetry.TurnInfo{
 		Number:       turn + 1,
 		Kind:         "responder_reply",

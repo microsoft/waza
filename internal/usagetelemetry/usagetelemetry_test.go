@@ -96,6 +96,7 @@ func TestShippedPolicy(t *testing.T) {
 	assert.True(t, shippedDefaultOn, "collection is on by default for developers")
 	assert.False(t, shippedCIOn, "CI is never collected")
 	assert.False(t, shippedDevOn, "development builds are never collected")
+	assert.True(t, shippedSpoolOn, "the shutdown spool ships with replay")
 }
 
 func TestLocalBuildDefaultsAreNotReleases(t *testing.T) {
@@ -356,6 +357,105 @@ func TestSlowCollectorIsCutOffAtDeadline(t *testing.T) {
 	started := time.Now()
 	Shutdown(100 * time.Millisecond)
 	assert.Less(t, time.Since(started), time.Second)
+}
+
+func TestShutdownSpoolsInFlightAndQueuedBodies(t *testing.T) {
+	entered := make(chan []byte, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err == nil {
+			entered <- body
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
+	path := settingsPath(t)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	var sent []byte
+	select {
+	case sent = <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("periodic request did not start")
+	}
+	RecordFeature(FeatureHTTPAPI)
+	c := current()
+	c.mu.Lock()
+	pending := append([][]byte(nil), c.queue...)
+	c.mu.Unlock()
+	require.Len(t, pending, 1)
+	// Exercise the shutdown snapshot without assuming disk I/O fits the
+	// production deadline's final 100 ms under CI load.
+	c.finishShutdown(time.Now().Add(5 * time.Second))
+	spool := loadSpool(spoolPath(path))
+	require.Len(t, spool.Events, 2)
+	assert.Equal(t, sent, spool.Events[0].Body)
+	assert.Equal(t, pending[0], spool.Events[1].Body)
+	require.NoError(t, Disable(path))
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestShutdownSpoolsRetryableDelivery(t *testing.T) {
+	collector := newFakeCollector(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(ShutdownTimeout)
+	require.Len(t, loadSpool(spoolPath(path)).Events, 1)
+}
+
+func TestShutdownSpoolHonorsGate(t *testing.T) {
+	spoolOnShutdown = false
+	t.Cleanup(func() { spoolOnShutdown = true })
+	collector := newFakeCollector(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable)
+	activate(t, collector, false)
+	path := settingsPath(t)
+	startClient(t, nil, path)
+	RecordFeature(FeatureDashboard)
+	Shutdown(ShutdownTimeout)
+	assert.Len(t, collector.events(t), maxAttempts, "both attempts failed, so the event was undelivered")
+	assert.NoFileExists(t, spoolPath(path))
+}
+
+func TestShutdownSpoolRespectsSettingsChanges(t *testing.T) {
+	const otherID = "c672ae24-95c1-4820-aaa7-4bf7db5dea69"
+	for name, change := range map[string]func(string) error{
+		"disabled": func(path string) error {
+			return SaveSettings(path, Settings{Collection: CollectionDisabled})
+		},
+		"reset":     ResetID,
+		"change ID": func(path string) error { return SaveSettings(path, Settings{InstallationID: otherID}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			entered := make(chan struct{}, 1)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				// Draining the body lets the server observe the client's cancellation.
+				_, _ = io.Copy(io.Discard, r.Body)
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(OverrideActivationForTesting(server.URL, server.Client(), true, false))
+			path := settingsPath(t)
+			startClient(t, nil, path)
+			RecordFeature(FeatureDashboard)
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("periodic request did not start")
+			}
+			// The client stays attached, so only the spool-time recheck refuses.
+			require.NoError(t, change(path))
+			require.NotNil(t, current())
+			Shutdown(ShutdownTimeout)
+			assert.NoFileExists(t, spoolPath(path))
+		})
+	}
 }
 
 func TestPeriodicDeliveryAndQueueBound(t *testing.T) {

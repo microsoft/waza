@@ -3105,8 +3105,8 @@ func shutdownRunTelemetry(provider *telemetry.Provider) {
 
 // runDiscoverMode walks a directory tree, discovers skills with eval configs, and runs them.
 // strictMissingEvalsError reports skills that --strict rejects for lacking an
-// eval. It is run_discovery_empty only when no skill has one; a partial
-// rejection found evals, so it stays uncoded until its own code lands.
+// eval: run_discovery_empty when no skill has one, run_discovery_incomplete
+// when some do.
 func strictMissingEvalsError(withEval, withoutEval []discovery.DiscoveredSkill) error {
 	names := make([]string, len(withoutEval))
 	for i, s := range withoutEval {
@@ -3116,7 +3116,7 @@ func strictMissingEvalsError(withEval, withoutEval []discovery.DiscoveredSkill) 
 	if len(withEval) == 0 {
 		return discoveryEmptyError(err)
 	}
-	return err
+	return discoveryIncompleteError(err)
 }
 
 func runDiscoverMode(cmd *cobra.Command, args []string, projectCfg *projectconfig.ProjectConfig) error {

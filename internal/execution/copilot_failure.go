@@ -29,21 +29,27 @@ func copilotFailure(ctx context.Context, code DiagnosticCode, err error) error {
 // copilotStartFailure marks a Start failure unless it joins several causes,
 // such as a startup failure and a failed cleanup.
 func copilotStartFailure(ctx context.Context, err error) error {
-	wrapped := fmt.Errorf("copilot failed to start: %w", err)
-	if joinsCauses(err) {
-		return wrapped
-	}
-	return copilotFailure(ctx, CodeStart, wrapped)
+	return copilotSingleFailure(ctx, CodeStart, fmt.Errorf("copilot failed to start: %w", err))
 }
 
-// joinsCauses reports whether err's tree has more than one leaf cause.
-func joinsCauses(err error) bool {
-	switch node := err.(type) { //nolint:errorlint // Exact per-node walk; errors.As would skip sibling counts.
-	case interface{ Unwrap() []error }:
-		causes := node.Unwrap()
-		return len(causes) > 1 || len(causes) == 1 && joinsCauses(causes[0])
-	case interface{ Unwrap() error }:
-		return joinsCauses(node.Unwrap())
+// copilotSingleFailure marks err with code only when it has a single cause.
+func copilotSingleFailure(ctx context.Context, code DiagnosticCode, err error) error {
+	if independent, canceled := splitLeaves(err); len(independent) != 1 || canceled {
+		return err
 	}
-	return false
+	return copilotFailure(ctx, code, err)
 }
+
+// FirstEventTimeoutError marks a turn that produced no event within the
+// first-event timeout while the caller's context was still live. Its text is
+// the wrapped text.
+type FirstEventTimeoutError struct{ Err error }
+
+func (e *FirstEventTimeoutError) Error() string { return e.Err.Error() }
+func (e *FirstEventTimeoutError) Unwrap() error { return e.Err }
+
+// ToolPolicyViolationError marks tool calls the agent's tool policy denied.
+// Its text is ToolPolicyViolationMessage.
+type ToolPolicyViolationError struct{ Count int }
+
+func (e *ToolPolicyViolationError) Error() string { return ToolPolicyViolationMessage(e.Count) }

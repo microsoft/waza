@@ -38,6 +38,16 @@ var DefaultLimits = TokenLimitsConfig{
 	},
 }
 
+// ErrInvalidLimitsConfig marks a .token-limits.json that was read but failed
+// to decode or lacks defaults, so callers can tell it from an unreadable file
+// without reading error text.
+var ErrInvalidLimitsConfig = errors.New("invalid token limits config")
+
+type invalidLimitsConfigError struct{ err error }
+
+func (e *invalidLimitsConfigError) Error() string   { return e.err.Error() }
+func (e *invalidLimitsConfigError) Unwrap() []error { return []error{e.err, ErrInvalidLimitsConfig} }
+
 // LoadLimitsConfig unmarshals dir/.token-limits.json or returns [DefaultLimits].
 // Note: callers should prefer .waza.yaml tokens.limits; this is the fallback path.
 func LoadLimitsConfig(dir string) (TokenLimitsConfig, error) {
@@ -51,10 +61,10 @@ func LoadLimitsConfig(dir string) (TokenLimitsConfig, error) {
 	}
 	cfg := TokenLimitsConfig{}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("error parsing limits %q: %w", path, err)
+		return cfg, &invalidLimitsConfigError{fmt.Errorf("error parsing limits %q: %w", path, err)}
 	}
 	if cfg.Defaults == nil {
-		return cfg, errors.New(`missing or invalid "defaults" field in limits file: ` + path)
+		return cfg, &invalidLimitsConfigError{errors.New(`missing or invalid "defaults" field in limits file: ` + path)}
 	}
 	if cfg.Overrides == nil {
 		cfg.Overrides = make(map[string]int)

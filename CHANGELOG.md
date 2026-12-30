@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WAZA_ERROR_FORMAT=json` prints a failed command's error as one
   `cli-error-1.0` object on stderr with its message, `error_code`, `fault`,
   `hint` and `exit_code` (#1632).
+- Invalid `.waza.yaml` loads in `run`, `results list`, `results compare`,
+  `check`, `init`, `registry search`, `quality` and `adversarial` report a
+  setup problem and a fix hint. The seven taxonomy 1.3 codes describe a
+  `runtime_error` at the `input` stage; exit codes are unchanged (#1687).
 
 - Usage error telemetry schema 1.5 and taxonomy 1.3 define ten more `waza run`
   codes, each with a fault class and a one-sentence hint: Copilot send, resume
@@ -33,11 +37,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discovery, a workspace with no eval and denied or missing result locations
   from typed errors, but emission stays off until the collector stores schema
   1.5 (#1636).
+- `waza new eval` failures now print a setup-problem line with a fix hint
+  instead of calling them possible waza bugs: an invalid eval name or
+  `--template` without `--scenario`, a missing skill, invalid SKILL.md
+  frontmatter, an existing eval file, and a scaffold file that cannot be
+  written. A failed close or rollback stays unclassified. Error text and exit
+  codes are unchanged (#1635).
+- `waza grade` input failures print a setup-problem line with a fix hint
+  instead of calling them possible waza bugs: a missing or invalid spec, an unknown or disabled task, an unsupported
+  regrade mode, an invalid `--workspace`, an unreadable, invalid or unmatched
+  results file, and saved evidence that does not match. Evidence-judge
+  failures print a fix hint too: a custom provider setting is a setup problem,
+  and a judge start, session-create or send failure is reported as a GitHub
+  Copilot failure. A judge failure joined with cleanup, policy, cancellation or
+  deadline errors stays unclassified (#1635).
+- `waza quality` failures print a setup-problem or GitHub Copilot line with a
+  fix hint: an invalid `--format` or `--rubric`, a missing or invalid SKILL.md,
+  judge provider, start, authentication and session-create failures, and a
+  judge answer that is empty or not valid JSON. A rubric validation issue stays a
+  warning (#1635).
+- `waza adversarial` failures print a setup-problem or GitHub Copilot line with
+  a fix hint: an unknown pack, unsafe-outcome policy or engine, a missing or
+  invalid `--spec`, a skill that cannot be found, an artifacts or output
+  location that cannot be written, and Copilot provider, start, authentication
+  and session-create failures. `--engine` is now checked before the skill, so
+  an unknown engine reports itself instead of asking for `--skill` (#1635).
 - Taxonomy 1.3 also defines six `cli_*` codes for command-line parsing
   failures in any command, and two pre-entry codes for `assure calibrate` and
   `compare`, and `run_skill_not_found` for a `waza run` skill name that matches
   no skill. Schema 1.5 ties each code to its commands, outcome and stage. No
   CLI sends these codes yet (#1633, #1636).
+- Taxonomy 1.3 adds 5 `new_eval_*` codes for failures after `waza new eval`
+  starts, with `outcome: runtime_error` (#1635), and `run_discovery_incomplete`
+  for a `waza run --discover --strict` run that rejects only some skills;
+  `run_discovery_empty` now covers discovery that finds no eval (#1636).
+  `waza run` sends `run_discovery_incomplete` as described below. A test
+  checks that every code source names declared identifiers, allowlisted external
+  symbols such as Cobra's flag validators, or a code listed as pending (#1256).
+- Taxonomy 1.3 adds 13 codes for failures after `waza grade` starts, each tied
+  to its command with `outcome: runtime_error`. No CLI sends these codes yet
+  (#1635).
+- Taxonomy 1.3 adds 17 codes for failures after `waza quality` and `waza
+  adversarial` start. No CLI sends these codes yet (#1635).
+- Taxonomy 1.3 adds 13 codes for failures after `waza check` and `waza
+  coverage` start, and `run_cwd_unavailable` for `waza run`. No CLI sends these
+  codes yet (#1634).
+- Taxonomy 1.3 adds 17 codes for failures after `waza spec verify` starts. No
+  CLI sends these codes yet (#1634).
+- Taxonomy 1.3 adds 15 codes for failures after the `waza tokens` subcommands
+  start; each code lists the subcommands that raise it. No CLI sends these
+  codes yet (#1634). Three are reserved until a CLI path raises them:
+  `tokens_git_unavailable` and `tokens_git_ref_invalid` (#1469), and
+  `tokens_copilot_session_create_failed`. `tokens_config_invalid` covers
+  `tokens check`, `profile`, `suggest` and `compare`, not `tokens count`.
+- `waza check` classifies invalid options, an empty or malformed SKILL.md, a
+  denied SKILL.md read and a failed JSON report write as taxonomy 1.3 codes,
+  with schema 1.5 emission still off (#1634).
+- `waza spec verify` classifies invalid options, a missing judge model, a
+  missing or ambiguous SKILL.md, a missing eval.yaml, typed Copilot judge
+  failures and a failed JSON report write as taxonomy 1.3 codes, plus an
+  invalid SKILL.md, eval.yaml or task file, unmatched task globs, an invalid
+  `tasks_from` dataset and a denied input read (#1634).
+- `waza coverage` classifies an invalid `--format`, a missing or non-directory
+  root, no skills found, a denied directory walk and a failed JSON report
+  write as taxonomy 1.3 codes (#1634).
+- `waza coverage` classifies a malformed or invalid `.waza.yaml` as
+  `coverage_config_invalid` (#1634).
+- The `waza tokens` subcommands classify invalid flag values, `tokens compare`
+  outside a git repository, typed Copilot failures in `tokens suggest`, failed
+  report writes, a missing path argument, an invalid `.token-limits.json` and
+  a denied skill file read as taxonomy 1.3 codes (#1634).
+- `waza tokens check`, `profile` and `suggest` stop on a malformed or invalid
+  `.waza.yaml` and report `tokens_config_invalid` instead of silently using
+  defaults, as does `tokens compare` when it reads skill paths or limits from
+  the working tree. Pipelines with a broken `.waza.yaml` that passed before
+  now fail until the file is fixed (#1696).
+- `waza check`, `spec verify`, `coverage` and the `waza tokens` subcommands
+  classify an unreadable working directory as `*_cwd_unavailable`, and
+  `waza check` and `waza tokens` classify a skill name the workspace does not
+  contain as `*_skill_not_found`, through the new `workspace.ErrCwdUnavailable`
+  and `workspace.ErrSkillNotFound` sentinels. `waza check` also classifies a
+  directory without SKILL.md as `check_skill_not_found` (#1634).
+- `waza run` classifies a skill name argument the workspace does not contain as
+  `run_skill_not_found`, and an unreadable working directory as
+  `run_cwd_unavailable` (#1636).
+- `waza run` classifies a Copilot send or session-resume failure as
+  `run_copilot_send_failed` or `run_copilot_resume_failed`, and a `--discover --strict`
+  rejection where some skills have an eval as `run_discovery_incomplete`. A
+  model the account or provider does not offer stays unclassified (#1636).
+- `waza run` classifies a Copilot turn that never starts within the
+  first-event timeout as `run_copilot_first_event_timeout`, a task that
+  exceeds its own timeout as `run_task_timed_out`, and a task that fails only
+  because its agent's `tools:` policy denied a call as `run_tool_policy_denied`
+  (#1636).
 - Repeated-trial runs record an unbiased pass@k curve,
   `summary.statistics.pass_at_k` (at least one of *k* trials passes), next to
   `pass_hat_k`, under results schema `1.9`. `waza run` prints it as `Any-pass:`
@@ -83,6 +175,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   match the tag's commit, and no `release.yml` push run for that commit to be
   active
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Candidate Release Qualification uploads a readiness receipt that records the
+  `Release vX.Y.Z` tracker's scope, verified members, `release:ready` state and
+  approval event for the candidate commit. No unique tracker or marker is
+  recorded as `null`. An API error, or a tracker number or approval event ID
+  that is not a positive integer, fails the run
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Changed
 
@@ -95,8 +193,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   records, runs its release scripts from the workflow commit, and binds the
   registry-sync handoff to that source. A tag push behaves as before
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- Release Qualification also admits the release-metadata commit after `main`
+  moves on: a commit on `main`'s first-parent history that last changed
+  `version.txt`, while `main` keeps that version. It is dispatched from a
+  pinned `release-candidate/vX.Y.Z` branch, so an unrelated merge no longer
+  races candidate qualification
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- A version tag push fails in `setup-version`, before any validation, unless
+  a successful `workflow_dispatch` Release Qualification run exists for exactly
+  the tag commit, which must still pass the candidate rule against `main` (so
+  newer release metadata supersedes it) and carry the tag's version in
+  `version.txt`. An Actions API error, or a run record it cannot read or
+  order, fails closed
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- A stable version tag also needs its `Release vX.Y.Z` tracker approved with
+  `release:ready` as the newest readiness receipt, up to the admitting Release
+  Qualification attempt, recorded it, so a scope change needs re-approval and
+  requalification. Prerelease tags need qualification only; failed lookups
+  fail closed ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- Stable tag admission also refuses while an open issue in the `vX.Y.Z`
+  milestone that the release planner would scope is missing from the tracker's
+  scope, so an issue added after the last planner pass cannot ship unapproved
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- When the release tracker is not approved as qualification recorded it, an
+  admin or maintainer can still admit a stable tag with an override comment on
+  the tracker. The comment names the tag commit and the tracker's current scope
+  on a line of its own and gives a reason; minimizing it withdraws it, and an
+  edited comment does not count. The author's repository role, not the author
+  association, decides who qualifies. The
+  `setup-version` job summary records it
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- The release planner skips and reports a release or priority change for an issue
+  whose text was withheld from its agent, even if the agent marks it verified (#1794).
+- `waza preflight` shows `Executor: unavailable` instead of a blank executor
+  line in human output. JSON reports and exit codes are unchanged (#1471).
+- The Lab's **External adapter dispatch** panel checks each translation reply
+  against its published schema and shows an error for an invalid one, instead of
+  replacing the Lab with a load failure. Translating again also clears the
+  previous call ([#1790](https://github.com/microsoft/waza/issues/1790)).
+- Usage telemetry events undelivered at exit are kept in a small private spool
+  and replayed unchanged by the next run that may collect (at most 32 events
+  and seven days). `waza telemetry disable` and `reset-id` delete it (#1716).
+- The release planner removes `release:ready` from a release tracker before
+  changing its scope or verified markers, and adds it back only after them when
+  the tracker is still ready. After writing new markers it also removes a
+  `release:ready` that another actor added while they changed, so when the run
+  succeeds the approval event follows the new markers. A failed first removal
+  leaves the approved markers unchanged; after a later failure, re-approve the
+  tracker before qualifying
+  ([#1448](https://github.com/microsoft/waza/issues/1448)).
+- Editing the title or body of a PR that opened with a label no longer turns
+  its required checks red. The metadata carry-forward now leaves out a tied
+  validation run that completed as cancelled; any other tie still fails
+  closed ([#1710](https://github.com/microsoft/waza/issues/1710)).
+- A custom agent's `.agent.md` `tools:` policy, implicit grader and body now
+  apply from any launch directory: the eval file's directory is searched after
+  the working directory and skill paths ([#1466](https://github.com/microsoft/waza/issues/1466)).
+- `trigger_skill_routing` checks the session's skill directories, including the
+  working directory, and warns when it omits the instruction ([#1674](https://github.com/microsoft/waza/issues/1674)).
+- `trigger_skill_routing` no longer tells the model to invoke an agent-only target
+  through the skill tool; it requires a `SKILL.md` and invalidates cached results
+  for routing-enabled evals ([#1688](https://github.com/microsoft/waza/issues/1688)).
 - Commands such as `coverage`, `tokens`, `grade` and `new eval` print each
   error once instead of twice, and a hidden command-mock exit status no longer
   adds an `Error: exit code N` line ([#1648](https://github.com/microsoft/waza/issues/1648)).
@@ -117,13 +276,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1645](https://github.com/microsoft/waza/issues/1645)).
 - `waza coverage --format` rejects an unsupported format before scanning
   ([#1647](https://github.com/microsoft/waza/issues/1647)).
-- `waza run`, `waza results list` and `waza results compare` now report an
-  invalid `.waza.yaml` with exit code 2 instead of silently falling back to
-  defaults. A missing file still uses defaults (#1666).
+- `waza run`, `waza results list`, `waza results compare`, `waza check`,
+  `waza init`, and `waza quality` without `--model` now report an invalid
+  `.waza.yaml` with exit code 2 instead of silently falling back to
+  defaults. `waza adversarial` without `--model` reports it with its
+  configuration exit code 3, because its exit 2 means an unsafe outcome.
+  `waza init` leaves the file and directory unchanged. `waza registry
+  search` already failed and now names the line and key. A missing file
+  still uses defaults (#1666).
 - Unknown nested commands and help topics now exit with an error instead of
   exiting successfully with help. Flag-only commands reject stray positional
   arguments, and a misspelled flag before a command is reported as a flag
   error rather than blaming the command's operand (#1649, #1650, #1651).
+- `waza run --recommend` no longer picks a winner on timing jitter: duration
+  differences under 1 second or 10% of the slowest run move the Speed score only
+  part of the way from 5.0 ([#1472](https://github.com/microsoft/waza/issues/1472)).
 - Release CI reopens issues closed as completed before their milestone release
   publishes ([#1615](https://github.com/microsoft/waza/issues/1615)).
 - The azd extension's pinned Extensions Kit install, version check, build and
@@ -137,6 +304,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   earlier attempt created at the same commit while no extension release
   exists, instead of failing on the existing tag
   ([#1447](https://github.com/microsoft/waza/issues/1447)).
+- An eval that omits `config.trials_per_task` or `config.timeout_seconds` now
+  fails with an error saying the field is required, and the eval YAML guide and
+  schema reference no longer list defaults for them (#1471).
 - Windows telemetry settings updates wait when another process is releasing
   the settings lock, without masking permission errors ([#1612](https://github.com/microsoft/waza/issues/1612)).
 - Lifecycle shutdown drains queued events within their individual write

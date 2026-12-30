@@ -9,6 +9,7 @@ import (
 	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/registry"
 	"github.com/microsoft/waza/internal/usagetelemetry"
+	"github.com/microsoft/waza/internal/workspace"
 )
 
 // runSpecLoadError marks a failure at the waza run spec-load boundary so
@@ -47,6 +48,10 @@ func workspaceNoEvalError(err error) error {
 
 func discoveryEmptyError(err error) error {
 	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryEmpty, err: err}
+}
+
+func discoveryIncompleteError(err error) error {
+	return &runCodedError{code: usagetelemetry.ErrorRunDiscoveryIncomplete, err: err}
 }
 
 // resultWriteError codes a results write only when every leaf cause is a
@@ -134,17 +139,38 @@ func runErrorNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
 		return usagetelemetry.ErrorRunModuleOfflineMissing, true
 	case *registry.ProgramGraderTrustError:
 		return usagetelemetry.ErrorRunProgramGraderUntrusted, true
-	case *execution.CopilotFailure:
-		return copilotFailureCodes[node.Code], true
-	case *orchestration.SetupHookError:
-		return usagetelemetry.ErrorRunSetupHookFailed, true
-	case *orchestration.IncompleteOperationalCause:
-		return usagetelemetry.NoErrorCode, true
+	}
+	if code, ok := runExecutionNodeCode(err); ok {
+		return code, true
 	}
 	if err == orchestration.ErrNoTestCases { //nolint:errorlint // Exact per-node identity; see classifyRunError.
 		return usagetelemetry.ErrorRunNoTasksSelected, true
 	}
+	return workspaceNodeCode(err, runWorkspaceCodes)
+}
+
+// runExecutionNodeCode classifies the typed causes a task's execution retains.
+func runExecutionNodeCode(err error) (usagetelemetry.ErrorCode, bool) {
+	switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifyRunError.
+	case *execution.CopilotFailure:
+		return copilotFailureCodes[node.Code], true
+	case *orchestration.SetupHookError:
+		return usagetelemetry.ErrorRunSetupHookFailed, true
+	case *orchestration.TrialTimeoutError:
+		return usagetelemetry.ErrorRunTaskTimedOut, true
+	case *execution.FirstEventTimeoutError:
+		return usagetelemetry.ErrorRunCopilotFirstEventTimeout, true
+	case *execution.ToolPolicyViolationError:
+		return usagetelemetry.ErrorRunToolPolicyDenied, true
+	case *orchestration.IncompleteOperationalCause:
+		return usagetelemetry.NoErrorCode, true
+	}
 	return usagetelemetry.NoErrorCode, false
+}
+
+var runWorkspaceCodes = map[error]usagetelemetry.ErrorCode{
+	workspace.ErrSkillNotFound:  usagetelemetry.ErrorRunSkillNotFound,
+	workspace.ErrCwdUnavailable: usagetelemetry.ErrorRunCwdUnavailable,
 }
 
 // copilotFailureCodes admits only these typed Copilot failures; any other
@@ -154,4 +180,6 @@ var copilotFailureCodes = map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
 	execution.CodeStart:    usagetelemetry.ErrorRunCopilotStartFailed,
 	execution.CodeAuth:     usagetelemetry.ErrorRunCopilotAuthFailed,
 	execution.CodeCreate:   usagetelemetry.ErrorRunCopilotSessionCreateFailed,
+	execution.CodeSend:     usagetelemetry.ErrorRunCopilotSendFailed,
+	execution.CodeResume:   usagetelemetry.ErrorRunCopilotResumeFailed,
 }

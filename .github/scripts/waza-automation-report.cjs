@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const REPO = Object.freeze({ owner: 'microsoft', repo: 'waza' });
 const BOT = 'github-actions[bot]';
 const REQUEST_LIMIT = 800;
+// Open automated-analysis issues across all report workflows; reaching it fails closed.
+const OPEN_REPORT_CAP = 500;
 
 function createRequestBudget(limit = REQUEST_LIMIT) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid request budget.');
@@ -180,6 +182,15 @@ async function priorReports(github, budget, kind, workflowPath, now, days = 90, 
   return verifiedMarkers(github, budget, candidates, kind, workflowPath, cap);
 }
 
+// Every open verified report for a workflow, newest first, independent of the bounded fingerprint memory.
+async function openReports(github, budget, kind, workflowPath, cap = OPEN_REPORT_CAP) {
+  const issues = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/issues',
+    { ...REPO, state: 'open', labels: 'automated-analysis', sort: 'created', direction: 'desc' }, cap);
+  const candidates = issues.filter(issue => issue.state === 'open' && issue.user?.login === BOT &&
+    parseMarker(issue.body, kind)?.workflow === workflowPath);
+  return verifiedMarkers(github, budget, candidates, kind, workflowPath, cap);
+}
+
 function writesEnabled(name) {
   return process.env[name] === 'true';
 }
@@ -204,10 +215,10 @@ async function publishIssue(github, { budget, enabled, title, body, labels, core
     return { created: false, markdown };
   }
   budget.consume('POST /repos/{owner}/{repo}/issues');
-  await github.rest.issues.create({ ...REPO, title, body, labels });
+  const response = await github.rest.issues.create({ ...REPO, title, body, labels });
   const markdown = `## Report published\n\n${sanitizeText(title, 300)}`;
   if (core?.summary?.addRaw) await core.summary.addRaw(markdown).write();
-  return { created: true, markdown };
+  return { created: true, number: response?.data?.number ?? null, markdown };
 }
 
 module.exports = {
@@ -216,6 +227,7 @@ module.exports = {
   REQUEST_LIMIT,
   createRequestBudget,
   markerRegex,
+  openReports,
   parseMarker,
   paginateWithCap,
   priorReports,

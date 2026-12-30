@@ -234,7 +234,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseQualificationCandidateVersionUsesExactSource",
-      "complexity": 18
+      "complexity": 17
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
@@ -244,7 +244,7 @@
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
       "function": "TestReleaseVersionAdmissionParity",
-      "complexity": 45
+      "complexity": 43
     },
     {
       "file": ".github/scripts/publish_runner_reference_workflow_test.go",
@@ -464,7 +464,7 @@
     {
       "file": "cmd/waza/cmd_adversarial.go",
       "function": "runAdversarial",
-      "complexity": 36
+      "complexity": 33
     },
     {
       "file": "cmd/waza/cmd_assure.go",
@@ -574,7 +574,7 @@
     {
       "file": "cmd/waza/cmd_init.go",
       "function": "initCommandE",
-      "complexity": 95
+      "complexity": 93
     },
     {
       "file": "cmd/waza/cmd_init_ci_test.go",
@@ -744,7 +744,7 @@
     {
       "file": "cmd/waza/cmd_runner_checkpoint_process_linux_test.go",
       "function": "killCheckpointProcessAtBoundary",
-      "complexity": 22
+      "complexity": 17
     },
     {
       "file": "cmd/waza/cmd_runner_console_readiness_test.go",
@@ -954,7 +954,7 @@
     {
       "file": "cmd/waza/tokens/check.go",
       "function": "runCheckBatch",
-      "complexity": 19
+      "complexity": 18
     },
     {
       "file": "cmd/waza/tokens/compare.go",
@@ -974,7 +974,7 @@
     {
       "file": "cmd/waza/tokens/compare.go",
       "function": "runCompare",
-      "complexity": 34
+      "complexity": 31
     },
     {
       "file": "cmd/waza/tokens/count.go",

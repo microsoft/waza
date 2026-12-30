@@ -56,7 +56,7 @@ function AdapterDispatch() {
       onChange={(event) => { reset(); setDescriptor(event.target.value); }} />
     <div className="lab-actions">
       <button className="lab-button" disabled={pending !== "" || descriptor.trim() === ""}
-        onClick={() => { setOutcome(null); void run("Translation", (signal) => translateDescriptor(descriptor, signal), setTranslation); }}>
+        onClick={() => { setTranslation(null); setOutcome(null); void run("Translation", (signal) => translateDescriptor(descriptor, signal), setTranslation); }}>
         {pending === "Translation" ? "Translating..." : "Translate descriptor"}
       </button>
     </div>

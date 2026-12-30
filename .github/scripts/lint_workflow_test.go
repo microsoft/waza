@@ -6,10 +6,58 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestGoLintUsesBoundedShallowCheckouts(t *testing.T) {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "go-ci.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []string{"lint-platform", "lint"} {
+		t.Run(job, func(t *testing.T) {
+			checkLintCheckout(t, workflow.Jobs[job].Steps)
+		})
+	}
+	for _, step := range workflow.Jobs["lint"].Steps {
+		if step.ID == "receipt" {
+			if !boundedGitHTTP(step, 2) {
+				t.Errorf("receipt must bound its shallow history fallback: %+v", step)
+			}
+			return
+		}
+	}
+	t.Fatal("missing Lint receipt step")
+}
+
+func checkLintCheckout(t *testing.T, steps []releaseStep) {
+	t.Helper()
+	count := 0
+	for _, step := range steps {
+		if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+			continue
+		}
+		count++
+		if step.With["fetch-depth"] != "2" || step.With["lfs"] != "false" ||
+			step.With["fetch-tags"] != "false" || step.With["ref"] != "" {
+			t.Errorf("checkout must fetch only the triggering source and its parents without LFS or tags: %v", step.With)
+		}
+		if !boundedGitHTTP(step, 3) || step.If != "" || step.ContinueOnError {
+			t.Errorf("checkout must bound stalled fetches without masking failure: %+v", step)
+		}
+	}
+	if count != 1 {
+		t.Errorf("expected one checkout, got %d", count)
+	}
+}
+
+func boundedGitHTTP(step releaseStep, minutes int) bool {
+	return step.TimeoutMinutes == minutes && step.Env["GIT_HTTP_LOW_SPEED_LIMIT"] == "1" &&
+		step.Env["GIT_HTTP_LOW_SPEED_TIME"] == "30"
+}
 
 func TestRequiredJobTimeoutBudgets(t *testing.T) {
 	// Review changes against Actions timings per docs/CI-CD-GUIDE.md.

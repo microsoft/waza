@@ -4,7 +4,9 @@
 
 ## Related issue
 
-<!-- Use "Closes #123", "Fixes #123", or "Related to #123" when applicable. -->
+<!-- Use "Fixes #123" if merging this PR completes the issue. Use "Refs #123"
+for partial stack layers, umbrella issues, and release trackers. Only the
+final layer that completes an issue uses "Fixes #123". -->
 
 ## PR size
 

@@ -59,6 +59,20 @@ Adapt the upstream type-safety audit to Waza's real TypeScript surfaces:
 unrelated files or imply that every dynamic boundary must become statically
 closed.
 
+## Budget
+
+`max-turns: 18` caps this run at 18 model invocations, including the
+duplicate search and the terminal output. The cap is not extended.
+
+- Use `view` and the declared shell commands, such as `cat`, `find`, `grep`,
+  and `sed -n`. Undeclared commands such as `python3`, `node`, `jq`, and `npm`
+  are denied: never try or retry them.
+- Batch independent reads into one invocation.
+- Consider at most three candidates and trace at most one in depth.
+- Run the duplicate search once, for the chosen candidate only.
+- By the 12th invocation, stop exploring and emit exactly one terminal output:
+  `create_issue` only with complete evidence, otherwise `noop`.
+
 ## Analysis
 
 1. Inventory authored `.ts` and `.tsx` files in the scoped trees and read their

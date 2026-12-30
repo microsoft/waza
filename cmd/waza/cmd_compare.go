@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 )
 
 var compareOutputFormat string
+
+var errAssessmentPositionalResults = errors.New("selected release policy uses its paired collection, not historical positional result files")
 
 func newCompareCommand() *cobra.Command {
 	var releasePolicy, collectionDir string
@@ -28,7 +31,7 @@ This mode does not adopt historical result files or change default comparison.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("release-policy") || cmd.Flags().Changed("collection-dir") || assurance.assessmentSelected(cmd) {
 				if len(args) != 0 {
-					return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected release policy uses its paired collection, not historical positional result files")}
+					return &ExitCodeError{Code: 1, Err: errAssessmentPositionalResults}
 				}
 				return nil
 			}
