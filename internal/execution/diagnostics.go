@@ -207,7 +207,7 @@ func (e *CopilotEngine) SessionEventModelObservation(id string) SessionEventMode
 func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	s := e.diagnostics
 	// Admission only tracks Initialize; deriving from ctx would observe its Done early.
-	_, done, code := e.admitDiagnostic(context.WithoutCancel(ctx), "")
+	admitted, done, code := e.admitDiagnostic(context.WithoutCancel(ctx), "")
 	op := &diagnosticOperation{state: s}
 	if code != "" {
 		op.report(StageInitialize, code, "")
@@ -219,14 +219,17 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	}
 	var startErr error
 	if e.provider.err == nil {
+		var stop func()
+		ctx, stop = diagnosticInitializeContext(ctx, admitted)
+		defer stop()
 		startErr = e.client.Start(ctx)
 	}
 	lockContext := ctx
 	if e.provider.err != nil {
-		lockContext = context.WithoutCancel(ctx)
+		lockContext = admitted
 	}
 	if err := s.initMu.lock(lockContext); err != nil {
-		op.report(StageInitialize, CodeStart, "")
+		op.report(StageInitialize, shutdownCode(admitted, err, CodeStart), "")
 		return errors.Join(err, op.err())
 	}
 	defer s.initMu.unlock()
@@ -234,7 +237,7 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 		return s.initErr
 	}
 	if e.provider.err == nil && ctx.Err() != nil {
-		op.report(StageInitialize, CodeStart, "")
+		op.report(StageInitialize, shutdownCode(admitted, ctx.Err(), CodeStart), "")
 		return errors.Join(ctx.Err(), op.err())
 	}
 	switch {
@@ -246,7 +249,7 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 		if !e.provider.enabled() {
 			auth, err := e.client.GetAuthStatus(ctx)
 			if ctx.Err() != nil {
-				op.report(StageInitialize, CodeAuth, "")
+				op.report(StageInitialize, shutdownCode(admitted, ctx.Err(), CodeAuth), "")
 				return errors.Join(ctx.Err(), op.err())
 			}
 			if err != nil || auth == nil || !auth.IsAuthenticated {
@@ -262,6 +265,19 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	s.initErr = op.err()
 	s.initComplete.Store(true)
 	return s.initErr
+}
+
+func diagnosticInitializeContext(ctx, admitted context.Context) (context.Context, func()) {
+	operation, cancel := context.WithCancelCause(ctx)
+	cancelOnShutdown := func() { cancel(context.Cause(admitted)) }
+	stop := context.AfterFunc(admitted, cancelOnShutdown)
+	if admitted.Err() != nil {
+		cancelOnShutdown()
+	}
+	return operation, func() {
+		stop()
+		cancel(nil)
+	}
 }
 
 func (e *CopilotEngine) executeDiagnostic(ctx context.Context, req *ExecutionRequest) (resp *ExecutionResponse, err error) {

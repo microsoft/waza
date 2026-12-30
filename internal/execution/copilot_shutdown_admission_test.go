@@ -18,6 +18,78 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+func TestSharedEphemeralShutdownJoinsAbandonedOperation(t *testing.T) {
+	for _, phase := range []string{"send", "disconnect"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctrl := gomock.NewController(t)
+				client := NewMockCopilotClient(ctrl)
+				session := newSessionMock(ctrl)
+				engine := &CopilotEngine{client: client, defaultModelID: "actor-model"}
+				var workspace string
+				client.EXPECT().CreateSession(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, cfg *copilot.CreateSessionOptions) (CopilotSession, error) {
+						workspace = cfg.WorkingDirectory
+						return session, nil
+					})
+				session.EXPECT().SessionID().Return("ephemeral")
+				session.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
+				entered, release := make(chan struct{}), make(chan struct{})
+				wait := func() { close(entered); <-release }
+				if phase == "send" {
+					session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
+						func(context.Context, copilot.MessageOptions) (*copilot.SessionEvent, error) {
+							wait()
+							return nil, context.Canceled
+						})
+					session.EXPECT().Disconnect().Return(nil)
+				} else {
+					session.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).Return(&copilot.SessionEvent{}, nil)
+					session.EXPECT().Disconnect().DoAndReturn(func() error { wait(); return nil })
+				}
+				deleteErr := errors.New("injected deferred delete failure")
+				client.EXPECT().DeleteSession(gomock.Any(), "ephemeral").DoAndReturn(func(_ context.Context, _ string) error {
+					if _, err := os.Stat(workspace); err != nil {
+						t.Error("workspace was removed before ephemeral deletion:", err)
+					}
+					if phase == "disconnect" {
+						return deleteErr
+					}
+					return nil
+				})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				executed := make(chan *ExecutionResponse, 1)
+				go func() {
+					resp, err := engine.Execute(ctx, &ExecutionRequest{NoSkills: true, EphemeralSession: true, SkipWorkspaceCapture: true})
+					if err != nil {
+						t.Error(err)
+					}
+					executed <- resp
+				}()
+				<-entered
+				cancel()
+				resp := <-executed
+				shutdown := make(chan error, 1)
+				go func() { shutdown <- engine.Shutdown(t.Context()) }()
+				synctest.Wait()
+				_, workspaceErr := os.Stat(workspace)
+				close(release)
+				err := <-shutdown
+				require.NotNil(t, resp)
+				require.False(t, resp.Success)
+				require.NoError(t, workspaceErr, "shutdown must retain the workspace during the blocked SDK call")
+				require.NoDirExists(t, workspace)
+				if phase == "disconnect" {
+					require.ErrorIs(t, err, deleteErr)
+				} else {
+					require.NoError(t, err)
+				}
+			})
+		})
+	}
+}
+
 func TestCopilotExecuteRejectsResumeAfterShutdown(t *testing.T) {
 	engine, client := precheckMockEngine(t)
 	require.NoError(t, engine.Shutdown(t.Context()))
@@ -555,7 +627,7 @@ func TestShutdownSharedClientJoinHonorsCallerDeadline(t *testing.T) {
 	t.Cleanup(resetSharedClientForTest)
 	synctest.Test(t, func(t *testing.T) {
 		finished := trackLateTeardown() // a deferred teardown that outlives the caller
-		defer finished()
+		defer finished(nil)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		start := time.Now()

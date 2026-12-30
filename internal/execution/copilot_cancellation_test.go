@@ -57,7 +57,7 @@ func TestBoundedCancellationJoinsForceStopAfterSessionResult(t *testing.T) {
 					cancel()
 					type result struct {
 						event     *copilot.SessionEvent
-						abandoned bool
+						abandoned func() error
 						retire    bool
 						err       error
 					}
@@ -96,7 +96,7 @@ func TestBoundedCancellationJoinsForceStopAfterSessionResult(t *testing.T) {
 					case r := <-done:
 						require.ErrorIs(t, r.err, context.Canceled)
 						require.ErrorIs(t, r.err, sessionErr)
-						require.False(t, r.abandoned)
+						require.Nil(t, r.abandoned)
 						require.Equal(t, !joinForce, r.retire)
 						if operation == "send" {
 							require.Same(t, event, r.event)
@@ -137,7 +137,7 @@ func TestSendAndWaitBoundedForceStopsContextIgnoringSession(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.False(t, abandoned)
+	require.Nil(t, abandoned)
 	require.False(t, retire)
 }
 
@@ -277,7 +277,7 @@ func TestSendAndWaitBoundedAbandonsSessionAfterForceStopGrace(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		t.Fatal("force-stop callback was not invoked")
 	}
-	require.True(t, abandoned)
+	require.NotNil(t, abandoned)
 	require.True(t, retire)
 }
 
@@ -329,7 +329,7 @@ func TestSharedEngineCancellationDoesNotForceStopSiblingSession(t *testing.T) {
 	blockedDone := make(chan boundedResult, 1)
 	go func() {
 		_, abandoned, retire, err := sendAndWaitBounded(ctx, blockedSession, copilot.MessageOptions{}, engine.forceStopTransport)
-		blockedDone <- boundedResult{abandoned: abandoned, retire: retire, err: err}
+		blockedDone <- boundedResult{abandoned: abandoned != nil, retire: retire, err: err}
 	}()
 	<-blockedStarted
 	cancel()
@@ -364,7 +364,9 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	embeddedCLIPath = func() (string, error) { return "/tmp/embedded-copilot", nil }
 
 	ctrl := gomock.NewController(t)
-	firstClient := newClientMock(ctrl)
+	firstClient := NewMockCopilotClient(ctrl)
+	firstClient.EXPECT().Start(gomock.Any())
+	firstClient.EXPECT().GetAuthStatus(gomock.Any()).Return(&copilot.GetAuthStatusResponse{IsAuthenticated: true}, nil)
 	secondClient := newClientMock(ctrl)
 	blockedSession := newSessionMock(ctrl)
 	healthySibling := newSessionMock(ctrl)
@@ -383,6 +385,7 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 
 	sendStarted := make(chan struct{})
 	releaseSend := make(chan struct{})
+	firstClient.EXPECT().Stop().DoAndReturn(func() error { close(releaseSend); return nil })
 	blockedSession.EXPECT().SessionID().Return("retired-session")
 	blockedSession.EXPECT().On(gomock.Any()).Times(2).Return(func() {})
 	blockedSession.EXPECT().SendAndWait(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -392,6 +395,9 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 			return nil, context.Canceled
 		},
 	)
+	blockedSession.EXPECT().Disconnect().Return(nil)
+	deleteErr := errors.New("original generation stopped before ephemeral deletion")
+	firstClient.EXPECT().DeleteSession(gomock.Any(), "retired-session").Return(deleteErr)
 	healthyStarted := make(chan struct{})
 	releaseHealthy := make(chan struct{})
 	healthySibling.EXPECT().SessionID().Return("healthy-sibling")
@@ -477,9 +483,10 @@ func TestDefaultSharedEngineRefreshesRetiredClientForLaterTrial(t *testing.T) {
 	response, err = <-healthyDone, <-healthyErr
 	require.NoError(t, err)
 	require.True(t, response.Success)
-	close(releaseSend)
-	require.NoError(t, engine.Shutdown(context.Background()))
-	require.NoError(t, ShutdownSharedClient(context.Background()))
+	shutdown, stopWaiting := context.WithCancel(context.Background())
+	stopWaiting()
+	require.ErrorIs(t, engine.Shutdown(shutdown), context.Canceled)
+	require.ErrorIs(t, ShutdownSharedClient(context.Background()), deleteErr)
 }
 
 func TestSendAndWaitBoundedReturnsCancellationAfterLateSuccess(t *testing.T) {
@@ -504,7 +511,7 @@ func TestSendAndWaitBoundedReturnsCancellationAfterLateSuccess(t *testing.T) {
 
 	require.NotNil(t, event)
 	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, abandoned)
+	require.Nil(t, abandoned)
 	require.False(t, retire)
 }
 
@@ -530,7 +537,7 @@ func TestDisconnectBoundedForceStopsBlockingDisconnect(t *testing.T) {
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, forced)
-	require.False(t, abandoned)
+	require.Nil(t, abandoned)
 	require.False(t, retire)
 }
 
@@ -561,7 +568,7 @@ func TestSendAndWaitBoundedDoesNotWaitForBlockedForceStop(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, abandoned)
+	require.NotNil(t, abandoned)
 	require.True(t, retire)
 	require.Less(t, time.Since(start), 100*time.Millisecond)
 }
@@ -591,7 +598,7 @@ func TestDisconnectBoundedDoesNotWaitForBlockedForceStop(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, abandoned)
+	require.NotNil(t, abandoned)
 	require.True(t, retire)
 	require.Less(t, time.Since(start), 100*time.Millisecond)
 }

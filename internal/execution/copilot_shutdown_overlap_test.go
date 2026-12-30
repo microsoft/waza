@@ -208,6 +208,10 @@ func TestShutdownUsageDoesNotReenterAbandonedDisconnect(t *testing.T) {
 					default:
 					}
 				}
+				if tc.ephemeral && tc.abandon {
+					require.Zero(t, server.count("session.delete", id), "do not delete before the abandoned disconnect returns")
+					releaseOnce.Do(func() { close(releaseDetach) })
+				}
 				if !tc.early {
 					shutdownErr = engine.Shutdown(shutdownCtx)
 				}
@@ -236,12 +240,8 @@ func TestShutdownUsageDoesNotReenterAbandonedDisconnect(t *testing.T) {
 						require.Equal(t, 2.0, *engine.SessionUsage(id).AICredits)
 					}
 				}
-				if tc.ephemeral && tc.abandon {
-					require.Zero(t, server.count("session.delete", id), "abandoned ephemeral cleanup remains deferred")
-				} else {
-					require.Equal(t, 1, server.count("session.delete", id))
-				}
-				require.NoError(t, shutdownCtx.Err(), "shutdown must not wait for the unfinished disconnect")
+				require.Equal(t, 1, server.count("session.delete", id))
+				require.NoError(t, shutdownCtx.Err(), "shutdown must finish within its wait budget")
 			})
 		}
 	}

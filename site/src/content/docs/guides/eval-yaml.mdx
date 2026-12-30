@@ -666,7 +666,9 @@ SDK startup cancellation releases the waiting run and cleans up partial startup 
 
 Canceling one concurrent initialization waiter does not cache an engine-wide startup failure or prevent another waiter from authenticating successfully.
 
-After completed startup, the lifetime context stays alive through graceful SDK cleanup. Authentication failure cleans up an owned client immediately and retains cleanup errors; engine shutdown still performs final cleanup. Shared clients are stopped only by their top-level owner. Partial-startup cleanup remains once-only.
+After completed startup, the lifetime context stays alive through graceful SDK cleanup. Engine shutdown cancels in-flight diagnostic startup and authentication. Authentication failure cleans up an owned client immediately and retains cleanup errors; engine shutdown still performs final cleanup. Shared clients are stopped only by their top-level owner. Partial-startup cleanup remains once-only.
+
+When a new ephemeral session's send or disconnect outlives its cancellation grace on a shared client, shutdown retains its workspace until the SDK call returns and cleanup can run. Shutdown can return a timeout while cleanup is pending; failed deletion is reported.
 
 ## Command Mocks
 

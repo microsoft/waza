@@ -46,7 +46,7 @@ func sendAndWaitBounded(
 	session CopilotSession,
 	options copilot.MessageOptions,
 	forceStop func(),
-) (*copilot.SessionEvent, bool, bool, error) {
+) (*copilot.SessionEvent, func() error, bool, error) {
 	done := make(chan sendAndWaitResult, 1)
 	go func() {
 		event, err := session.SendAndWait(ctx, options)
@@ -55,7 +55,7 @@ func sendAndWaitBounded(
 
 	select {
 	case result := <-done:
-		return result.event, false, false, errors.Join(ctx.Err(), result.err)
+		return result.event, nil, false, errors.Join(ctx.Err(), result.err)
 	case <-ctx.Done():
 	}
 
@@ -63,7 +63,7 @@ func sendAndWaitBounded(
 	defer timer.Stop()
 	select {
 	case result := <-done:
-		return result.event, false, false, errors.Join(ctx.Err(), result.err)
+		return result.event, nil, false, errors.Join(ctx.Err(), result.err)
 	case <-timer.C:
 	}
 
@@ -77,16 +77,16 @@ func sendAndWaitBounded(
 	case result := <-done:
 		select {
 		case <-forceDone:
-			return result.event, false, false, errors.Join(ctx.Err(), result.err)
+			return result.event, nil, false, errors.Join(ctx.Err(), result.err)
 		case <-timer.C:
-			return result.event, false, true, errors.Join(ctx.Err(), result.err)
+			return result.event, nil, true, errors.Join(ctx.Err(), result.err)
 		}
 	case <-timer.C:
-		return nil, true, true, ctx.Err()
+		return nil, func() error { return (<-done).err }, true, ctx.Err()
 	}
 }
 
-func disconnectBounded(ctx context.Context, session CopilotSession, forceStop func()) (bool, bool, error) {
+func disconnectBounded(ctx context.Context, session CopilotSession, forceStop func()) (func() error, bool, error) {
 	done := make(chan error, 1)
 	go func() {
 		done <- session.Disconnect()
@@ -94,7 +94,7 @@ func disconnectBounded(ctx context.Context, session CopilotSession, forceStop fu
 
 	select {
 	case err := <-done:
-		return false, false, errors.Join(callerCancellation(ctx), err)
+		return nil, false, errors.Join(callerCancellation(ctx), err)
 	case <-ctx.Done():
 	}
 
@@ -102,7 +102,7 @@ func disconnectBounded(ctx context.Context, session CopilotSession, forceStop fu
 	defer timer.Stop()
 	select {
 	case err := <-done:
-		return false, false, errors.Join(callerCancellation(ctx), err)
+		return nil, false, errors.Join(callerCancellation(ctx), err)
 	case <-timer.C:
 	}
 
@@ -116,12 +116,12 @@ func disconnectBounded(ctx context.Context, session CopilotSession, forceStop fu
 	case err := <-done:
 		select {
 		case <-forceDone:
-			return false, false, errors.Join(callerCancellation(ctx), err)
+			return nil, false, errors.Join(callerCancellation(ctx), err)
 		case <-timer.C:
-			return false, true, errors.Join(callerCancellation(ctx), err)
+			return nil, true, errors.Join(callerCancellation(ctx), err)
 		}
 	case <-timer.C:
-		return true, true, callerCancellation(ctx)
+		return func() error { return <-done }, true, callerCancellation(ctx)
 	}
 }
 
@@ -148,18 +148,20 @@ type CopilotEngine struct {
 	startErr     error
 	authComplete atomic.Bool
 
-	workspacesMu      sync.Mutex
-	workspaces        []*ownedWorkspace
-	gitResources      []GitResource // git resources to clean up before workspace removal
-	stagingWorkspaces map[string]*ownedWorkspace
-	shuttingDown      bool
-	requestCancels    map[*actorRequestContext]context.CancelCauseFunc
-	requestsDrained   chan struct{}
-	keepWorkspace     bool // when true, skip workspace cleanup on shutdown
-	workspaceRoot     string
-	workspaceParents  workspaceParentPool
-	cloneGitResources func(context.Context, []models.GitResource, string) ([]GitResource, error)
-	checkWorkspace    func(context.Context, string, []string) error
+	workspacesMu       sync.Mutex
+	workspaces         []*ownedWorkspace
+	gitResources       []GitResource // git resources to clean up before workspace removal
+	stagingWorkspaces  map[string]*ownedWorkspace
+	shuttingDown       bool
+	requestCancels     map[*actorRequestContext]context.CancelCauseFunc
+	cleanupLeases      int
+	deferredCleanupErr error
+	requestsDrained    chan struct{}
+	keepWorkspace      bool // when true, skip workspace cleanup on shutdown
+	workspaceRoot      string
+	workspaceParents   workspaceParentPool
+	cloneGitResources  func(context.Context, []models.GitResource, string) ([]GitResource, error)
+	checkWorkspace     func(context.Context, string, []string) error
 
 	// Persistent sessions stay bound to the client generation that created
 	// them, even if later new sessions refresh to a replacement shared client.
@@ -895,7 +897,8 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			e.diagnostics.mu.Unlock()
 		}()
 	}
-	sessionAbandoned := false
+	var joinSend func() error
+	ownedEphemeral := req.EphemeralSession && req.SessionID == ""
 	var resp *ExecutionResponse
 	cleanupBaseCtx := ctx
 	sendCtx := ctx
@@ -920,7 +923,11 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				}
 			}
 		}()
-		if sessionAbandoned {
+		if joinSend != nil {
+			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, func() error {
+				_ = joinSend() // Execute already recorded the send failure.
+				return session.Disconnect()
+			})
 			turn.note(errors.New("abandoned unresponsive Copilot session after force stop"))
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
@@ -938,9 +945,10 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		}
 		e.unfinishedDisconnects[sessionID]++
 		e.sessionsMu.Unlock()
-		abandoned, retireClient, err := disconnectBounded(cleanupParent, session, func() {
+		joinDisconnect, retireClient, err := disconnectBounded(cleanupParent, session, func() {
 			e.forceStopClient(client)
 		})
+		abandoned := joinDisconnect != nil
 		if !abandoned {
 			e.sessionsMu.Lock()
 			e.unfinishedDisconnects[sessionID]--
@@ -977,9 +985,10 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}
 		if abandoned {
+			e.deferEphemeralCleanup(ownedEphemeral, client, sessionID, joinDisconnect)
 			return
 		}
-		if req.EphemeralSession && req.SessionID == "" {
+		if ownedEphemeral {
 			deleteCtx, cancelDelete := cleanupContext(cleanupParent, 30*time.Second)
 			defer cancelDelete()
 			if err := client.DeleteSession(deleteCtx, sessionID); err != nil {
@@ -1197,14 +1206,14 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	var retireClient bool
 	turnStart.dispatched.Store(true)
 	NotifyActorDispatch(ctx)
-	sendAndWaitEvent, sessionAbandoned, retireClient, err := sendAndWaitBounded(sendCtx, session, copilot.MessageOptions{
+	sendAndWaitEvent, joinSend, retireClient, err := sendAndWaitBounded(sendCtx, session, copilot.MessageOptions{
 		Prompt: req.Message,
 		Mode:   string(req.MessageMode),
 	}, func() {
 		e.forceStopClient(client)
 	})
 	var turnEventsDrainFailed bool
-	if err == nil && !sessionAbandoned && sendAndWaitEvent != nil &&
+	if err == nil && joinSend == nil && sendAndWaitEvent != nil &&
 		sendAndWaitEvent.Type() == copilot.SessionEventTypeAssistantMessage && sendAndWaitEvent.ID != "" {
 		eventsMu.Lock()
 		responseEventID = sendAndWaitEvent.ID
@@ -1320,7 +1329,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 
 	// Build response
-	e.captureUsage(sendCtx, sessionID, session, usageCollector, req.EphemeralSession && req.SessionID == "")
+	e.captureExecutionUsage(sendCtx, sessionID, session, usageCollector, ownedEphemeral, joinSend != nil)
 	if err == nil && sendCtx.Err() != nil && (!canceledForSkill.Load() || cleanupBaseCtx.Err() != nil) {
 		if errors.Is(sendCtx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("trial timed out during cleanup: %w", context.DeadlineExceeded)

@@ -1944,7 +1944,7 @@
     {
       "file": "internal/execution/copilot.go",
       "function": "(*CopilotEngine).execute",
-      "complexity": 139
+      "complexity": 138
     },
     {
       "file": "internal/execution/copilot.go",

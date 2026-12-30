@@ -225,6 +225,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1448](https://github.com/microsoft/waza/issues/1448)).
 
 ### Fixed
+- Engine shutdown now cancels diagnostic Copilot startup and authentication
+  without canceling the caller's context (#1402).
+- Engine shutdown keeps ephemeral shared-client workspaces until abandoned SDK
+  calls return and reports failed deferred session cleanup (#1402).
 - The release planner skips and reports a release or priority change for an issue
   whose text was withheld from its agent, even if the agent marks it verified (#1794).
 - `waza preflight` shows `Executor: unavailable` instead of a blank executor
