@@ -330,9 +330,8 @@ func TestReleaseQualificationSeparatesCandidateAndTagPublication(t *testing.T) {
 	guard := findStep(sourceJob.Steps, "Resolve candidate identity")
 	for _, required := range []string{
 		`if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then`,
-		`test "$EVENT_REF" = "refs/heads/main"`,
 		`test "$CANDIDATE_SHA" = "$EVENT_SHA"`,
-		`test "$(git rev-parse origin/main)" = "$EVENT_SHA"`,
+		`rule="$(bash .github/scripts/release_candidate_check.sh "$CANDIDATE_SHA" refs/remotes/origin/main)"`,
 		`test "$EVENT_NAME" = "push"`,
 		`test "$RELEASE_STAGE" = released`,
 		`test "$SOURCE_SHA" = "$EVENT_SHA"`,
@@ -494,6 +493,7 @@ func TestReleaseQualificationCandidateVersionUsesExactSource(t *testing.T) {
 	if step == nil {
 		t.Fatal("missing candidate identity guard")
 	}
+	candidateCheck := readReleaseScript(t, "release_candidate_check.sh")
 	for _, test := range []struct {
 		name    string
 		version string
@@ -525,23 +525,22 @@ func TestReleaseQualificationCandidateVersionUsesExactSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			check, err := os.ReadFile("release_version_check.sh")
-			if err != nil {
-				t.Fatal(err)
-			}
+			check := readReleaseScript(t, "release_version_check.sh")
 			checkPath := filepath.Join(dir, ".github", "scripts", "release_version_check.sh")
 			if err := os.MkdirAll(filepath.Dir(checkPath), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			writeReleaseFile(t, checkPath, check)
+			writeReleaseFile(t, filepath.Join(dir, ".github", "scripts", "release_candidate_check.sh"), candidateCheck)
 			envPath := filepath.Join(dir, "bash-env")
 			outputPath := filepath.Join(dir, "github-output")
 			if err := os.WriteFile(envPath, []byte(`git() {
   case "$*" in
     "rev-parse HEAD"|"rev-parse refs/tags/v0.42.1^{commit}") printf '%s\n' "$EVENT_SHA" ;;
-    "fetch --no-tags origin refs/heads/main") return 0 ;;
-    "rev-parse origin/main")
-      if [[ "$FAKE_MODE" == stale ]]; then printf 'stale\n'; else printf '%s\n' "$EVENT_SHA"; fi ;;
+    "fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main") return 0 ;;
+    "rev-parse --verify --quiet refs/remotes/origin/main^{commit}")
+      if [[ "$FAKE_MODE" == stale ]]; then printf '%040d\n' 0; else printf '%s\n' "$EVENT_SHA"; fi ;;
+    "rev-list --first-parent 0000000000000000000000000000000000000000") printf '%040d\n' 0 ;;
     "show $EVENT_SHA:version.txt")
       [[ "$FAKE_MODE" != missing ]] || return 1
       printf '%s\n' "$FAKE_VERSION" ;;
@@ -586,10 +585,8 @@ func TestReleaseQualificationCandidateVersionUsesExactSource(t *testing.T) {
 }
 
 func TestReleaseVersionAdmissionParity(t *testing.T) {
-	check, err := os.ReadFile("release_version_check.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
+	check := readReleaseScript(t, "release_version_check.sh")
+	candidateCheck := readReleaseScript(t, "release_candidate_check.sh")
 	load := func(file, job, name string) runnerReferenceStep {
 		t.Helper()
 		source, err := os.ReadFile(filepath.Join("..", "workflows", file))
@@ -605,9 +602,12 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			t.Fatalf("missing %s in %s", name, file)
 		}
 		if file == "release.yml" {
-			actual := workflow.Jobs[job].Steps
-			if len(actual) != 2 || actual[0].Name != "Check out version admission" || actual[1].Name != "Determine Version" {
-				t.Fatal("version admission checkout must precede the shared validator")
+			var names []string
+			for _, actual := range workflow.Jobs[job].Steps {
+				names = append(names, actual.Name)
+			}
+			if strings.Join(names, "|") != "Check out version admission|Require candidate qualification|Determine Version" {
+				t.Fatal("version admission checkout and tag admission must precede the shared validator")
 			}
 		}
 		return *step
@@ -632,7 +632,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			outputPath := filepath.Join(dir, "github-output")
 			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", steps[2].Run)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "GITHUB_REF_NAME="+ref, "GITHUB_OUTPUT="+outputPath)
+			cmd.Env = append(os.Environ(), "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME="+ref, "GITHUB_OUTPUT="+outputPath)
 			output, err := cmd.CombinedOutput()
 			if err == nil || !strings.Contains(string(output), "::error::Release ref must start with v") {
 				t.Fatalf("unexpected ref %q must fail with an actionable diagnostic: %v, output %s", ref, err, output)
@@ -701,6 +701,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeReleaseFile(t, checkPath, []byte(validator))
+		writeReleaseFile(t, filepath.Join(dir, ".github", "scripts", "release_candidate_check.sh"), candidateCheck)
 		writeReleaseFile(t, filepath.Join(dir, "version.txt"), []byte(version+"\n"))
 		publicationGit(t, dir, "init", "-q", "-b", "main")
 		publicationGit(t, dir, "config", "core.autocrlf", "false")
@@ -730,7 +731,7 @@ func TestReleaseVersionAdmissionParity(t *testing.T) {
 		cmd.Env = append(os.Environ(),
 			"GITHUB_OUTPUT="+outputPath, "GITHUB_REF_NAME="+tag,
 			"EVENT_NAME="+event, "EVENT_REF="+ref, "REF="+ref, "EVENT_SHA="+sha,
-			"CANDIDATE_SHA="+sha, "SOURCE_SHA="+sha, "GITHUB_SHA="+sha, "RELEASE_STAGE="+stage,
+			"CANDIDATE_SHA="+sha, "SOURCE_SHA="+sha, "GITHUB_SHA="+sha, "GITHUB_EVENT_NAME="+event, "RELEASE_STAGE="+stage,
 			"VERSION_INPUT="+version, "REPOSITORY=microsoft/waza", "GITHUB_RUN_ID=123",
 			"QUALIFICATION_RUN_ATTEMPT=1", "QUALIFICATION_ARTIFACT_NAME=release-qualification-evidence-"+sha+"-123-1",
 		)

@@ -5,6 +5,24 @@ validation contract is `.github/workflows/release-validation.yml`; the reusable
 qualification contract is `.github/workflows/release-qualification.yml`.
 Every publisher must use the exact source SHA that completed qualification.
 
+## Issue completion and milestone closeout
+
+Use `Fixes #N` in the PR that fully fixes an issue. Use `Refs #N` for partial
+stack layers, umbrella issues, and release trackers; only the last layer that
+completes an issue closes it. A completed issue stays in its milestone and
+counts as done before publication. Closed means fixed, not shipped. The
+planner and tag gate review the remaining open milestone work. When the last
+scoped issue closes as completed, the planner keeps its completion record
+separate from open scope, so it does not approve a later reopening. Close
+the milestone after publication, not when its individual fixes merge.
+
+For historical fixes, verify that the PR fully addresses the issue and that
+its merge commit is on `main`. Before manually closing an unpublished
+milestone issue, verify that GitHub links the merged PR as a closing reference
+and that no closing PR remains open. Link the verified fix in the closing
+comment. The [release scope guard](CI-CD-GUIDE.md#approval-based-releases)
+reopens completed closures without verified evidence before publication.
+
 ## Merged-PR feedback reflection
 
 `.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
@@ -155,7 +173,7 @@ execution, or repeat the retained twelve-product/six-package acceptance.
 
 Before creating a version tag, dispatch **Release Qualification** from the
 reviewed `main` commit and provide that exact full commit SHA. The workflow
-rechecks that the selected commit is still the current `main` head, runs the
+admits the candidate with `.github/scripts/release_candidate_check.sh`, runs the
 release validation, builds the release binaries and runner image, generates and
 verifies the image inventory, creates GitHub artifact attestations, verifies
 them offline, and uploads the evidence and workflow-linked assurance package
@@ -163,12 +181,65 @@ only to that workflow run. This candidate path has read-only repository
 permissions plus attestation permissions; it creates no version tag, GitHub
 Release assets, or public registry image.
 
+The candidate must be the dispatched commit and one of the following:
+
+- `main`'s head (`rule=main-head`);
+- the release-metadata commit after `main` has moved on (`rule=metadata-commit`):
+  a commit on `main`'s first-parent history that is the newest first-parent
+  commit to change `version.txt`, while `main` still has the same `version.txt`.
+
+An unrelated merge that lands after the release metadata therefore does not
+require a new candidate, but newer release metadata does. Qualification
+validates the dispatched ref's commit, so once `main` has moved on, pin the
+metadata commit on a candidate branch and dispatch from it:
+
+```bash
+# While the metadata commit is main's head:
+gh workflow run release-qualification.yml --repo microsoft/waza --ref main -f candidate_sha=<sha>
+# After main has moved on:
+git push origin <sha>:refs/heads/release-candidate/vX.Y.Z
+gh workflow run release-qualification.yml --repo microsoft/waza \
+  --ref release-candidate/vX.Y.Z -f candidate_sha=<sha>
+```
+
+No workflow runs on a push to `release-candidate/*`. Delete the branch once the
+release is tagged.
+
 Qualification's `extension-dry-run` job also runs `.github/scripts/extension_prepare.sh`,
 the entry point `release.yml` uses, on the exact source without publishing. It
 checks committed `version.txt` and `extension.yaml`, writes the bounded notes,
 installs and checks the pinned Extensions Kit, and builds and packs the
 extension, so a notes, metadata or Kit failure fails before any tag exists.
 For a tag, the same job fails `release.yml` before the CLI release.
+
+A candidate run also records a readiness receipt. Its `readiness` job reads the
+release tracker, which is the single open `Release vX.Y.Z` issue labeled
+`agent:tracking`, using `.github/scripts/release_readiness.sh`, and uploads
+`release-readiness-<sha>-<run>-<attempt>` to the run. The receipt records the
+tracker's number, its `waza-release-scope` list, its `waza-release-verified`
+entries, whether it carries `release:ready`, and the ID of its newest
+`release:ready` label event, or null when that event removed the label:
+
+```json
+{"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza",
+ "source_sha":"<sha>","version":"X.Y.Z",
+ "tracker":{"number":1500,"scope":[1447,1448],"verified":["1447@2026-12-23T15:20:49Z"],
+            "ready":true,"ready_event_id":123456789}}
+```
+
+No tracker, more than one, or a missing or repeated marker is recorded as
+`"tracker": null`, never as readiness. An API error, an empty or non-array
+response, or a tracker number or approval event ID that is not a positive
+integer, fails the job and the candidate run. The receipt records the tracker
+as it stands when the job runs, so approve the release scope (`release:ready`)
+before dispatching qualification. The release planner removes `release:ready`
+before it changes a ready tracker's markers and adds it back only after them.
+After writing new markers it also removes a `release:ready` that another actor
+added while they changed, so when the run succeeds the approval event follows
+the new markers. A failed first removal leaves the approved markers unchanged.
+If a later step fails, the planner has not approved the new markers, but a grant
+another actor made during the run can remain; re-approve the tracker before
+qualifying.
 
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
@@ -254,12 +325,14 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit first. Release
+successful candidate qualification and approved release tracker for the exact
+commit first; [tag admission](#tag-admission) refuses a tag without them. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
-repairs the tagged metadata. Create the tag on the reviewed commit, not a moving default:
+repairs the tagged metadata. Create the tag on the qualified commit by its full
+SHA, not on local `HEAD`, which may be a newer `main` commit:
 
 ```bash
-git tag vX.Y.Z
+git tag vX.Y.Z <sha>
 git push origin vX.Y.Z
 ```
 
@@ -273,6 +346,89 @@ already resolves to the exact digest from qualification; it then skips the
 image copy and repeats provenance/inventory attestation and verification.
 Different or unprovable registry state fails closed.
 
+### Tag admission
+
+On a tag push, `setup-version` runs `.github/scripts/release_tag_admission.sh`
+before any validation. It refuses the tag unless all of the following hold:
+
+- the tag commit is still a release candidate on the fetched `main`, by the
+  same `release_candidate_check.sh` rule as
+  [candidate qualification](#candidate-qualification-without-publication), so
+  newer release metadata on `main` supersedes an older qualified commit;
+- its `version.txt` is the tag's version;
+- a `workflow_dispatch` run of `.github/workflows/release-qualification.yml` for
+  exactly that commit concluded `success`.
+
+It logs the newest such run. An Actions API error, or a run record it cannot
+read or order, fails closed. Without
+such a run, the refusal prints the dispatch command: qualify the commit as
+described in [candidate qualification](#candidate-qualification-without-publication),
+then re-run the failed jobs of that **Release** run. Do not move or re-push the
+tag. Qualification cannot fix the other refusals: a commit that is not, or is no
+longer, the release candidate, or whose `version.txt` differs from the tag, is
+never admitted under that tag; release the current candidate instead.
+
+Admission runs in the tagged commit's own `release.yml`, so it guards only tags
+on commits that contain it, which includes every release-metadata commit after
+it landed; a tag on an older commit would run that commit's workflow without
+admission. The **Release tag protection** repository ruleset therefore lets
+only repository admins and maintainers create, update or delete `refs/tags/v*`
+([#1704](https://github.com/microsoft/waza/issues/1704)). Tag only the
+qualified candidate.
+
+A stable tag also needs release readiness (lesson L56); a prerelease tag needs
+qualification only. Admission reads the release tracker again with
+`release_readiness.sh` and downloads that run's newest unexpired readiness
+receipt for the commit, up to the qualifying attempt; receipts last 90 days. It
+admits the tag only when the tracker carries `release:ready` and equals the
+receipt's tracker: the same number, scope, verified entries and approval event.
+Otherwise it refuses:
+
+- no single open `Release vX.Y.Z` tracker with scope and verification markers;
+- no `vX.Y.Z` milestone, or an open issue in it that the planner would scope
+  (not a pull request, `agent:tracking` or `type:roadmap`) is outside the
+  tracker's scope, such as one added after the last planner pass; run the
+  release planner, approve the tracker and qualify again;
+- the tracker is not approved with `release:ready`;
+- the run has no readiness receipt for the commit, or the receipt records
+  another repository, commit or version;
+- the tracker changed after the receipt recorded it.
+
+Expanding the scope after qualification is refused whether or not the tracker
+is re-approved: the planner removes `release:ready`, and re-approval records a
+scope, verified entries and approval event that differ from the receipt. To
+recover, approve the tracker, then dispatch a new candidate run or re-run the
+qualification run, whose newest attempt records a fresh receipt, and re-run the
+failed jobs of the **Release** run. A failed tracker, milestone, artifact or
+receipt lookup, or a receipt that is not one JSON object with a tracker, fails
+closed (exit 2).
+
+Instead of requalifying, an admin or maintainer can admit the commit with an
+override comment on the tracker. The marker, for the tag commit and the
+tracker's current scope in sorted order, goes on a line of its own, and the
+reason goes on another line:
+
+```html
+<!-- waza-release-override:v1 sha=<40-hex commit> scope=1447,1448 -->
+```
+
+Only an unedited comment by a user whose repository role is `admin` or
+`maintain` counts, whatever author association GitHub reports. Anyone with
+write access can edit another user's comment, so an edited override needs a
+new comment. The newest such comment admits the tag, and the `setup-version`
+job summary records its author, link and reason. A marker for another commit
+or scope, without a reason outside HTML comments, indented four or more
+spaces, inside fenced code or a `>` quote, sharing a line with other text, or
+from a bot is ignored, so a later scope change needs a new override.
+Minimizing the comment withdraws it. A failed comment, minimized or edited
+state, or role lookup, or a role response without a role name, fails closed,
+as does an override comment record without a positive integer ID or with
+whitespace in its node ID, login or link. Each author's role is read once,
+before any comment state, so a marked comment whose author's role cannot be
+read blocks admission even when minimized; delete it instead. With no tracker
+there is nothing to override, and an override does not bypass the milestone
+check.
+
 ## What the Workflow Does
 
 1. **qualification** — Calls the reusable release qualification workflow for the tag's
@@ -285,8 +441,11 @@ Different or unprovable registry state fails closed.
   Sigstore trusted root, and verifies the binaries, manifest, archive and SBOM
   offline. Missing, failed, cancelled,
    skipped, stale-SHA, or incomplete evidence fails qualification.
-2. **setup-version** — Extracts the version from the pushed tag (strips `v`) and validates semver format.
+2. **setup-version** — On a tag push, first requires [tag admission](#tag-admission).
+   Extracts the version from the pushed tag (strips `v`) and validates semver format.
    It also outputs `source_sha`, the commit that release-extension checks out and publishes.
+   An [extension recovery dispatch](#extension-recovery-dispatch) gets all three values from
+   `extension_recovery_admission.sh` instead.
 3. **runner-reference** — After qualification succeeds, downloads the exact OCI
    image archive and inventory from that run, verifies the source-bound digest
    attestations offline, and copies that archive to GHCR with digest preservation.
@@ -297,8 +456,8 @@ Different or unprovable registry state fails closed.
    Release** (`Waza vX.Y.Z`) with the binaries, assurance package and a
    qualification evidence archive that includes the runner image, inventory,
    signatures, trusted root and verification reports.
-5. **release-extension** — After qualification and runner-image publication succeed, checks
-   out `source_sha` and copies the workflow commit's `.github/scripts` into the
+5. **release-extension** — After qualification and runner-image publication succeed (an
+   [extension recovery dispatch](#extension-recovery-dispatch) runs it without them), checks out `source_sha` and copies the workflow commit's `.github/scripts` into the
    runner's temporary directory with `git archive`. Publication runs those copies
    (`RELEASE_LOGIC`), so it never changes the source checkout; on a tag push the
    workflow commit and the source are the same commit. The job runs
@@ -609,7 +768,8 @@ A failure after the extension tag is created but before `azd x release` creates
 the extension release is resumable: rerun the failed `Release Extension` job,
 and it reuses the tag at the same commit. A rerun uses the workflow file at the
 tag, so this applies only to tags whose `release.yml` includes
-`extension_tag.sh`. An existing extension release, failed package publication,
+`extension_tag.sh`; otherwise use the
+[extension recovery dispatch](#extension-recovery-dispatch). An existing extension release, failed package publication,
 failed registry update, or failed provenance upload remains explicit partial
 state requiring inspection; rerunning cannot overwrite the reserved tag or
 existing provenance. Ref creation
@@ -631,6 +791,49 @@ sync commit, and the Copilot commit trailer. The publisher uploads a required
 `registry-sync-RUN_ID-PRODUCER_ATTEMPT` handoff artifact after exclusive branch
 admission. It contains `request.json`, `pr-body.md`, and operator instructions;
 it contains no credentials.
+
+### Extension recovery dispatch
+
+When a CLI release is published but its azd extension publication failed, recover the
+extension without a new tag by dispatching **Release** from `main`:
+
+```bash
+gh workflow run release.yml --repo microsoft/waza --ref main -f recover_extension_tag=vX.Y.Z
+```
+
+`setup-version` runs `.github/scripts/extension_recovery_admission.sh`, which refuses
+unless all of the following hold:
+
+- the dispatch ref is `main`;
+- `release_published.sh` confirms that the stable CLI release `vX.Y.Z` is published with every required asset;
+- `vX.Y.Z` is the newest published stable `vX.Y.Z` release (GitHub's *Latest* release is
+  usually the paired extension release), so an older release's registry entry and
+  guidance cannot replace a newer one's;
+- the tag resolves to a commit, through a lightweight or an annotated tag;
+- every CLI binary's `.source-sha.txt` release asset records that commit, and the
+  release has no other `waza-*.source-sha.txt` asset;
+- no `push` run of `release.yml` for that commit is queued or in progress.
+
+A failed lookup or download is not a refusal: admission exits 2, not 1, and the
+run fails without deciding whether the release qualifies.
+
+The run skips qualification, the runner image, the CLI release and native package
+smoke. `Release Extension` and `registry-sync` then publish the tag's commit with the
+release scripts from `main`. Limits:
+
+- No new qualification or native smoke runs. Instead of installing a qualification
+  dashboard artifact, the tag's `build.sh` rebuilds the dashboard with Node 22 and
+  requires the tracked `web/dist/index.html` and a clean source tree.
+- The tag's source must include the build helpers the job runs (`build.sh`,
+  `go_mod_download.sh`, `release_source_check.sh` and the dashboard check), and its
+  `version.txt` and `extension.yaml` must match the version.
+- An existing extension release still stops the job before `azd x release`;
+  recovery does not resume after that point.
+- The `release-extension-<version>` concurrency group serializes publication of
+  one version, and a newer pending run replaces an older pending one. The tag's
+  original `Release` run is not part of that group, so do not re-run it, or any of
+  its jobs, after dispatching recovery: a re-run that starts after admission is not
+  serialized with the recovery run.
 
 ### Policy-restricted registry-sync handoff
 

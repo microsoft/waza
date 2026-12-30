@@ -29,6 +29,15 @@ func OverrideErrorTaxonomy12ForTesting(on bool) (restore func()) {
 	return func() { errorTaxonomy12On = prev }
 }
 
+// OverrideErrorTaxonomy13ForTesting enables or disables schema 1.5 (taxonomy
+// 1.3) classification for tests. It is not reachable from any CLI flag,
+// environment variable, or configuration file.
+func OverrideErrorTaxonomy13ForTesting(on bool) (restore func()) {
+	prev := errorTaxonomy13On
+	errorTaxonomy13On = on
+	return func() { errorTaxonomy13On = prev }
+}
+
 // OverrideActivationForTesting replaces the build-time activation decisions so
 // tests can drive a local fake collector. It is not reachable from any CLI
 // flag, environment variable, or configuration file. The returned function

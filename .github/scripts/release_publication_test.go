@@ -43,16 +43,12 @@ func validateExtensionPrepare(job releaseJob, steps map[string]releaseStep) erro
 }
 
 func TestCLIReleaseHasOnePublisher(t *testing.T) {
-	var trigger struct {
-		On map[string]map[string][]string `yaml:"on"`
-	}
-	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &trigger); err != nil {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "release.yml"), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(trigger.On, map[string]map[string][]string{
-		"push": {"tags": {"v*.*.*"}},
-	}) {
-		t.Fatalf("Release must run only on version tag pushes, got %v", trigger.On)
+	if !releaseTriggersAdmitted(workflow.On) {
+		t.Fatal("Release must run only on version tag pushes and the extension recovery dispatch")
 	}
 
 	workflows := filepath.Join("..", "workflows")

@@ -105,6 +105,8 @@ type ExecutionRequest struct {
 
 	SourceDir  string   // used when looking for workspace items via relative path, like skills.
 	SkillPaths []string // Directories to search for skills
+	// EvalDir is searched last for the target definition; it is not an SDK skill directory.
+	EvalDir string `json:"EvalDir,omitempty"`
 	// AgentPaths lists directories containing custom agent profiles exposed
 	// through Copilot SDK Agents.Directories. It remains nil for omission and
 	// uses a non-nil empty slice on resume to clear retained agent roots.
@@ -163,6 +165,10 @@ type ExecutionRequest struct {
 	// OnUserInputRequest unregistered. Callers share one script across the
 	// initial and resumed turns of a run so order is preserved.
 	UserInput *UserInputScript `json:"-"`
+
+	// Causes, when set, is the turn's cause ledger. The caller registers the
+	// preemptions it owns, such as the trial deadline. Nil uses a fresh ledger.
+	Causes *TurnLedger `json:"-"`
 }
 
 // ResourceFile represents a file resource

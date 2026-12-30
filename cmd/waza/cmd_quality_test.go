@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -122,6 +124,29 @@ func TestQualityCommand_JSONOutput(t *testing.T) {
 	require.Contains(t, output, `"clarity"`)
 }
 
+// A rubric validation issue is a warning: the command prints the partial
+// report and succeeds, so taxonomy 1.3's quality_judge_response_invalid
+// boundary excludes it.
+func TestQualityCommand_RubricValidationIssueWarnsAndSucceeds(t *testing.T) {
+	skillDir := writeQualitySkill(t)
+
+	orig := newQualityEngine
+	newQualityEngine = func(string) execution.AgentEngine {
+		return &qualityTestEngine{output: strings.Replace(qualityValidJSON, `"overall_score": 3.8`, `"overall_score": 9`, 1)}
+	}
+	t.Cleanup(func() { newQualityEngine = orig })
+
+	cmd := newQualityCommand()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{skillDir})
+
+	require.NoError(t, cmd.Execute())
+	require.Contains(t, errOut.String(), "Warning: judge response validation: overall_score must be between 1.0 and 5.0")
+	require.Contains(t, out.String(), "clarity")
+}
+
 func TestQualityCommand_InvalidFormat(t *testing.T) {
 	skillDir := writeQualitySkill(t)
 
@@ -145,7 +170,7 @@ func TestQualityCommand_AuthError(t *testing.T) {
 	orig := newQualityEngine
 	newQualityEngine = func(string) execution.AgentEngine {
 		return &qualityTestEngine{
-			initErr: fmt.Errorf("failed to get copilot authentication status"),
+			initErr: &execution.CopilotFailure{Code: execution.CodeAuth, Err: fmt.Errorf(`copilot is not authenticated. Use any installed instance of copilot CLI and run "copilot login" before using this command`)},
 		}
 	}
 	t.Cleanup(func() { newQualityEngine = orig })
@@ -157,8 +182,8 @@ func TestQualityCommand_AuthError(t *testing.T) {
 	cmd.SetArgs([]string{skillDir})
 
 	err := cmd.Execute()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "copilot login")
+	require.EqualError(t, err, `not authenticated — run "copilot login" first`)
+	require.Equal(t, usagetelemetry.ErrorQualityJudgeAuthFailed, commandErrorCode("quality", err, true))
 }
 
 func TestQualityCommand_EngineError(t *testing.T) {

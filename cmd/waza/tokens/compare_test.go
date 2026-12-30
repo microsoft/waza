@@ -2,8 +2,10 @@ package tokens
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -836,4 +838,24 @@ func TestCompare_Threshold(t *testing.T) {
 		require.Contains(t, err.Error(), "exceeded")
 		require.Contains(t, err.Error(), "over absolute token limit")
 	})
+}
+
+type shortWriter struct{ err error }
+
+func (w shortWriter) Write(p []byte) (int, error) { return len(p) / 2, w.err }
+
+func TestCompareReportWriteFailuresAreCoded(t *testing.T) {
+	require.NoError(t, os.WriteFile(filepath.Join(initRepo(t), "README.md"), []byte("# V1"), 0o644))
+	for _, format := range []string{"json", "table"} {
+		for _, cause := range []error{errors.New("pipe closed"), nil} {
+			cmd := newCompareCmd()
+			cmd.SetOut(shortWriter{err: cause})
+			cmd.SetErr(new(bytes.Buffer))
+			cmd.SetArgs([]string{"--format", format})
+			err := cmd.Execute()
+			var output *tokensOutputError
+			require.ErrorAs(t, err, &output, format)
+			require.ErrorIs(t, err, cmp.Or(cause, io.ErrShortWrite))
+		}
+	}
 }

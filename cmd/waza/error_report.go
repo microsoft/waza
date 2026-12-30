@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/microsoft/waza/internal/orchestration"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/spf13/cobra"
 )
@@ -21,6 +22,7 @@ const (
 type failureContext struct {
 	code     usagetelemetry.ErrorCode
 	annotate bool
+	usage    *cliUsageError
 	// commandLine marks unknown commands, flags or arguments: the user's input.
 	commandLine bool
 }
@@ -57,9 +59,11 @@ func verdictFreeCode(code usagetelemetry.ErrorCode, err error, exit int) usagete
 	return code
 }
 
-// faultApplies excludes completed verdicts, cancellations and deadlines.
+// faultApplies excludes completed verdicts, cancellations and deadlines other
+// than a task's own timeout, which the turn ledger recorded as its only cause.
 func faultApplies(err error, exit int) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	_, taskTimeout := errors.AsType[*orchestration.TrialTimeoutError](err)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && !taskTimeout {
 		return false
 	}
 	return !isVerdict(err, exit)
@@ -77,14 +81,21 @@ func failureLine(fc failureContext) string {
 	if fc.commandLine && fc.code == usagetelemetry.NoErrorCode {
 		return "waza: command-line problem, not a waza bug. " + commandLineHint
 	}
-	return faultLine(fc.code)
+	return faultLineWithHint(fc.code, fc.usage)
 }
 
 // faultLine is the one line printed after the error message.
 func faultLine(code usagetelemetry.ErrorCode) string {
+	return faultLineWithHint(code, nil)
+}
+
+func faultLineWithHint(code usagetelemetry.ErrorCode, usage *cliUsageError) string {
 	spec, ok := usagetelemetry.LookupError(code)
 	if !ok {
 		return "waza: this error is not classified yet, so it counts as a possible waza bug. " + unclassifiedHint
+	}
+	if usage != nil {
+		spec.Hint = usage.hint(spec.Hint)
 	}
 	switch spec.Fault {
 	case usagetelemetry.FaultUser:
@@ -97,8 +108,12 @@ func faultLine(code usagetelemetry.ErrorCode) string {
 
 // writeFailure prints the message and, when it applies, the fault line.
 func writeFailure(diagnostics io.Writer, err error, message string, exit int, fc failureContext) {
+	applies := fc.annotate && faultApplies(err, exit)
+	if writeJSONFailure(diagnostics, message, exit, fc, applies) {
+		return
+	}
 	_, _ = fmt.Fprintln(diagnostics, message)
-	if fc.annotate && faultApplies(err, exit) {
+	if applies {
 		_, _ = fmt.Fprintln(diagnostics, failureLine(fc))
 	}
 }

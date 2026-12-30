@@ -45,6 +45,7 @@ func TestParseSkillMD_MissingName(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing required 'name'")
+	assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_NoFrontmatter(t *testing.T) {
@@ -56,6 +57,7 @@ func TestParseSkillMD_NoFrontmatter(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing YAML frontmatter delimiter")
+	assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_MissingClosingDelimiter(t *testing.T) {
@@ -67,6 +69,7 @@ func TestParseSkillMD_MissingClosingDelimiter(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "missing closing frontmatter delimiter")
+	assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_EmptyFile(t *testing.T) {
@@ -77,6 +80,7 @@ func TestParseSkillMD_EmptyFile(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "empty")
+	assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_OversizedFirstLineIsReadError(t *testing.T) {
@@ -87,11 +91,13 @@ func TestParseSkillMD_OversizedFirstLineIsReadError(t *testing.T) {
 	_, err := ParseSkillMD(path)
 	require.ErrorIs(t, err, bufio.ErrTooLong)
 	assert.NotContains(t, err.Error(), "empty")
+	assert.NotErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_FileNotFound(t *testing.T) {
 	_, err := ParseSkillMD("/nonexistent/SKILL.md")
-	assert.Error(t, err)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.NotErrorIs(t, err, ErrInvalidFrontmatter)
 }
 
 func TestParseSkillMD_PathTraversalInName(t *testing.T) {
@@ -114,6 +120,7 @@ func TestParseSkillMD_PathTraversalInName(t *testing.T) {
 			_, err := ParseSkillMD(path)
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), "invalid path characters")
+			assert.ErrorIs(t, err, ErrInvalidFrontmatter)
 		})
 	}
 }

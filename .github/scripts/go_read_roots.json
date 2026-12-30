@@ -11,6 +11,7 @@
   "cmd/waza/cmd_spec.go": {"walkers": "f49633b84558cae93f53bf8aedfea76b42a165852e84208536bd16b84ac346a8"},
   "cmd/waza/dev/links.go": {"walkers": "cf41b5d7e767cc7fcc4294cfbfe3a9386a733b5a5bdb88cffba7fa0e71a515a7"},
   "cmd/waza/mcp_attempt_runtime_test.go": {"walkers": "0ac1e29cb980cb30157d24874a872d4b23ce582508bed636c68abd877f4ccb81"},
+  "cmd/waza/project_config_test.go": {"walkers": "3473282500f6efaa2f1c9bc44471390e660ba4c03b95a7cc73df43450790f1e5"},
   "cmd/waza/retired_model_guard_test.go": {"walkers": "e1648cf0871a029c37093ddd33a366b5683bddf6a262b446174103ef6ae9a62e"},
   "cmd/waza/tokens/helpers.go": {"walkers": "ae33c2aa2937ac2cc2bdc7ac6ee1e390e3b342d320171d3b9a1f3d5ddeed56ae"},
   "internal/adversarial/packs.go": {"walkers": "ce6512f81e996644f091ed21b36f354749699eec5dc689fc12c9d0ebc8a2309d"},
@@ -71,5 +72,6 @@
   "internal/storage/local.go": {"walkers": "49e3567cd0e0e749b80dba0b430ae63d13f9f28c5e80c6e2908b59b3957e8934"},
   "internal/trigger/runner.go": {"walkers": "63d18c969f4548ca42f0618d7f49932b59dbe0cca016d12f86ff03367f6fd733"},
   "internal/webapi/release.go": {"walkers": "b6b62340c15407a8505dd22000843b19f300896ade59ea099a01f93ca5c239ef"},
-  "internal/workspace/workspace.go": {"walkers": "7fba1d1b9e09e98d1cf408b3bbc1b60d7ac034d3d8d4938cbed8c3d083bc1d65"}
+  "internal/workspace/workspace.go": {"walkers": "7fba1d1b9e09e98d1cf408b3bbc1b60d7ac034d3d8d4938cbed8c3d083bc1d65"},
+  "schemas/usage_error_taxonomy_13_sources_test.go": {"walkers": "ddcad8a09a24e6b142f78c70391399f0981e5435a7f62d584931ea18c11f70d7"}
 }
