@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -140,6 +141,43 @@ func TestDiagnosticInitializePersistsAndSanitizes(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDiagnosticInitializeCanceledByShutdown(t *testing.T) {
+	for _, stage := range []DiagnosticCode{CodeStart, CodeAuth} {
+		t.Run(string(stage), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				engine, client := diagnosticTestEngine(t, func(ExecutionDiagnostic) error { return nil })
+				engine.client = client // Test the diagnostic context, not startupClient's separate cancellation.
+				entered := make(chan struct{})
+				wait := func(ctx context.Context) error {
+					close(entered)
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				if stage == CodeStart {
+					client.EXPECT().Start(gomock.Any()).DoAndReturn(wait)
+				} else {
+					client.EXPECT().Start(gomock.Any()).Return(nil)
+					client.EXPECT().GetAuthStatus(gomock.Any()).DoAndReturn(func(ctx context.Context) (*copilot.GetAuthStatusResponse, error) {
+						return nil, wait(ctx)
+					})
+				}
+				client.EXPECT().Stop().Return(nil)
+				caller, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				initialized := make(chan error, 1)
+				go func() { initialized <- engine.Initialize(caller) }()
+				<-entered
+
+				shutdown, stopWaiting := context.WithTimeout(t.Context(), time.Second)
+				defer stopWaiting()
+				require.NoError(t, engine.Shutdown(shutdown))
+				require.NoError(t, caller.Err(), "shutdown must not cancel the caller")
+				require.ErrorIs(t, <-initialized, context.Canceled)
+			})
+		})
 	}
 }
 
