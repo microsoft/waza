@@ -1,0 +1,53 @@
+---
+title: "Waza v0.43.0: repeated-trial comparisons and clearer CLI errors"
+description: Release notes for paired skill-impact results, recorded reliability, and CLI diagnostics.
+---
+
+import ZoomImage from '../../../components/ZoomImage.astro';
+
+**Feature release, December 30, 2026.** Waza can compare repeated trials with
+and without a skill, show how often a suite passes at least once or every
+time, and tell you what to fix when a command fails. See
+[Releases & downloads](../../reference/releases/) for verified download links.
+Release tracking is [#1197](https://github.com/microsoft/waza/issues/1197).
+
+## Compare the same tasks across repeated trials
+
+`waza run --baseline` pairs matching trials with and without the skill.
+`skill_impact_summary` summarizes the results across tasks, giving each task
+equal weight in overall means. Compare quality alongside observed tokens,
+duration and tool calls; missing measurements stay unavailable rather than
+counting as zero. The deltas are descriptive, not significance tests, and do
+not change verdicts or exit codes.
+See [the repeated baseline trials reference](../../reference/cli/#repeated-baseline-trials).
+
+The dashboard shows recorded pass@k (at least one of *k* trials passes) beside
+pass^k (all *k* pass). They answer different questions; older results without
+those observations are not backfilled. Trends also keeps pass-rate axes within
+0–100% and gives constant series readable spacing
+([#1489](https://github.com/microsoft/waza/pull/1489), @pcbeingused33).
+
+<ZoomImage src="/images/explore/trends.png" alt="Trends dashboard with pass rate, tokens, AI credits, and duration charts for example runs." />
+
+## Tell quality failures from broken runs
+
+`waza gate --require-complete` rejects operational errors, incomplete candidate
+execution and unavailable trial coverage. A completed failing trial is still
+quality evidence, not an operational failure. Use `waza check --strict` to
+fail CI when any checked skill violates the Agent Skills spec.
+
+For classified command failures, Waza identifies a setup problem, an external
+service, or a likely Waza bug and prints a fix hint. Set `WAZA_ERROR_FORMAT=json`
+to get a `cli-error-1.0` object on stderr. See
+[Troubleshooting errors](../../reference/errors/) for the codes and hints.
+The broader taxonomy is used for classification without enabling schema 1.5
+usage telemetry emission. Undelivered usage events can be replayed from a
+bounded private spool on a later eligible run; disable and reset remove it.
+
+## Source boundary
+
+This release covers changes after the v0.42.9 tag commit
+`1240a175e7caeefc20451eef396fbafc8f8172b6` through pre-metadata `main`
+`f9a97d781ef629abb186ba96f6e561a8847fc90f`, plus this release-metadata commit.
+See the [changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0430---2026-12-30)
+for the full list of changes and contributor credits.

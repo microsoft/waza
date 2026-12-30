@@ -289,6 +289,17 @@ test('published release article distinguishes package publication from unverifie
   }
 });
 
+test('releases index and sidebar link to v0.43.0 notes and its Trends capture', async ({ page }) => {
+  await page.goto('/waza/reference/releases/');
+  await page.locator('main').getByRole('link', { name: 'Waza v0.43.0: repeated-trial comparisons and clearer CLI errors', exact: true }).click();
+  await expect(page).toHaveURL(/\/waza\/releases\/v0-43-0\/$/);
+  const sidebar = page.locator('#starlight__sidebar').getByRole('link', { name: 'Waza v0.43.0', exact: true });
+  await expect(sidebar).toHaveAttribute('href', '/waza/releases/v0-43-0/');
+  const trends = page.getByRole('img', { name: /^Trends dashboard/ });
+  await expect(trends).toHaveAttribute('src', '/waza/images/explore/trends.png');
+  await expect.poll(() => trends.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
+
 test('published v0.42.9 is current and verified historical downloads remain available', async ({ page }) => {
   await page.goto('/waza/reference/releases/');
   const main = page.locator('main');

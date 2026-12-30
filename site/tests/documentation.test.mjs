@@ -848,14 +848,15 @@ test('concepts distinguish repeated trials from discarded retry outputs', () => 
 });
 
 test('release articles are linked from Releases and retain their existing screenshot assets', () => {
-  for (const slug of ['v0-42-9', 'v0-42-8', 'v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
+  for (const slug of ['v0-43-0', 'v0-42-9', 'v0-42-8', 'v0-42-7', 'v0-42-6', 'v0-42-5', 'v0-42-4', 'v0-42-0', 'v0-41-0', 'v0-40-1', 'v0-40-0', 'v0-39-0', 'dashboard-lab']) {
     const article = read(`site/src/content/docs/releases/${slug}.mdx`);
     if (slug !== 'v0-42-4') {
       assert.ok(read('site/astro.config.mjs').includes(`slug: 'releases/${slug}'`));
     }
     assert.ok(read('site/src/content/docs/reference/releases.mdx').includes(`](../../releases/${slug}/)`));
     const screenshots = [...article.matchAll(/<ZoomImage src="([^"]+)" alt="([^"]+)" \/>/g)];
-    assert.equal(screenshots.length, /^v0-(?:40|41|42)-/.test(slug) ? 0 : 3, slug);
+    const screenshotCount = slug === 'v0-43-0' ? 1 : /^v0-(?:40|41|42)-/.test(slug) ? 0 : 3;
+    assert.equal(screenshots.length, screenshotCount, slug);
     for (const [, source] of screenshots) {
       assert.match(source, /^\/images\/.+\.png$/);
       assert.ok(existsSync(resolve(root, `site/public${source}`)), `missing release screenshot: ${source}`);
@@ -866,6 +867,20 @@ test('release articles are linked from Releases and retain their existing screen
   assert.match(article, /^title: "Waza v0\.39\.0:/m);
   assert.match(article, /Synthetic demo screenshot, not production telemetry/);
   assert.match(article, /Fixture-backed native-profile view/);
+});
+
+test('v0.43.0 release notes and changelog identify the same source boundary', () => {
+  const changelog = read('CHANGELOG.md');
+  const sections = changelog.replace(/\r\n/g, '\n').split(/^## \[0\.43\.0\] - \d{4}-\d{2}-\d{2}$/m);
+  assert.equal(sections.length, 2);
+  const entry = sections[1].split('\n## [')[0];
+  const article = read('site/src/content/docs/releases/v0-43-0.mdx');
+  const boundary = entry.match(/after the v0\.42\.9 tag \(`([0-9a-f]{40})`\)\s+through `([0-9a-f]{40})`/);
+  assert.ok(boundary, 'CHANGELOG must record both ends of the pre-metadata range');
+  assert.notEqual(boundary[1], boundary[2]);
+  for (const sha of boundary.slice(1)) assert.ok(article.includes(`\`${sha}\``));
+  assert.match(changelog, /^\[0\.43\.0\]: https:\/\/github\.com\/microsoft\/waza\/compare\/v0\.42\.9\.\.\.v0\.43\.0$/m);
+  assert.match(article, /\[Releases & downloads\]\(\.\.\/\.\.\/reference\/releases\/\)/);
 });
 
 test('v0.42.6 release metadata preserves the published v0.42.5 download boundary', () => {
