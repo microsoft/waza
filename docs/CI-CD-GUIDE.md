@@ -993,7 +993,12 @@ dispatches and sweeps the repository daily. The planner runs one batch at a
 time and queues up to 100 pending runs without replacing an earlier dispatch.
 Focused batches can omit `releases` when there are no release summaries;
 assigning a version still requires its summary. Agent jobs read; separate
-threat-gated jobs validate proposals before writing.
+threat-gated jobs validate proposals before writing. A malformed batch writes
+nothing. A release or priority change marked `verified: false`, such as one for
+an issue whose text is withheld, must still be well formed, including its
+release summary. It is then skipped, along with a summary that would only have
+created a new release for it; the rest of the batch applies, and the run summary
+and plan tracker list the skipped change until its issue is reviewed again.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory

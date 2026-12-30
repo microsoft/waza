@@ -414,11 +414,13 @@ function normalizePlan(plan, focused) {
   } : item), ...kept] };
 }
 
+// Returns the well-formed proposals whose scope or priority change lacks verified evidence; planRelease drops only those changes.
 function validatePlan(plan, focused) {
   if (!Array.isArray(plan?.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
       !Array.isArray(plan.briefs) || plan.briefs.length > 15) throw new Error('Invalid or over-limit planning batch.');
   const unique = new Set();
+  const unverified = [];
   for (const item of plan.issues) {
     const problem = item && typeof item === 'object' ? issueProblem(item, unique) : 'not an object';
     if (problem) throw new Error(`Invalid issue proposal #${item?.number ?? '?'}: ${problem}.`);
@@ -428,7 +430,8 @@ function validatePlan(plan, focused) {
     if (item.readiness === 'ready') bodyText(item.acceptance, 1500);
     item.size?.layers?.forEach(layer => bodyText(layer.title, 60));
     if ((item.release !== null || item.priority !== null) && item.verified !== true) {
-      throw new Error(`Scope or priority change for #${item.number} lacks verified evidence.`);
+      if (item.verified !== false) throw new Error(`Invalid issue proposal #${item.number}: verified must be a boolean.`);
+      unverified.push(item);
     }
     unique.add(item.number);
   }
@@ -469,6 +472,7 @@ function validatePlan(plan, focused) {
   }
   if (typeof plan.snapshot !== 'string' || Number.isNaN(Date.parse(plan.snapshot))) throw new Error('Missing digest snapshot time.');
   bodyText(plan.summary, 5000);
+  return unverified;
 }
 
 function focusPlan(plan, proposal, focus) {
@@ -545,7 +549,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const plan = normalizePlan(proposal, focus !== null);
-  validatePlan(plan, focus !== null);
+  const unverified = validatePlan(plan, focus !== null);
   // Gating reconciliation may rewrite readiness later, so keep the submitted rejections for verification.
   const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready' && (focus === null || item.number === focus))
     .map(item => item.number));
@@ -557,6 +561,15 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const report = (kind, number, reason) => unapplied.push({ number, line: `- ${kind} #${number}: ${reason}.` });
   const reportReady = (number, reason) => report('Ready proposal', number, reason);
   const reportBrief = (number, reason) => report('Decision brief', number, reason);
+  // An unverified change is checked as submitted above, then not applied; out-of-focus entries are already listed as skipped.
+  const unverifiedReleases = new Set(unverified.map(item => item.release));
+  for (const item of unverified) {
+    const changes = [item.release !== null && `release ${item.release}`, item.priority !== null && `priority ${item.priority}`];
+    if (focus === null || item.number === focus) {
+      report('Scope or priority change', item.number, `${changes.filter(Boolean).join(' and ')} not applied without verified evidence`);
+    }
+    Object.assign(item, { release: null, priority: null });
+  }
   if (focus) {
     for (const item of plan.issues.filter(item => item.number !== focus && item.readiness === 'ready')) {
       reportReady(item.number, `outside focused issue #${focus}`);
@@ -611,6 +624,9 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const known = new Set(repoLabels.map(label => label.name));
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
   const releases = new Map(milestones.map(m => [m.title, m]));
+  // As with a discarded out-of-focus assignment, a dropped change must not seed a new release or steer gating intake.
+  plan.releases = plan.releases.filter(({ version }) => !unverifiedReleases.has(version) || releases.get(version)?.state === 'open' ||
+    plan.issues.some(item => item.release === version));
   const changedScope = new Set();
   const proposedRelease = new Map(plan.issues.filter(item => item.release !== null).map(item => [item.number, item.release]));
   const readinessFailed = new Set();
@@ -978,7 +994,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   }
   const refreshed = await inventory();
   const priorUnappliedLines = body => (trackerText(body).split(UNAPPLIED_SECTION)[1] ?? '').split('\n\n', 1)[0].split('\n');
-  const unappliedNumber = line => Number(/^- (?:Ready proposal|Decision brief) #(\d+): /.exec(line)?.[1]);
+  const unappliedNumber = line => Number(/^- (?:Ready proposal|Decision brief|Scope or priority change) #(\d+): /.exec(line)?.[1]);
   const trackerUnapplied = (body, includes) => {
     const current = unapplied.filter(({ number }) => includes(number));
     const carried = priorUnappliedLines(body).filter(line => {
