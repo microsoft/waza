@@ -549,21 +549,20 @@ function maintainerPermission(github) {
   const permissions = new Map();
   return async ({ id, login }) => {
     const key = `${id}:${login}`;
-    if (!permissions.has(key)) {
-      permissions.set(key, (async () => {
-        try {
-          const { data, status } = await github.rest.repos.getCollaboratorPermissionLevel({ ...REPO, username: login });
-          if (status < 200 || status >= 300) return `collaborator permission lookup failed (HTTP ${status})`;
-          if (typeof data?.permission !== 'string' || (['write', 'admin'].includes(data.permission) && data.user?.id !== id)) {
-            return 'collaborator permission response did not verify the actor';
-          }
-          return ['write', 'admin'].includes(data.permission) ? null : 'actor lacks repository write access';
-        } catch (error) {
-          return `collaborator permission lookup failed${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ''}`;
-        }
-      })());
+    if (permissions.has(key)) return permissions.get(key);
+    try {
+      const { data, status } = await github.rest.repos.getCollaboratorPermissionLevel({ ...REPO, username: login });
+      if (status < 200 || status >= 300) return `collaborator permission lookup failed (HTTP ${status})`;
+      const canWrite = ['write', 'admin'].includes(data?.permission);
+      if (typeof data?.permission !== 'string' || (canWrite && data.user?.id !== id)) {
+        return 'collaborator permission response did not verify the actor';
+      }
+      const problem = canWrite ? null : 'actor lacks repository write access';
+      permissions.set(key, problem);
+      return problem;
+    } catch (error) {
+      return `collaborator permission lookup failed${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ''}`;
     }
-    return permissions.get(key);
   };
 }
 
@@ -577,14 +576,15 @@ async function verifyWithheldMember(github, issue, milestone, checkPermission) {
   const issue_number = issue.number;
   const unverified = reason => {
     console.warn(`Withheld release member #${issue_number} was not verified: ${reason}.`);
-    return null;
+    return { reason };
   };
   try {
-    const events = await github.paginate(api.listEvents, { ...REPO, issue_number, per_page: 100 });
+    const events = () => github.paginate(api.listEvents, { ...REPO, issue_number, per_page: 100 });
     const milestoneEvent = event => ['milestoned', 'demilestoned'].includes(event.event);
     const labelEvent = event => ['labeled', 'unlabeled'].includes(event.event);
-    const history = events.filter(event => milestoneEvent(event) || event.event === 'renamed' ||
-      (labelEvent(event) && [undefined, releaseLabel, 'agent:ready'].includes(event.label?.name)));
+    const relevant = event => milestoneEvent(event) || event.event === 'renamed' ||
+      (labelEvent(event) && [undefined, releaseLabel, 'agent:ready'].includes(event.label?.name));
+    const history = (await events()).filter(relevant);
     if (history.some(event => !positive(event.id) || !Number.isFinite(Date.parse(event.created_at)) ||
         (labelEvent(event) && !event.label?.name))) return unverified('invalid placement or edit history');
     history.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
@@ -610,11 +610,16 @@ async function verifyWithheldMember(github, issue, milestone, checkPermission) {
     const edited = repository?.issue?.lastEditedAt;
     if ((edited !== null && !(typeof edited === 'string' && Date.parse(edited) < approvalTime)) ||
         (renamed && Date.parse(renamed.created_at) >= approvalTime)) return unverified('content changed after or during approval, or its edit time is unavailable');
+    // Event IDs detect same-second changes that the issue timestamp alone cannot distinguish.
+    const confirmed = (await events()).filter(relevant).map(event => event.id).sort();
+    if (confirmed.join() !== history.map(event => event.id).sort().join()) return unverified('issue history changed while collecting evidence');
     const { data: live } = await api.get({ ...REPO, issue_number });
     if (!live || !editable(live) || live.state !== 'open' || !placedAndReady(live) || typeof issue.title !== 'string' ||
         !(issue.body === null || typeof issue.body === 'string') || live.title !== issue.title || live.body !== issue.body ||
-        !Number.isFinite(Date.parse(live.updated_at))) return unverified('issue content or placement changed during verification');
-    return live;
+        !Number.isFinite(Date.parse(live.updated_at)) || live.updated_at !== issue.updated_at) {
+      return unverified('issue changed while collecting evidence');
+    }
+    return { live };
   } catch (error) {
     return unverified(`issue evidence lookup failed${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ''}`);
   }
@@ -655,6 +660,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     if (item.readiness !== 'keep') reportReady(item.number, `${item.readiness} not applied because the issue text is withheld`);
     Object.assign(item, { readiness: 'keep', verified: false });
     delete item.size;
+    delete item.author_response;
   }
   // Gating reconciliation may rewrite readiness later, so keep the submitted trusted rejections for verification.
   const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready' && (focus === null || item.number === focus))
@@ -1014,7 +1020,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       reportReady(item.number, 'stack size deferral remains in effect');
     }
     if (ready) next.push('agent:ready');
-    else if (!withheld.has(item.number) && (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites)) {
+    else if (!prerequisites || (!withheld.has(item.number) && (item.readiness !== 'keep' || changedScope.has(version)))) {
       readinessFailed.add(item.number);
       if (!started || item.size?.deferred || deferredGating.has(item.number)) next = next.filter(l => l !== 'agent:ready');
     }
@@ -1160,24 +1166,35 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
   }
   const summaries = [];
+  const verificationNote = lines => lines.length ? `\n\n### Withheld member verification\n${lines.join('\n')}` : '';
+  const verificationProblems = [];
   const checkPermission = maintainerPermission(github);
   for (const milestone of releases.values()) {
     const version = milestone.title;
     if (milestone.state !== 'open' || !VERSION.test(version)) continue;
     const release = plan.releases.find(item => item.version === version);
     const title = `Release ${version}`;
-    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
-        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title)) continue;
+    const unrelated = focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
+        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title);
     const old = trackerFor(refreshed, title);
-    if (!release && !old) continue;
+    if ((!release && !old) || (unrelated && !labels(old).includes('release:ready'))) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
     const manual = new Set();
+    const problems = [];
     for (const [index, issue] of members.entries()) {
       if (!withheld.has(issue.number) && trustedAuthor(issue)) continue;
-      const live = await verifyWithheldMember(github, issue, milestone, checkPermission);
+      const { live, reason } = await verifyWithheldMember(github, issue, milestone, checkPermission) ?? {};
+      if (reason) problems.push(`- #${issue.number}: ${reason}.`);
       if (!live) continue;
       members[index] = live;
       manual.add(issue.number);
+    }
+    verificationProblems.push(...problems);
+    if (unrelated) {
+      if (members.some(issue => (withheld.has(issue.number) || !trustedAuthor(issue)) && !manual.has(issue.number))) {
+        await api.removeLabel({ ...REPO, issue_number: old.number, name: 'release:ready' });
+      }
+      continue;
     }
     // An unselected member is not re-checked in the issue loop, so use its live labels.
     const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
@@ -1231,7 +1248,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     // A focused pass never replaces an existing tracker's summary; its releases entry only seeds a new tracker.
     const summary = release && !(focus && old) ? release.summary : trackerText(old.body).split('\n\n### Implementation')[0];
     const body = `${summary}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
-      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
+      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}${verificationNote(problems)}\n\n${scopeMarker}`;
     const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       hasWork && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,
@@ -1260,7 +1277,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       ['agent:tracking'], undefined);
   }
   const previews = briefPreviews.length ? `\n\n### Unposted brief previews (maintainer triage only)\n\n${briefPreviews.join('\n\n')}` : '';
-  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}${skippedSection}${unappliedSection(unapplied.map(({ line }) => line))}${previews}\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}${skippedSection}${unappliedSection(unapplied.map(({ line }) => line))}${verificationNote(verificationProblems)}${previews}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];

@@ -1038,9 +1038,10 @@ every pass. The current milestone, matching release label, and `agent:ready`
 must each have been applied by a human who currently has repository write
 access or higher. Readiness must follow both placement actions. A title or
 body edit at or after approval, including in the same second, invalidates it;
-comments and unrelated labels do not. After an edit or a placement change,
+comments and unrelated labels between checks do not. After an edit or a placement change,
 a maintainer must review the issue and reapply `agent:ready`. Missing or
 unreadable evidence leaves the member unverified without stopping the sweep.
+Focused runs also withdraw stale readiness from unrelated approved trackers.
 The usual release gates still apply: the first sweep records verification and
 scope, and a later sweep can grant `release:ready` once the scope is stable.
 

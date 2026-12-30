@@ -567,11 +567,12 @@ test('withheld release verification requires current human placement and permiss
     assert.equal(ready(), true, name);
 
     change(fixture);
-    await sweep(proposal);
+    const summary = await sweep(proposal);
     assert.equal(ready(), false, name);
     assert.equal(marker(), `43@${member.updated_at}`, name);
     assert.match(warnings.mock.calls.at(-1).arguments[0], reason, name);
-    assert(tracker().body.includes('- #42'), name);
+    assert.match(tracker().body, reason, name);
+    assert.match(summary, reason, name);
   }
 });
 
@@ -605,7 +606,7 @@ test('title and body edits withdraw withheld verification, even in the approval 
 });
 
 test('agent proposals cannot grant or revoke readiness on withheld members', async () => {
-  const { f, member, approvalEvents, events, sweep, ready, marker } = withheldRelease();
+  const { f, member, approvalEvents, events, history, sweep, ready, marker } = withheldRelease();
   member.labels = member.labels.filter(l => l.name !== 'agent:ready');
   const grant = await sweep({ issues: [{ ...keep(42), readiness: 'ready', dependencies: [],
     evidence: 'Claimed evidence.', acceptance: 'Claimed criteria.', size: { lines: 42 } }] });
@@ -620,6 +621,58 @@ test('agent proposals cannot grant or revoke readiness on withheld members', asy
   assert.equal(marker(), `42@${member.updated_at}`);
   assert.equal(ready(), true);
   assert(!f.writes.some(([verb, data]) => ['add', 'remove', 'comment'].includes(verb) && data.issue_number === 42));
+
+  member.labels.push({ name: 'needs-author-feedback' });
+  history.push({ issue: 42, id: 1, user: bot, body: '<!-- waza-author-feedback:v1 -->' },
+    { issue: 42, id: 2, user: outsider.user, body: 'Not a verified response.' });
+  await sweep({ issues: [{ ...keep(42), author_response: 2 }] });
+  assert(member.labels.some(l => l.name === 'needs-author-feedback'));
+  assert(!member.labels.some(l => l.name === 'agent:ready'), 'failed live prerequisites still clear readiness');
+  assert.equal(ready(), false);
+});
+
+test('withheld verification rejects issue changes during evidence collection', async () => {
+  const { f, approvalEvents, events, sweep, ready, marker } = withheldRelease();
+  events.push(...approvalEvents);
+  await sweep();
+  const listEvents = f.github.rest.issues.listEvents;
+  f.github.rest.issues.listEvents = async args => {
+    const evidence = await listEvents(args);
+    if (events.length === 3) events.push({ ...approvalEvents[2], id: 4, actor: { ...bot, type: 'Bot' } });
+    return evidence;
+  };
+  const result = await sweep();
+  assert.match(result, /issue history changed while collecting evidence/);
+  assert.equal(marker(), '');
+  assert.equal(ready(), false);
+});
+
+test('a failed permission read does not block another member approved by the same maintainer', async () => {
+  const { f, member, approvalEvents, events, sweep, ready, marker } = withheldRelease();
+  f.issues.push({ ...structuredClone(member), number: 43 });
+  events.push(...approvalEvents, ...manualPlacementEvents(43, member.milestone.title));
+  const lookup = f.github.rest.repos.getCollaboratorPermissionLevel;
+  let calls = 0;
+  f.github.rest.repos.getCollaboratorPermissionLevel = async args =>
+    ++calls === 1 ? { status: 503 } : lookup(args);
+  await sweep({ issues: [42, 43].map(number => ({ ...keep(number), verified: false })) });
+  assert.equal(marker(), `43@${member.updated_at}`);
+  assert.equal(ready(), false);
+});
+
+test('a focused pass withdraws stale withheld readiness on an unrelated tracker without rewriting it', async () => {
+  const { f, member, approvalEvents, events, lastEditedAt, sweep, tracker, ready } = withheldRelease();
+  f.issues.push(issue(43, readyTags));
+  events.push(...approvalEvents);
+  const proposal = { issues: [42, 43].map(keep) };
+  await sweep(proposal);
+  await sweep(proposal);
+  assert.equal(ready(), true);
+  const { body } = tracker();
+  lastEditedAt[42] = member.updated_at;
+  await sweep({ issues: [keep(43)], releases: [] }, context('workflow_dispatch', { inputs: { issue_number: '43' } }));
+  assert.equal(ready(), false);
+  assert.equal(tracker().body, body);
 });
 
 test('a skipped change seeds no tracker in an open milestone unless the release is otherwise in use', async () => {
