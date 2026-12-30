@@ -218,8 +218,8 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 		return s.initErr
 	}
 	var startErr error
+	caller := ctx
 	if e.provider.err == nil {
-		caller := ctx
 		var stop func()
 		ctx, stop = diagnosticInitializeContext(ctx, admitted)
 		defer stop()
@@ -237,9 +237,9 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	if s.initComplete.Load() {
 		return s.initErr
 	}
-	if e.provider.err == nil && ctx.Err() != nil {
-		op.report(StageInitialize, shutdownCode(admitted, ctx.Err(), CodeStart), "")
-		return errors.Join(ctx.Err(), op.err())
+	if err := initializeCanceled(caller, admitted, ctx); e.provider.err == nil && err != nil {
+		op.report(StageInitialize, shutdownCode(admitted, err, CodeStart), "")
+		return errors.Join(err, op.err())
 	}
 	switch {
 	case e.provider.err != nil:
@@ -249,9 +249,9 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	default:
 		if !e.provider.enabled() {
 			auth, err := e.client.GetAuthStatus(ctx)
-			if ctx.Err() != nil {
-				op.report(StageInitialize, shutdownCode(admitted, ctx.Err(), CodeAuth), "")
-				return errors.Join(ctx.Err(), op.err())
+			if canceled := initializeCanceled(caller, admitted, ctx); canceled != nil {
+				op.report(StageInitialize, shutdownCode(admitted, canceled, CodeAuth), "")
+				return errors.Join(canceled, op.err())
 			}
 			if err != nil || auth == nil || !auth.IsAuthenticated {
 				op.report(StageInitialize, CodeAuth, "")
@@ -268,19 +268,44 @@ func (e *CopilotEngine) initializeDiagnostic(ctx context.Context) error {
 	return s.initErr
 }
 
+// initializeCanceled checks the original contexts directly. The operation
+// context learns of shutdown asynchronously, and a custom caller (such as a
+// budget observer) can report Err before its Done propagates, so a startup or
+// authentication result observed first must not be cached as a failure.
+func initializeCanceled(caller, admitted, operation context.Context) error {
+	for _, ctx := range []context.Context{operation, caller, admitted} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // startDiagnosticClient lets shutdown cancel an owned client's startup. Shared
 // startup belongs to the shared registry: canceling its sole waiter would close
-// the client for every engine, so shutdown only stops this caller waiting.
+// the client for every engine, so shutdown only stops this caller waiting, and
+// the detached waiter then ignores later caller cancellation.
 func (e *CopilotEngine) startDiagnosticClient(caller, operation context.Context) error {
 	if e.ownsClient {
 		return e.client.Start(operation)
 	}
+	waiter, cancelWaiter := context.WithCancelCause(context.WithoutCancel(caller))
+	stopCallerLink := context.AfterFunc(caller, func() { cancelWaiter(context.Cause(caller)) })
 	started := make(chan error, 1)
-	go func() { started <- e.client.Start(caller) }()
+	go func() {
+		defer cancelWaiter(nil)
+		started <- e.client.Start(waiter)
+	}()
 	select {
 	case err := <-started:
+		stopCallerLink()
 		return err
 	case <-operation.Done():
+		if err := caller.Err(); err != nil {
+			cancelWaiter(context.Cause(caller)) // caller cancellation preceded release
+			return err
+		}
+		stopCallerLink()
 		return operation.Err()
 	}
 }

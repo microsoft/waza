@@ -339,31 +339,87 @@ func TestCopilotEngineDiagnosticShutdownKeepsSharedStartup(t *testing.T) {
 	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
 	previousConstruct, previousPath := sharedConstruct, embeddedCLIPath
 	t.Cleanup(func() { sharedConstruct, embeddedCLIPath = previousConstruct, previousPath })
-	entered, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	unblock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unblock)
-	client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }}
-	sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
 	embeddedCLIPath = func() (string, error) { return "unused-embedded-cli", nil }
-	observe := &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}
-	first, second := NewCopilotEngineBuilder("first", observe).Build(), NewCopilotEngineBuilder("second", observe).Build()
-	require.Same(t, first.client, second.client)
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }}
+		sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
+		observe := &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}
+		first, second := NewCopilotEngineBuilder("first", observe).Build(), NewCopilotEngineBuilder("second", observe).Build()
+		require.Same(t, first.client, second.client)
 
-	firstResult := make(chan error, 1)
-	go func() { firstResult <- first.Initialize(context.Background()) }()
-	awaitStartup(t, entered)
-	require.NoError(t, first.Shutdown(context.Background()))
-	require.Error(t, startupResult(t, firstResult), "shutdown ends the sole waiter's Initialize")
-	require.Zero(t, client.forces.Load(), "one engine's shutdown must not abandon the shared startup")
+		caller, cancelCaller := context.WithCancel(context.Background())
+		defer cancelCaller()
+		firstResult := make(chan error, 1)
+		go func() { firstResult <- first.Initialize(caller) }()
+		<-entered
+		require.NoError(t, first.Shutdown(context.Background()))
+		require.Error(t, <-firstResult, "shutdown ends the sole waiter's Initialize")
+		cancelCaller() // after shutdown released the wait, the caller's cancellation is detached
+		synctest.Wait()
+		require.Zero(t, client.forces.Load(), "one engine's shutdown must not abandon the shared startup")
 
-	unblock()
-	require.NoError(t, second.Initialize(context.Background()))
-	require.EqualValues(t, 1, client.starts.Load())
-	require.NoError(t, second.Shutdown(context.Background()))
-	require.Zero(t, client.stops.Load(), "engines do not own the shared client")
-	require.NoError(t, ShutdownSharedClient(context.Background()))
-	require.EqualValues(t, 1, client.stops.Load())
+		close(release)
+		require.NoError(t, second.Initialize(context.Background()))
+		require.EqualValues(t, 1, client.starts.Load())
+		require.NoError(t, second.Shutdown(context.Background()))
+		require.Zero(t, client.stops.Load(), "engines do not own the shared client")
+		require.NoError(t, ShutdownSharedClient(context.Background()))
+		require.EqualValues(t, 1, client.stops.Load())
+	})
+}
+
+// syncCanceledContext reports cancellation through Err before Done closes, as a
+// budget observer canceling a custom caller context synchronously can.
+type syncCanceledContext struct {
+	context.Context
+	canceled atomic.Bool
+}
+
+func (c *syncCanceledContext) Err() error {
+	if c.canceled.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestCopilotEngineDiagnosticInitializeDoesNotCacheCanceledResults(t *testing.T) {
+	t.Run("shutdown before managed startup reports closed", func(t *testing.T) {
+		for range 20 {
+			entered, forced := make(chan struct{}), make(chan struct{})
+			var forceOnce sync.Once
+			client := &startupBarrierClient{
+				start: func(context.Context) error { close(entered); <-forced; return nil },
+				force: func() { forceOnce.Do(func() { close(forced) }) },
+			}
+			engine := startupTestEngine(t, client, true)
+			result := make(chan error, 1)
+			go func() { result <- engine.Initialize(context.Background()) }()
+			awaitStartup(t, entered)
+			require.NoError(t, engine.Shutdown(context.Background()))
+			err := startupResult(t, result)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), string(CodeStart), "shutdown must not be cached as a startup failure")
+		}
+	})
+	t.Run("budget caller canceled during authentication", func(t *testing.T) {
+		caller := &syncCanceledContext{Context: context.Background()}
+		scoped, _ := NewUsageScope(caller)
+		client := &startupBarrierClient{start: func(context.Context) error { return nil }}
+		client.auth = func(context.Context) (*copilot.GetAuthStatusResponse, error) {
+			if client.authCalls.Load() == 1 {
+				caller.canceled.Store(true)
+				return nil, errors.New("auth interrupted")
+			}
+			return &copilot.GetAuthStatusResponse{IsAuthenticated: true}, nil
+		}
+		engine := startupTestEngine(t, client, true)
+		t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+		err := engine.Initialize(scoped)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, engine.Initialize(context.Background()), "a canceled caller must not cache an authentication failure")
+		require.EqualValues(t, 2, client.authCalls.Load())
+	})
 }
 
 func TestCopilotEngineStartupSameEngineCanceledWaiterDoesNotPoisonInitialization(t *testing.T) {
