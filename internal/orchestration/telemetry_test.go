@@ -169,6 +169,8 @@ func TestTraceProductionTurnsExcludeFollowUpsAndGrading(t *testing.T) {
 					require.NotContains(t, attrs, "gen_ai.system")
 					require.NotContains(t, attrs, "gen_ai.prompt")
 					require.NotContains(t, attrs, "gen_ai.completion")
+					require.NotContains(t, attrs, "waza.prompt")
+					require.NotContains(t, attrs, "waza.completion")
 					require.NotEmpty(t, attrs["waza.prompt.sha256"])
 					require.NotEmpty(t, attrs["waza.completion.sha256"])
 					require.False(t, span.EndTime.After(gradingStarted))
@@ -316,11 +318,11 @@ func TestTraceResponderFailurePreservesActorUsageAndPrivacy(t *testing.T) {
 				require.NotNil(t, run.Prompt)
 				require.Contains(t, *run.Prompt, prompt)
 				if includePayloads {
-					require.Equal(t, *run.Prompt, attrs["gen_ai.prompt"])
-					require.Equal(t, output, attrs["gen_ai.completion"])
+					require.Equal(t, *run.Prompt, attrs["waza.prompt"])
+					require.Equal(t, output, attrs["waza.completion"])
 				} else {
-					require.NotContains(t, attrs, "gen_ai.prompt")
-					require.NotContains(t, attrs, "gen_ai.completion")
+					require.NotContains(t, attrs, "waza.prompt")
+					require.NotContains(t, attrs, "waza.completion")
 					require.NotEmpty(t, attrs["waza.prompt.sha256"])
 					require.NotEmpty(t, attrs["waza.completion.sha256"])
 				}
@@ -565,16 +567,17 @@ func TestTraceOperationsUseOnlyObservedBoundariesAndIdentity(t *testing.T) {
 	end := start.Add(3 * time.Second)
 	engine.execute = func(*execution.ExecutionRequest) (*execution.ExecutionResponse, error) {
 		return &execution.ExecutionResponse{Success: true, Events: copilotevents.FromSDK([]copilot.SessionEvent{
-			{Timestamp: start, Data: &copilot.ToolExecutionStartData{ToolCallID: "tool-1", ToolName: "view"}},
-			{Timestamp: end, Data: &copilot.ToolExecutionCompleteData{ToolCallID: "tool-1", Success: true}},
+			{Timestamp: start, Data: &copilot.ToolExecutionStartData{ToolCallID: "tool-1", ToolName: "view", Arguments: map[string]any{"path": "private"}}},
+			{Timestamp: end, Data: &copilot.ToolExecutionCompleteData{ToolCallID: "tool-1", Success: false,
+				Result: &copilot.ToolExecutionCompleteResult{Content: "not found"}}},
 			{Timestamp: end, Data: &copilot.AssistantUsageData{Model: "same-model", APICallID: utils.Ptr("call-1"), Duration: utils.Ptr(int64(20))}},
 			{Timestamp: end, Data: &copilot.AssistantUsageData{Model: "same-model", APICallID: utils.Ptr("call-2")}},
 		}), ToolCalls: []models.ToolCall{
-			{ID: "tool-1", Name: "view", Success: true, Arguments: models.ToolCallArgs{Path: "private"}},
+			{ID: "tool-1", Name: "view"},
 			{ID: "tool-2", Name: "unknown", Success: false},
 		}}, nil
 	}
-	runner, read := recordingTraceRunner(t, engine)
+	runner, read := recordingTraceRunner(t, engine, true)
 	_, err := runner.executeTracedActor(t.Context(), &execution.ExecutionRequest{}, telemetry.TurnInfo{Number: 1})
 	require.NoError(t, err)
 	spans := read()
@@ -583,7 +586,16 @@ func TestTraceOperationsUseOnlyObservedBoundariesAndIdentity(t *testing.T) {
 	require.Equal(t, start, spans[0].StartTime)
 	require.Equal(t, end, spans[0].EndTime)
 	require.Equal(t, spans[1].SpanContext.SpanID, spans[0].Parent.SpanID)
-	require.NotContains(t, traceAttributes(spans[0].Attributes), "gen_ai.tool.arguments")
+	tool := traceAttributes(spans[0].Attributes)
+	require.Equal(t, false, tool["waza.tool.success"])
+	require.Equal(t, `{"path":"private"}`, tool["waza.tool.arguments"])
+	result, ok := tool["waza.tool.result"].(string)
+	require.True(t, ok)
+	var resultFields map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result), &resultFields))
+	require.Equal(t, "not found", resultFields["content"])
+	require.NotContains(t, tool, "gen_ai.tool.arguments")
+	require.NotContains(t, tool, "gen_ai.tool.result")
 	var callIDs []any
 	for _, event := range spans[1].Events {
 		attrs := traceAttributes(event.Attributes)
@@ -857,7 +869,7 @@ func TestTraceUsageIndependentScopesAndMissingPresence(t *testing.T) {
 	runner, read := recordingTraceRunner(t, engine)
 	ctx := context.WithValue(t.Context(), traceUsageKey{}, make(traceUsageState))
 	for i, response := range []*execution.ExecutionResponse{
-		{SessionID: "one", Success: true, UsageIsCumulative: true, Usage: &models.UsageStats{InputTokens: 100}},
+		{SessionID: "one", Success: true, UsageIsCumulative: true, Usage: &models.UsageStats{InputTokens: 100, CacheReadTokens: 12}},
 		{SessionID: "two", Success: true, UsageIsCumulative: true, Usage: &models.UsageStats{InputTokens: 80}},
 		{SessionID: "two", Success: true, Usage: &models.UsageStats{InputTokens: 20}},
 		{SessionID: "two", Success: true, Usage: &models.UsageStats{InputTokens: 30}},
@@ -878,6 +890,14 @@ func TestTraceUsageIndependentScopesAndMissingPresence(t *testing.T) {
 	require.Len(t, events, 6)
 	for i, want := range []float64{100, 80, 20, 30} {
 		require.Equal(t, want, events[i]["gen_ai.usage.input_tokens"])
+	}
+	require.Equal(t, float64(12), events[0]["gen_ai.usage.cache_read.input_tokens"])
+	require.Equal(t, float64(0), events[1]["gen_ai.usage.cache_read.input_tokens"])
+	for _, event := range events {
+		require.NotContains(t, event, "gen_ai.usage.cache_read_tokens")
+	}
+	for _, event := range events[4:] {
+		require.NotContains(t, event, "gen_ai.usage.cache_read.input_tokens")
 	}
 	require.Equal(t, "execution_delta", events[2]["waza.usage.scope"])
 	require.Equal(t, "incomplete", events[4]["waza.usage.state"])
@@ -926,16 +946,20 @@ func TestTraceCanonicalToolArgumentsRespectPayloadPolicy(t *testing.T) {
 				}
 			}
 			require.NotNil(t, attrs)
+			require.NotContains(t, attrs, "gen_ai.tool.arguments")
+			require.NotContains(t, attrs, "gen_ai.tool.result")
 			encoded, err := json.Marshal(raw)
 			require.NoError(t, err)
 			if include {
-				require.Equal(t, string(encoded), attrs["gen_ai.tool.arguments"])
+				require.Equal(t, string(encoded), attrs["waza.tool.arguments"])
+				require.Equal(t, "null", attrs["waza.tool.result"])
 				require.NotContains(t, attrs, "waza.tool.arguments.sha256")
 			} else {
 				sum := sha256.Sum256(encoded)
 				require.Equal(t, hex.EncodeToString(sum[:]), attrs["waza.tool.arguments.sha256"])
 				require.Equal(t, float64(len(encoded)), attrs["waza.tool.arguments.length"])
-				require.NotContains(t, attrs, "gen_ai.tool.arguments")
+				require.NotContains(t, attrs, "waza.tool.arguments")
+				require.NotContains(t, attrs, "waza.tool.result")
 				serialized, err := json.Marshal(spans)
 				require.NoError(t, err)
 				require.NotContains(t, string(serialized), "PRIVATE_PATCH_CANARY")

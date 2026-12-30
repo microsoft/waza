@@ -451,7 +451,7 @@ func finishBudget(result Report, meter *executionbudget.Meter) Report {
 		if result.failure == nil {
 			result.executionError("execution", exceeded)
 		} else {
-			result.failure = fmt.Errorf("%w; attempt error: %v", exceeded, result.failure) //nolint:errorlint // Only the budget cause is wrapped; changing attempt-error identity is tracked in https://github.com/microsoft/waza/issues/1207.
+			result.failure = fmt.Errorf("%w; attempt error: %v", exceeded, result.failure) //nolint:errorlint // Only the budget cause decides the outcome; see TestCountedBudgetStopKeepsCancellationWhenShutdownTimesOut.
 		}
 	}
 	return result
