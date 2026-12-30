@@ -4,6 +4,20 @@
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const outputDir = '/tmp/gh-aw/agent';
 const stableVersion = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const gitPseudoVersion = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-((?:([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)\.)?0\.)?(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})-[a-f0-9]{12}(\+incompatible)?$/;
+
+function isGitPseudoVersion(version, allowsIncompatible) {
+  const match = version.match(gitPseudoVersion);
+  if (!match) return false;
+  const [, major, minor, patch, base, prerelease, year, month, day, hour, minute, second, incompatible] = match;
+  if (incompatible && (!allowsIncompatible || major === '0' || major === '1')) return false;
+  if (!base && (minor !== '0' || patch !== '0')) return false;
+  if (base && prerelease === undefined && patch === '0') return false;
+  if (prerelease?.split('.').some(part => /^0\d+$/.test(part))) return false;
+  const timestamp = `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z`;
+  const date = new Date(timestamp);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === timestamp;
+}
 
 function directModules(manifest) {
   let inRequire = false;
@@ -30,7 +44,9 @@ function directModules(manifest) {
     if (majorSuffix) segments.pop();
     const prefix = segments.length ? `${segments.join('/')}/` : '';
     const major = majorSuffix?.[1] ?? version.match(/^v([2-9]|[1-9]\d+)\./)?.[1];
-    modules.push({ module, version, repository, prefix, major });
+    // Go allows +incompatible only for repository-root modules without a path major.
+    const allowsIncompatible = !suffix && !module.startsWith('gopkg.in/');
+    modules.push({ module, version, repository, prefix, major, allowsIncompatible });
   }
   if (!modules.length) throw new Error('No direct GitHub modules found in go.mod');
   return modules;
@@ -57,7 +73,12 @@ async function collectEvidence(manifest, get) {
   const repositories = new Map();
   const tags = new Map();
   const candidates = [];
-  for (const { module, version, repository, prefix, major } of directModules(manifest)) {
+  const skipped = [];
+  for (const { module, version, repository, prefix, major, allowsIncompatible } of directModules(manifest)) {
+    if (isGitPseudoVersion(version, allowsIncompatible)) {
+      skipped.push({ module, version, reason: 'pseudo-version' });
+      continue;
+    }
     const repoKey = repository.toLowerCase();
     if (!repositories.has(repoKey)) {
       const metadata = await get(`repos/${repository}`);
@@ -77,7 +98,8 @@ async function collectEvidence(manifest, get) {
       current_tag: `${prefix}${version}`, latest_tag: latestTag(tags.get(key), prefix, major) ?? null,
     });
   }
-  return candidates.sort((a, b) => b.pushed_at.localeCompare(a.pushed_at) || (a.module < b.module ? -1 : Number(a.module > b.module)));
+  candidates.sort((a, b) => b.pushed_at.localeCompare(a.pushed_at) || (a.module < b.module ? -1 : Number(a.module > b.module)));
+  return { candidates, skipped };
 }
 
 function createGet(apiURL, token, request = fetch) {
@@ -110,8 +132,8 @@ async function main() {
   let snapshot;
   try {
     const get = createGet(process.env.GO_FAN_PROXY_API_URL, process.env.GH_TOKEN);
-    const evidence = await collectEvidence(readFileSync('go.mod', 'utf8'), get);
-    snapshot = `{"candidates":[\n${evidence.map(row => JSON.stringify(row)).join(',\n')}\n]}\n`;
+    const { candidates, skipped } = await collectEvidence(readFileSync('go.mod', 'utf8'), get);
+    snapshot = `{"candidates":[\n${candidates.map(row => JSON.stringify(row)).join(',\n')}\n],"skipped":[\n${skipped.map(row => JSON.stringify(row)).join(',\n')}\n]}\n`;
   } catch (error) {
     console.error(`Go Fan evidence unavailable: ${error.message}`);
     snapshot = JSON.stringify({ error: error.message });

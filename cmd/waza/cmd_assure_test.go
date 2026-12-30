@@ -168,3 +168,20 @@ func TestAssuranceDocumentInputLimitsAndReadErrors(t *testing.T) {
 	_, err = readAssuranceDocument(t.Context(), t.TempDir())
 	require.Error(t, err)
 }
+
+func TestAssureCommandCreatesMissingOutputParentDirectories(t *testing.T) {
+	specPath, labelsPath := writeAssuranceCommandFixture(t)
+	outputPath := filepath.Join(t.TempDir(), "nested", "reports", "assurance.json")
+	cmd := newAssureCommand()
+	var output, diagnostics bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&diagnostics)
+	cmd.SetArgs([]string{specPath, "--references", labelsPath, "--output", outputPath})
+	err := cmd.Execute()
+	var exit *ExitCodeError
+	require.True(t, errors.As(err, &exit), "%v", err)
+	require.Equal(t, 1, exit.Code)
+	saved, readErr := os.ReadFile(outputPath)
+	require.NoError(t, readErr)
+	require.Equal(t, output.Bytes(), saved)
+}

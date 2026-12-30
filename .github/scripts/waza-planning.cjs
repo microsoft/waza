@@ -545,14 +545,91 @@ async function lookupPlanningIssue(api, number) {
   }
 }
 
+function maintainerPermission(github) {
+  const permissions = new Map();
+  return async ({ id, login }) => {
+    const key = `${id}:${login}`;
+    if (permissions.has(key)) return permissions.get(key);
+    try {
+      const { data, status } = await github.rest.repos.getCollaboratorPermissionLevel({ ...REPO, username: login });
+      if (status < 200 || status >= 300) return `collaborator permission lookup failed (HTTP ${status})`;
+      const canWrite = ['write', 'admin'].includes(data?.permission);
+      if (typeof data?.permission !== 'string' || (canWrite && data.user?.id !== id)) {
+        return 'collaborator permission response did not verify the actor';
+      }
+      const problem = canWrite ? null : 'actor lacks repository write access';
+      permissions.set(key, problem);
+      return problem;
+    } catch (error) {
+      return `collaborator permission lookup failed${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ''}`;
+    }
+  };
+}
+
+async function verifyWithheldMember(github, issue, milestone, checkPermission) {
+  const releaseLabel = `release:${milestone.title}`;
+  const placedAndReady = current => current?.milestone?.number === milestone.number &&
+    current.milestone.title === milestone.title &&
+    [releaseLabel, 'agent:ready'].every(label => labels(current).includes(label));
+  if (!placedAndReady(issue)) return null;
+  const { issues: api } = github.rest;
+  const issue_number = issue.number;
+  const unverified = reason => {
+    console.warn(`Withheld release member #${issue_number} was not verified: ${reason}.`);
+    return { reason };
+  };
+  try {
+    const events = () => github.paginate(api.listEvents, { ...REPO, issue_number, per_page: 100 });
+    const milestoneEvent = event => ['milestoned', 'demilestoned'].includes(event.event);
+    const labelEvent = event => ['labeled', 'unlabeled'].includes(event.event);
+    const relevant = event => milestoneEvent(event) || event.event === 'renamed' ||
+      (labelEvent(event) && [undefined, releaseLabel, 'agent:ready'].includes(event.label?.name));
+    const history = (await events()).filter(relevant);
+    if (history.some(event => !positive(event.id) || !Number.isFinite(Date.parse(event.created_at)) ||
+        (labelEvent(event) && !event.label?.name))) return unverified('invalid placement or edit history');
+    history.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id - b.id);
+    const placed = history.findLast(milestoneEvent);
+    const tagged = history.findLast(event => labelEvent(event) && event.label?.name === releaseLabel);
+    const approved = history.findLast(event => labelEvent(event) && event.label?.name === 'agent:ready');
+    if (placed?.event !== 'milestoned' || placed.milestone?.title !== milestone.title ||
+        tagged?.event !== 'labeled' || approved?.event !== 'labeled' ||
+        [placed, tagged].some(event => history.indexOf(event) >= history.indexOf(approved))) {
+      return unverified('current maintainer readiness must follow both placement events');
+    }
+    for (const { actor, performed_via_github_app } of [placed, tagged, approved]) {
+      if (performed_via_github_app || actor?.type !== 'User' || !positive(actor.id) ||
+          !/^[a-zA-Z0-9-]{1,39}$/.test(actor.login ?? '')) return unverified('placement and approval require human actors');
+      const problem = await checkPermission(actor);
+      if (problem) return unverified(problem);
+    }
+    const approvalTime = Date.parse(approved.created_at);
+    const renamed = history.findLast(event => event.event === 'renamed');
+    const { repository } = await github.graphql(`query($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) { issue(number: $number) { lastEditedAt } }
+    }`, { ...REPO, number: issue_number });
+    const edited = repository?.issue?.lastEditedAt;
+    if ((edited !== null && !(typeof edited === 'string' && Date.parse(edited) < approvalTime)) ||
+        (renamed && Date.parse(renamed.created_at) >= approvalTime)) return unverified('content changed after or during approval, or its edit time is unavailable');
+    // Event IDs detect same-second changes that the issue timestamp alone cannot distinguish.
+    const confirmed = (await events()).filter(relevant).map(event => event.id).sort();
+    if (confirmed.join() !== history.map(event => event.id).sort().join()) return unverified('issue history changed while collecting evidence');
+    const { data: live } = await api.get({ ...REPO, issue_number });
+    if (!live || !editable(live) || live.state !== 'open' || !placedAndReady(live) || typeof issue.title !== 'string' ||
+        !(issue.body === null || typeof issue.body === 'string') || live.title !== issue.title || live.body !== issue.body ||
+        !Number.isFinite(Date.parse(live.updated_at)) || live.updated_at !== issue.updated_at) {
+      return unverified('issue changed while collecting evidence');
+    }
+    return { live };
+  } catch (error) {
+    return unverified(`issue evidence lookup failed${Number.isInteger(error.status) ? ` (HTTP ${error.status})` : ''}`);
+  }
+}
+
 async function planRelease(github, context, proposal, enabled, receipt) {
   scope(context);
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const plan = normalizePlan(proposal, focus !== null);
   const unverified = validatePlan(plan, focus !== null);
-  // Gating reconciliation may rewrite readiness later, so keep the submitted rejections for verification.
-  const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready' && (focus === null || item.number === focus))
-    .map(item => item.number));
   // Every proposed mapping, including one later skipped as out of focus, needs a summary or an existing tracker.
   const mapped = plan.issues.map(item => item.release);
   const summarized = new Set(plan.releases.map(({ version }) => version));
@@ -565,10 +642,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
   const open = await inventory();
   // The agent never saw a withheld issue's text, so its claim to have verified a change there does not count.
-  const withheld = new Set(open.filter(issue => (focus === null || issue.number === focus) && !trustedAuthor(issue))
-    .map(issue => issue.number));
+  const withheld = new Set(open.filter(issue => !trustedAuthor(issue)).map(issue => issue.number));
+  const withheldProposal = number => (focus === null || number === focus) && withheld.has(number);
   const dropped = plan.issues.filter(item => unverified.includes(item) ||
-    (withheld.has(item.number) && (item.release !== null || item.priority !== null)));
+    (withheldProposal(item.number) && (item.release !== null || item.priority !== null)));
   // A dropped change is checked as submitted above, then not applied; out-of-focus entries are already listed as skipped.
   const droppedReleases = new Set(dropped.map(item => item.release));
   for (const item of dropped) {
@@ -579,6 +656,15 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
     Object.assign(item, { release: null, priority: null });
   }
+  for (const item of plan.issues.filter(item => withheldProposal(item.number))) {
+    if (item.readiness !== 'keep') reportReady(item.number, `${item.readiness} not applied because the issue text is withheld`);
+    Object.assign(item, { readiness: 'keep', verified: false });
+    delete item.size;
+    delete item.author_response;
+  }
+  // Gating reconciliation may rewrite readiness later, so keep the submitted trusted rejections for verification.
+  const rejected = new Set(plan.issues.filter(item => item.readiness === 'not-ready' && (focus === null || item.number === focus))
+    .map(item => item.number));
   if (focus) {
     for (const item of plan.issues.filter(item => item.number !== focus && item.readiness === 'ready')) {
       reportReady(item.number, `outside focused issue #${focus}`);
@@ -857,6 +943,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     if (!cohort.has(item.number) && item.release === null) continue;
     const { data: issue } = await api.get({ ...REPO, issue_number: item.number });
     if (!editable(issue)) throw new Error(`Issue #${item.number} changed during planning.`);
+    if (!withheld.has(item.number) && !trustedAuthor(issue)) {
+      reportReady(item.number, 'author trust changed during planning');
+      continue;
+    }
     if (item.release !== null && VERSION.test(item.release) && issue.milestone?.title !== item.release &&
         labels(issue).includes('agent:blocked') && !cleared.has(item.number)) {
       throw new Error(`Issue #${item.number} became agent:blocked during planning; rerun the planner.`);
@@ -930,7 +1020,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       reportReady(item.number, 'stack size deferral remains in effect');
     }
     if (ready) next.push('agent:ready');
-    else if (item.readiness !== 'keep' || changedScope.has(version) || !prerequisites) {
+    else if (!prerequisites || (!withheld.has(item.number) && (item.readiness !== 'keep' || changedScope.has(version)))) {
       readinessFailed.add(item.number);
       if (!started || item.size?.deferred || deferredGating.has(item.number)) next = next.filter(l => l !== 'agent:ready');
     }
@@ -1076,16 +1166,36 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
   }
   const summaries = [];
+  const verificationNote = lines => lines.length ? `\n\n### Withheld member verification\n${lines.join('\n')}` : '';
+  const verificationProblems = [];
+  const checkPermission = maintainerPermission(github);
   for (const milestone of releases.values()) {
     const version = milestone.title;
     if (milestone.state !== 'open' || !VERSION.test(version)) continue;
     const release = plan.releases.find(item => item.version === version);
     const title = `Release ${version}`;
-    if (focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
-        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title)) continue;
+    const unrelated = focus && !release && !changedScope.has(version) && byIssue.get(focus)?.milestone?.title !== version &&
+        !decisionMilestones.has(milestone.number) && !priorFocusTrackers.has(title);
     const old = trackerFor(refreshed, title);
-    if (!release && !old) continue;
+    if ((!release && !old) || (unrelated && !labels(old).includes('release:ready'))) continue;
     const members = refreshed.filter(issue => editable(issue) && issue.milestone?.number === milestone.number);
+    const manual = new Set();
+    const problems = [];
+    for (const [index, issue] of members.entries()) {
+      if (!withheld.has(issue.number) && trustedAuthor(issue)) continue;
+      const { live, reason } = await verifyWithheldMember(github, issue, milestone, checkPermission) ?? {};
+      if (reason) problems.push(`- #${issue.number}: ${reason}.`);
+      if (!live) continue;
+      members[index] = live;
+      manual.add(issue.number);
+    }
+    verificationProblems.push(...problems);
+    if (unrelated) {
+      if (members.some(issue => (withheld.has(issue.number) || !trustedAuthor(issue)) && !manual.has(issue.number))) {
+        await api.removeLabel({ ...REPO, issue_number: old.number, name: 'release:ready' });
+      }
+      continue;
+    }
     // An unselected member is not re-checked in the issue loop, so use its live labels.
     const labelled = issue => enforced.has(issue.number) || (labels(issue).includes(`release:${version}`) &&
       labels(issue).some(l => l.startsWith('type:')) && labels(issue).some(l => AREAS.includes(l) || l.startsWith('epic:')));
@@ -1098,8 +1208,10 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     // Verification is current when recorded at the live updated_at, or reviewed this pass with only its own writes since.
     // An explicit not-ready review withdraws any recorded verification until a later positive review.
     const notReady = issue => rejected.has(issue.number);
-    const verified = members.filter(issue => !notReady(issue) && (priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
-      (validated.has(issue.number) && validated.get(issue.number) === issue.updated_at)));
+    const verified = members.filter(issue => manual.has(issue.number) ||
+      (!withheld.has(issue.number) && trustedAuthor(issue) && !notReady(issue) &&
+        (priorVerified.has(`${issue.number}@${issue.updated_at}`) ||
+         (validated.has(issue.number) && validated.get(issue.number) === issue.updated_at))));
     const allReviewed = verified.length === members.length;
     const current = new Set(verified.map(issue => issue.number));
     const implementable = issue => labels(issue).includes('agent:ready') && prioritized(issue);
@@ -1136,7 +1248,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     // A focused pass never replaces an existing tracker's summary; its releases entry only seeds a new tracker.
     const summary = release && !(focus && old) ? release.summary : trackerText(old.body).split('\n\n### Implementation')[0];
     const body = `${summary}\n\n### Implementation (${eligible.length}/${members.length} ready)\n${members.map(i => `- #${i.number}`).join('\n')}${prerequisiteLines}${gatingSection(members.filter(i => gating.has(i.number)).map(i => i.number))}${heldSection(releaseHeld)}${decisionHeading}${decisionLines(decisions.filter(d => d.issue.milestone?.number === milestone.number ||
-      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}\n\n${scopeMarker}`;
+      d.blocks.some(number => members.some(member => member.number === number))), old)}${trackerUnapplied(old?.body, number => tracked.has(number))}${verificationNote(problems)}\n\n${scopeMarker}`;
     const keepReady = allReviewed && focus && old && labels(old).includes('release:ready') && !changedScope.has(version) && sameScope &&
       hasWork && eligible.length === members.length && prerequisites.length === 0;
     const tracker = await updateTracker(old, title, body,
@@ -1165,7 +1277,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       ['agent:tracking'], undefined);
   }
   const previews = briefPreviews.length ? `\n\n### Unposted brief previews (maintainer triage only)\n\n${briefPreviews.join('\n\n')}` : '';
-  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}${skippedSection}${unappliedSection(unapplied.map(({ line }) => line))}${previews}\n\n### Closure candidates (human review)\n${closureLines}`;
+  return `Applied Waza planning batch for ${plan.issues.length} issues.${gatingSummary}${stackSection(plan)}${skippedSection}${unappliedSection(unapplied.map(({ line }) => line))}${verificationNote(verificationProblems)}${previews}\n\n### Closure candidates (human review)\n${closureLines}`;
 }
 
 const DIGEST_TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
