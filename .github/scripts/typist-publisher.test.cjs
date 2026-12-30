@@ -97,7 +97,7 @@ test('rejects malformed or ambiguous proposals before searching', async () => {
     envelope({ ...finding, fingerprint: finding.fingerprint + '\n' }),
     envelope({ ...finding, surface: 'another-surface' }),
     envelope({ ...finding, title: 'unexpected override' }),
-    envelope({ ...finding, body: 'é'.repeat(5001) }),
+    envelope({ ...finding, body: '\u{1F4DD}'.repeat(10_001) }),
     envelope({ ...finding, body: `Contradictory \`${finding.fingerprint}\`` }),
   ]) {
     const { dependencies, calls, warnings, writes } = harness();
@@ -106,6 +106,14 @@ test('rejects malformed or ambiguous proposals before searching', async () => {
     assert.deepEqual(writes, []);
     assert.match(warnings[0], /no issue.*one valid finding/);
   }
+});
+
+test('accepts a body at the schema limit even with multibyte characters', async () => {
+  const { dependencies, writes } = harness();
+  const body = '\u{1F4DD}'.repeat(10_000);
+  await publish(dependencies, envelope({ ...finding, body }));
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].body.startsWith(`${body}\n\n`));
 });
 
 test('does not retry an uncertain issue write', async () => {

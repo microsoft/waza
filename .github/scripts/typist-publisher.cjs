@@ -17,7 +17,7 @@ function finding(output) {
   if (typeof surface !== 'string' || surface.length > 64 || !surfacePattern.test(surface)) return null;
   if (typeof fingerprint !== 'string' || fingerprint.length > 160 || fingerprint !== fingerprint.trim() ||
       fingerprint.match(fingerprintPattern)?.[1] !== surface) return null;
-  if (typeof body !== 'string' || !body.trim() || Buffer.byteLength(body) > 10_000 ||
+  if (typeof body !== 'string' || !body.trim() || Array.from(body).length > 10_000 ||
       /[\p{Cc}]/u.test(body.replace(/[\t\r\n]/g, '')) || /\btypist\//i.test(body)) return null;
   return { surface, fingerprint, body };
 }
