@@ -5,6 +5,24 @@ validation contract is `.github/workflows/release-validation.yml`; the reusable
 qualification contract is `.github/workflows/release-qualification.yml`.
 Every publisher must use the exact source SHA that completed qualification.
 
+## Issue completion and milestone closeout
+
+Use `Fixes #N` in the PR that fully fixes an issue. Use `Refs #N` for partial
+stack layers, umbrella issues, and release trackers; only the last layer that
+completes an issue closes it. A completed issue stays in its milestone and
+counts as done before publication. Closed means fixed, not shipped. The
+planner and tag gate review the remaining open milestone work. When the last
+scoped issue closes as completed, the planner keeps its completion record
+separate from open scope, so it does not approve a later reopening. Close
+the milestone after publication, not when its individual fixes merge.
+
+For historical fixes, verify that the PR fully addresses the issue and that
+its merge commit is on `main`. Before manually closing an unpublished
+milestone issue, verify that GitHub links the merged PR as a closing reference
+and that no closing PR remains open. Link the verified fix in the closing
+comment. The [release scope guard](CI-CD-GUIDE.md#approval-based-releases)
+reopens completed closures without verified evidence before publication.
+
 ## Merged-PR feedback reflection
 
 `.github/scripts/pr-feedback-reflection.cjs` is a read-only, dependency-free
@@ -200,7 +218,7 @@ release tracker, which is the single open `Release vX.Y.Z` issue labeled
 `release-readiness-<sha>-<run>-<attempt>` to the run. The receipt records the
 tracker's number, its `waza-release-scope` list, its `waza-release-verified`
 entries, whether it carries `release:ready`, and the ID of its newest
-`release:ready` labeled event:
+`release:ready` label event, or null when that event removed the label:
 
 ```json
 {"kind":"waza.release-readiness","schema_version":"1.0","repository":"microsoft/waza",
@@ -214,7 +232,14 @@ No tracker, more than one, or a missing or repeated marker is recorded as
 response, or a tracker number or approval event ID that is not a positive
 integer, fails the job and the candidate run. The receipt records the tracker
 as it stands when the job runs, so approve the release scope (`release:ready`)
-before dispatching qualification.
+before dispatching qualification. The release planner removes `release:ready`
+before it changes a ready tracker's markers and adds it back only after them.
+After writing new markers it also removes a `release:ready` that another actor
+added while they changed, so when the run succeeds the approval event follows
+the new markers. A failed first removal leaves the approved markers unchanged.
+If a later step fails, the planner has not approved the new markers, but a grant
+another actor made during the run can remain; re-approve the tracker before
+qualifying.
 
 Candidate admission, tag admission and runner-image publication use the same
 version check (`.github/scripts/release_version_check.sh`). The supported
@@ -300,8 +325,8 @@ authorize publication.
 
 Prepare and commit the target `version.txt`, `extension.yaml`, changelog, and
 matching dashboard index/favicon before creating the semver tag. Review a
-successful candidate qualification for the exact release commit first;
-[tag admission](#tag-admission) refuses a tag without one. Release
+successful candidate qualification and approved release tracker for the exact
+commit first; [tag admission](#tag-admission) refuses a tag without them. Release
 builds reject a dashboard rebuild that changes tracked source; publication never
 repairs the tagged metadata. Create the tag on the qualified commit by its full
 SHA, not on local `HEAD`, which may be a newer `main` commit:
@@ -350,6 +375,59 @@ admission. The **Release tag protection** repository ruleset therefore lets
 only repository admins and maintainers create, update or delete `refs/tags/v*`
 ([#1704](https://github.com/microsoft/waza/issues/1704)). Tag only the
 qualified candidate.
+
+A stable tag also needs release readiness (lesson L56); a prerelease tag needs
+qualification only. Admission reads the release tracker again with
+`release_readiness.sh` and downloads that run's newest unexpired readiness
+receipt for the commit, up to the qualifying attempt; receipts last 90 days. It
+admits the tag only when the tracker carries `release:ready` and equals the
+receipt's tracker: the same number, scope, verified entries and approval event.
+Otherwise it refuses:
+
+- no single open `Release vX.Y.Z` tracker with scope and verification markers;
+- no `vX.Y.Z` milestone, or an open issue in it that the planner would scope
+  (not a pull request, `agent:tracking` or `type:roadmap`) is outside the
+  tracker's scope, such as one added after the last planner pass; run the
+  release planner, approve the tracker and qualify again;
+- the tracker is not approved with `release:ready`;
+- the run has no readiness receipt for the commit, or the receipt records
+  another repository, commit or version;
+- the tracker changed after the receipt recorded it.
+
+Expanding the scope after qualification is refused whether or not the tracker
+is re-approved: the planner removes `release:ready`, and re-approval records a
+scope, verified entries and approval event that differ from the receipt. To
+recover, approve the tracker, then dispatch a new candidate run or re-run the
+qualification run, whose newest attempt records a fresh receipt, and re-run the
+failed jobs of the **Release** run. A failed tracker, milestone, artifact or
+receipt lookup, or a receipt that is not one JSON object with a tracker, fails
+closed (exit 2).
+
+Instead of requalifying, an admin or maintainer can admit the commit with an
+override comment on the tracker. The marker, for the tag commit and the
+tracker's current scope in sorted order, goes on a line of its own, and the
+reason goes on another line:
+
+```html
+<!-- waza-release-override:v1 sha=<40-hex commit> scope=1447,1448 -->
+```
+
+Only an unedited comment by a user whose repository role is `admin` or
+`maintain` counts, whatever author association GitHub reports. Anyone with
+write access can edit another user's comment, so an edited override needs a
+new comment. The newest such comment admits the tag, and the `setup-version`
+job summary records its author, link and reason. A marker for another commit
+or scope, without a reason outside HTML comments, indented four or more
+spaces, inside fenced code or a `>` quote, sharing a line with other text, or
+from a bot is ignored, so a later scope change needs a new override.
+Minimizing the comment withdraws it. A failed comment, minimized or edited
+state, or role lookup, or a role response without a role name, fails closed,
+as does an override comment record without a positive integer ID or with
+whitespace in its node ID, login or link. Each author's role is read once,
+before any comment state, so a marked comment whose author's role cannot be
+read blocks admission even when minimized; delete it instead. With no tracker
+there is nothing to override, and an override does not bypass the milestone
+check.
 
 ## What the Workflow Does
 

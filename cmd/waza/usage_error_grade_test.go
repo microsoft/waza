@@ -92,7 +92,10 @@ func TestGradeCommandFailuresAreClassified(t *testing.T) {
 	}
 }
 
-func TestGradeEvidenceFailuresAreClassified(t *testing.T) {
+func TestGradeJudgeAndEvidenceFailuresAreClassified(t *testing.T) {
+	judgeFailure := func(stage execution.DiagnosticStage, code execution.DiagnosticCode) error {
+		return &execution.EvidenceJudgeFailure{Diagnostic: execution.ExecutionDiagnostic{Stage: stage, Code: code}, Err: errors.New("judge failed")}
+	}
 	for name, tc := range map[string]struct {
 		change   func(*models.EvaluationOutcome)
 		judgeErr error
@@ -101,6 +104,15 @@ func TestGradeEvidenceFailuresAreClassified(t *testing.T) {
 		"unbound evidence": {change: func(o *models.EvaluationOutcome) { o.RunID = "other" }, want: usagetelemetry.ErrorGradeEvidenceInvalid},
 		"cached source":    {change: func(o *models.EvaluationOutcome) { o.TestOutcomes[0].Cached = true }, want: usagetelemetry.ErrorGradeEvidenceInvalid},
 		"missing bundle":   {change: func(o *models.EvaluationOutcome) { o.TestOutcomes[0].Runs[0].JudgeEvidence = nil }, want: usagetelemetry.ErrorGradeEvidenceInvalid},
+		"judge provider":   {judgeErr: judgeFailure(execution.StageInitialize, execution.CodeProvider), want: usagetelemetry.ErrorGradeJudgeProviderFailed},
+		"judge start":      {judgeErr: judgeFailure(execution.StageInitialize, execution.CodeStart), want: usagetelemetry.ErrorGradeJudgeStartFailed},
+		"judge create":     {judgeErr: judgeFailure(execution.StageExecute, execution.CodeCreate), want: usagetelemetry.ErrorGradeJudgeSessionCreateFailed},
+		"judge send":       {judgeErr: judgeFailure(execution.StageExecute, execution.CodeSend), want: usagetelemetry.ErrorGradeJudgeSessionSendFailed},
+		"unadmitted code":  {judgeErr: judgeFailure(execution.StageExecute, execution.CodeExecute), want: usagetelemetry.NoErrorCode},
+		"provider late":    {judgeErr: judgeFailure(execution.StageExecute, execution.CodeProvider), want: usagetelemetry.NoErrorCode},
+		"send early":       {judgeErr: judgeFailure(execution.StageInitialize, execution.CodeSend), want: usagetelemetry.NoErrorCode},
+		"bare diagnostic":  {judgeErr: &execution.DiagnosticError{Diagnostic: execution.ExecutionDiagnostic{Stage: execution.StageExecute, Code: execution.CodeSend}}, want: usagetelemetry.NoErrorCode},
+		"untyped judge":    {judgeErr: errors.New("judge failed"), want: usagetelemetry.NoErrorCode},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec, results, original := savedEvidenceFixture(t)
@@ -126,4 +138,7 @@ func TestGradeEvidenceFailuresAreClassified(t *testing.T) {
 			}
 		})
 	}
+	spec, _ := usagetelemetry.LookupError(usagetelemetry.ErrorGradeJudgeSessionSendFailed)
+	assert.Equal(t, usagetelemetry.FaultExternal, spec.Fault)
+	assert.Equal(t, "GitHub Copilot", spec.Service)
 }

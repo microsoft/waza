@@ -6,7 +6,7 @@ const main = 'refs/heads/main';
 const sha = value => typeof value === 'string' && value.length === 40 && /^[a-f0-9]+$/.test(value);
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const firstTimestamp = Date.UTC(2008, 0, 1);
-const reviewedPaths = [producer, ...['snapshot', 'review', 'verdict-v1'].map(name => `.github/independent-review/${name}.cjs`)];
+const reviewedPaths = [producer, ...['snapshot', 'review', 'verdict-v1', 'cited-context'].map(name => `.github/independent-review/${name}.cjs`)];
 const pinnedPaths = [dispatcher, ...reviewedPaths];
 const treeFilter = `{sha,truncated,tree:[.tree[] | select(.path as $p | ${pinnedPaths.map(path => `$p == ${JSON.stringify(path)}`).join(' or ')})]}`;
 async function tree(get, commitSha) {

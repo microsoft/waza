@@ -5,9 +5,50 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/generate"
+	"github.com/microsoft/waza/internal/quality"
 	"github.com/microsoft/waza/internal/usagetelemetry"
 )
+
+// errQualityInvalidOptions marks a rejected waza quality flag.
+var errQualityInvalidOptions = errors.New("quality options invalid")
+
+var qualitySentinelCodes = map[error]usagetelemetry.ErrorCode{
+	errQualityInvalidOptions: usagetelemetry.ErrorQualityInvalidOptions,
+}
+
+// qualityAuthError keeps the short sign-in message for a typed Copilot
+// authentication failure while classification still sees that failure.
+type qualityAuthError struct{ err error }
+
+func (e *qualityAuthError) Error() string { return `not authenticated — run "copilot login" first` }
+func (e *qualityAuthError) Unwrap() error { return e.err }
+
+// qualityCopilotCodes admits only these typed judge runtime failures.
+var qualityCopilotCodes = map[execution.DiagnosticCode]usagetelemetry.ErrorCode{
+	execution.CodeProvider: usagetelemetry.ErrorQualityJudgeProviderFailed,
+	execution.CodeStart:    usagetelemetry.ErrorQualityJudgeStartFailed,
+	execution.CodeAuth:     usagetelemetry.ErrorQualityJudgeAuthFailed,
+	execution.CodeCreate:   usagetelemetry.ErrorQualityJudgeSessionCreateFailed,
+}
+
+func classifyQualityError(err error) usagetelemetry.ErrorCode {
+	return classifyErrorTree(err, func(err error) (usagetelemetry.ErrorCode, bool) {
+		switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifyErrorTree.
+		case *sentinelError:
+			return qualitySentinelCodes[node.sentinel], true
+		case *quality.SkillError:
+			if errors.Is(node, quality.ErrSkillInvalid) {
+				return usagetelemetry.ErrorQualitySkillInvalid, true
+			}
+			return usagetelemetry.ErrorQualitySkillUnavailable, true
+		case *quality.JudgeResponseError:
+			return usagetelemetry.ErrorQualityJudgeResponseInvalid, true
+		}
+		return copilotFailureNode(err, qualityCopilotCodes)
+	})
+}
 
 // waza new eval failure kinds proved at their producer.
 var (

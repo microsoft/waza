@@ -63,6 +63,29 @@ test.describe("External adapter workflow in Lab", () => {
     expect(dispatched).toBe(false);
   });
 
+  test("reports a schema-invalid translation as a contract error and clears the previous one", async ({ page }) => {
+    const { adapter, ...missingAdapter } = fixture.translation;
+    expect(adapter).toBeDefined();
+    const replies = [
+      { kind: "waza.adapter-translation", schema_version: "1.0", status: "translated" },
+      missingAdapter,
+    ];
+    const dispatch = panel(page).getByRole("button", { name: "Dispatch through public contract" });
+    for (const reply of replies) {
+      await page.unroute("**/api/v1/adapter/translate");
+      await page.route("**/api/v1/adapter/translate", (route) => route.fulfill({ json: fixture.translation }));
+      await translate(page);
+      await expect(dispatch).toBeVisible();
+
+      await page.unroute("**/api/v1/adapter/translate");
+      await page.route("**/api/v1/adapter/translate", (route) => route.fulfill({ json: reply }));
+      await panel(page).getByRole("button", { name: "Translate descriptor" }).click();
+      await expect(panel(page).getByRole("alert")).toHaveText("Translation route returned a document that violates waza.adapter-translation 1.0.");
+      await expect(panel(page).getByRole("status", { name: "Adapter translation" })).toHaveCount(0);
+      await expect(dispatch).toHaveCount(0);
+    }
+  });
+
   test("reports a contradictory public reply as a contract error", async ({ page }) => {
     await page.route("**/api/v1/adapter/translate", (route) => route.fulfill({ json: fixture.translation }));
     await page.route("**/api/v1/submissions", (route) => route.fulfill({
@@ -114,7 +137,7 @@ test.describe("External adapter workflow in Lab", () => {
   test("treats a lineage reply with a nonzero exit or invalid body as a contract error", async ({ page }) => {
     const logical = { run: `run-${"a".repeat(64)}`, work: `trial-${"b".repeat(64)}` };
     const statusTranslation = {
-      ...fixture.translation, operation: "status", summary: undefined,
+      ...fixture.translation, operation: "status", summary: { logical },
       call: { command: ["runner", "lineage", "--run", logical.run, "--work", logical.work],
         http: { method: "GET", path: `/api/v1/lineage?run=${logical.run}&work=${logical.work}` } },
     };

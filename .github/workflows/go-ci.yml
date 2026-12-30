@@ -736,27 +736,41 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
         with:
-          lfs: true
-          fetch-depth: 0
+          lfs: false
+          fetch-tags: false
+          fetch-depth: 2
 
       - name: Prepare complexity guard history
         id: complexity_base
+        timeout-minutes: 2
         env:
           WAZA_COMPLEXITY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'refs/remotes/origin/main' }}
         run: |
           test -n "$WAZA_COMPLEXITY_BASE"
-          if [ "$WAZA_COMPLEXITY_BASE" = refs/remotes/origin/main ]; then
-            git fetch --no-tags origin "main:refs/remotes/origin/main"
-          else
-            git fetch --no-tags origin "$WAZA_COMPLEXITY_BASE"
-          fi
+          fetch_base() {
+            timeout --kill-after=5s 45s git fetch --no-tags --no-recurse-submodules "$@" ||
+              { echo "::warning::Complexity base fetch failed; retrying once."; timeout --kill-after=5s 45s git fetch --no-tags --no-recurse-submodules "$@"; }
+          }
           # GitHub can build the PR merge on a newer base than the payload, so
           # guard growth against the base the merge actually tested.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             tested_base="$(git rev-parse HEAD^1)"
+            if [ "$WAZA_COMPLEXITY_BASE" != "$tested_base" ] &&
+              [ "$(git rev-parse --is-shallow-repository)" = true ] &&
+              ! git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base" 2>/dev/null; then
+              fetch_base --unshallow --filter=blob:none origin "$tested_base"
+            fi
             git merge-base --is-ancestor "$WAZA_COMPLEXITY_BASE" "$tested_base"
             WAZA_COMPLEXITY_BASE="$tested_base"
+          elif [ "$WAZA_COMPLEXITY_BASE" = refs/remotes/origin/main ]; then
+            fetch_base --depth=1 origin "main:refs/remotes/origin/main"
+          elif ! git cat-file -e "$WAZA_COMPLEXITY_BASE^{commit}"; then
+            fetch_base --depth=1 origin "$WAZA_COMPLEXITY_BASE"
           fi
           echo "base=$WAZA_COMPLEXITY_BASE" >> "$GITHUB_OUTPUT"
 
@@ -804,9 +818,14 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
         with:
-          lfs: true
-          fetch-depth: 0
+          lfs: false
+          fetch-tags: false
+          fetch-depth: 2
 
       - name: Record receipt checkout
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
@@ -854,7 +873,10 @@ jobs:
       - name: Capture PR completeness receipt
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         id: receipt
+        timeout-minutes: 2
         env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '30'
           WAZA_COMPLETENESS_STEPS: ${{ toJSON(steps) }}
         run: |
           receipt_dir="$RUNNER_TEMP/pr-completeness-receipt-lint"

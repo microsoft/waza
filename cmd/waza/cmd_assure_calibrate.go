@@ -275,9 +275,11 @@ func writeCalibrationBytes(writer io.Writer, data []byte) error {
 	return err
 }
 
+var errCalibrationOutputUnsupported = errors.New("calibration --output requires Unix atomic replacement; omit --output and use stdout on this platform")
+
 func calibrationOutputCapability() error {
 	if !calibrationAtomicOutputSupported {
-		return errors.New("calibration --output requires Unix atomic replacement; omit --output and use stdout on this platform")
+		return errCalibrationOutputUnsupported
 	}
 	return nil
 }

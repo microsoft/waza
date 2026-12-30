@@ -12,6 +12,29 @@ import (
 	"testing"
 )
 
+func TestEvalSpec_Validate_RequiredConfigFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trials, timeout int
+		want            string
+	}{
+		"missing trials_per_task":  {0, 60, "config.trials_per_task is required and must be at least 1"},
+		"missing timeout_seconds":  {1, 0, "config.timeout_seconds is required and must be at least 1"},
+		"negative trials_per_task": {-1, 60, "trials_per_task must be at least 1, got -1"},
+		"negative timeout_seconds": {1, -1, "timeout_seconds must be at least 1, got -1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := &EvalSpec{
+				SpecIdentity: SpecIdentity{Name: "b"},
+				Config:       Config{TrialsPerTask: tc.trials, TimeoutSec: tc.timeout},
+			}
+			err := spec.Validate()
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("got error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestEvalSpec_Validate_FirstEventTimeout(t *testing.T) {
 	mk := func(sec int) *EvalSpec {
 		return &EvalSpec{

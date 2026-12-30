@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -73,8 +74,13 @@ type client struct {
 	idReady      bool
 	permissionAt time.Time
 	queue        [][]byte
+	replay       []spoolEvent
+	inFlight     []byte
+	inFlightAt   time.Time
+	retry        []spoolEvent
 	features     map[string]bool
-	stopping     bool
+	stopping     atomic.Bool
+	claimMu      sync.Mutex
 
 	// modelMu guards model presence state only and is never held during I/O,
 	// so SDK callbacks never wait on installation-ID initialization.
@@ -148,8 +154,11 @@ func discardPending() {
 func (c *client) discard() {
 	c.closeModels()
 	c.mu.Lock()
-	c.stopping = true
+	c.stopping.Store(true)
 	c.queue = nil
+	c.replay = nil
+	c.inFlight = nil
+	c.retry = nil
 	c.cancel()
 	c.mu.Unlock()
 }
@@ -219,7 +228,7 @@ func (c *client) enqueue(fields map[string]any) {
 }
 
 func (c *client) enqueueLocked(fields map[string]any, observedAt time.Time) bool {
-	if c.stopping || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID(observedAt) {
+	if c.stopping.Load() || len(c.queue) >= maxQueuedEvents || !c.ensureInstallID(observedAt) {
 		return false
 	}
 	if _, ok := fields["schema_version"]; !ok {
@@ -309,21 +318,25 @@ func loadInstallID(path string, observedAt time.Time) (string, error) {
 }
 
 func (c *client) stillPermitted() bool {
-	s, err := LoadSettings(c.policy.settingsPath)
-	if err != nil || s.Collection == CollectionDisabled || (!c.policy.CI && s.InstallationID != c.installID) {
+	return permitted(c.policy, c.installID, c.permissionAt)
+}
+
+func permitted(p Policy, id string, since time.Time) bool {
+	s, err := LoadSettings(p.settingsPath)
+	if err != nil || s.Collection == CollectionDisabled || (!p.CI && s.InstallationID != id) {
 		return false
 	}
 	// Reset and disable publish revocation before replacing settings. On
 	// Windows an open settings file may prevent replacement.
-	if revokedSince(c.policy.settingsPath, c.permissionAt) {
+	if revokedSince(p.settingsPath, since) {
 		return false
 	}
-	revoked, err := installationIDRevoked(c.policy.settingsPath, s.InstallationID)
+	revoked, err := installationIDRevoked(p.settingsPath, s.InstallationID)
 	return err == nil && !revoked
 }
 
-// Shutdown delivers queued events best-effort within timeout, then cancels
-// in-flight work. It never writes output and never returns an error.
+// Shutdown delivers or spools queued events best-effort within timeout.
+// It never writes output and never returns an error.
 func Shutdown(timeout time.Duration) {
 	activeMu.Lock()
 	c := active
@@ -332,33 +345,48 @@ func Shutdown(timeout time.Duration) {
 	if c == nil {
 		return
 	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	deadline := time.Now().Add(timeout)
+	delivery := time.NewTimer(timeout - min(timeout/4, 100*time.Millisecond))
+	defer delivery.Stop()
 	c.closeModels()
-	expired := false
 	select {
 	case <-c.modelDone:
-	case <-timer.C:
-		expired = true
-	}
-	c.mu.Lock()
-	c.stopping = true
-	close(c.stop)
-	c.mu.Unlock()
-	if expired {
-		c.cancel()
+	case <-delivery.C:
+		c.finishShutdown(deadline)
 		return
 	}
+	c.stopping.Store(true)
+	close(c.stop)
 	select {
 	case <-c.done:
+	case <-delivery.C:
+	}
+	c.finishShutdown(deadline)
+}
+
+func (c *client) finishShutdown(deadline time.Time) {
+	c.stopping.Store(true)
+	c.cancel()
+	if c.policy.CI || !spoolOnShutdown || !time.Now().Before(deadline) {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.savePending(deadline)
+	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-done:
 	case <-timer.C:
-		c.cancel()
 	}
 }
 
 func (c *client) run(ctx context.Context) {
 	defer close(c.done)
 	defer c.cancel()
+	c.claimSpool(ctx)
 	ticker := time.NewTicker(flushInterval)
 	defer ticker.Stop()
 	for {
@@ -366,11 +394,15 @@ func (c *client) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-c.stop:
-			c.flush(ctx)
+			if !c.flush(ctx) && ctx.Err() == nil {
+				c.discard()
+			}
 			return
 		case <-ticker.C:
 			if !c.flush(ctx) {
-				c.discard()
+				if ctx.Err() == nil {
+					c.discard()
+				}
 				return
 			}
 		}
@@ -380,49 +412,82 @@ func (c *client) run(ctx context.Context) {
 func (c *client) flush(ctx context.Context) bool {
 	for ctx.Err() == nil {
 		c.mu.Lock()
-		if len(c.queue) == 0 {
+		next, ok := c.nextLocked()
+		if !ok {
 			c.mu.Unlock()
 			return true
 		}
-		body := c.queue[0]
-		c.queue[0] = nil
-		c.queue = c.queue[1:]
+		c.inFlight, c.inFlightAt = next.Body, next.At
 		c.mu.Unlock()
-		if !c.deliver(ctx, body) {
+		outcome := c.deliver(ctx, next.Body)
+		c.mu.Lock()
+		if outcome == retryDelivery && c.inFlight != nil && !c.policy.CI {
+			c.retry = append(c.retry, next)
+			if len(c.retry) > maxQueuedEvents {
+				c.retry[0] = spoolEvent{}
+				c.retry = c.retry[1:]
+			}
+		}
+		c.inFlight = nil
+		c.mu.Unlock()
+		if outcome == deniedDelivery {
 			return false
 		}
 	}
 	return false
 }
 
-// deliver sends one event, retrying once with the identical body so the
-// event ID is stable across retries. Persisted settings are rechecked before
-// every request; it returns false when permission was withdrawn.
-func (c *client) deliver(ctx context.Context, body []byte) bool {
+// nextLocked takes replayed events before newly queued ones.
+func (c *client) nextLocked() (spoolEvent, bool) {
+	if len(c.replay) > 0 {
+		next := c.replay[0]
+		c.replay[0] = spoolEvent{}
+		c.replay = c.replay[1:]
+		return next, true
+	}
+	if len(c.queue) == 0 {
+		return spoolEvent{}, false
+	}
+	body := c.queue[0]
+	c.queue[0] = nil
+	c.queue = c.queue[1:]
+	return spoolEvent{At: time.Now(), Body: body}, true
+}
+
+type deliveryOutcome int
+
+const (
+	terminalDelivery deliveryOutcome = iota
+	retryDelivery
+	deniedDelivery
+)
+
+// deliver retries once with the identical body, rechecking permission before each request.
+func (c *client) deliver(ctx context.Context, body []byte) deliveryOutcome {
 	for attempt := 0; attempt < maxAttempts && ctx.Err() == nil; attempt++ {
 		requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 		req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, c.policy.endpoint.String(), bytes.NewReader(body))
 		if err != nil {
 			cancel()
-			return true
+			return terminalDelivery
 		}
 		req.Header.Set("Content-Type", "application/json")
 		if !c.stillPermitted() {
 			cancel()
-			return false
+			return deniedDelivery
 		}
 		resp, err := c.httpClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			cancel()
-			if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
-				return true
+			if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusRequestTimeout && resp.StatusCode < 500 {
+				return terminalDelivery
 			}
 		} else {
 			cancel()
 		}
 	}
-	return true
+	return retryDelivery
 }
 
 var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {

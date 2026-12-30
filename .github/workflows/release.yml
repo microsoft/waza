@@ -37,10 +37,11 @@ jobs:
     name: Setup Version
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Version, recovery and tag admission only read releases, refs, history and workflow runs.
+    # Version, recovery and tag admission read releases, refs, history, runs and the tracker.
     permissions:
       contents: read
       actions: read
+      issues: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}

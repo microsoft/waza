@@ -11,6 +11,7 @@ import (
 
 	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/usagetelemetry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -169,7 +170,7 @@ func TestQualityCommand_AuthError(t *testing.T) {
 	orig := newQualityEngine
 	newQualityEngine = func(string) execution.AgentEngine {
 		return &qualityTestEngine{
-			initErr: fmt.Errorf("failed to get copilot authentication status"),
+			initErr: &execution.CopilotFailure{Code: execution.CodeAuth, Err: fmt.Errorf(`copilot is not authenticated. Use any installed instance of copilot CLI and run "copilot login" before using this command`)},
 		}
 	}
 	t.Cleanup(func() { newQualityEngine = orig })
@@ -181,8 +182,8 @@ func TestQualityCommand_AuthError(t *testing.T) {
 	cmd.SetArgs([]string{skillDir})
 
 	err := cmd.Execute()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "copilot login")
+	require.EqualError(t, err, `not authenticated — run "copilot login" first`)
+	require.Equal(t, usagetelemetry.ErrorQualityJudgeAuthFailed, commandErrorCode("quality", err, true))
 }
 
 func TestQualityCommand_EngineError(t *testing.T) {

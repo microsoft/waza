@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/microsoft/waza/internal/execution"
 	"github.com/microsoft/waza/internal/models"
 	"github.com/microsoft/waza/internal/snapshot"
 	"github.com/microsoft/waza/internal/usagetelemetry"
@@ -61,6 +62,21 @@ func snapshotMaterializeError(err error) error {
 	return err
 }
 
+// gradeJudgeStep is the stage and code pair of an evidence judge failure.
+type gradeJudgeStep struct {
+	stage execution.DiagnosticStage
+	code  execution.DiagnosticCode
+}
+
+// gradeJudgeCodes admits only the evidence judge's own runtime failures, each
+// at the stage where it occurs.
+var gradeJudgeCodes = map[gradeJudgeStep]usagetelemetry.ErrorCode{
+	{execution.StageInitialize, execution.CodeProvider}: usagetelemetry.ErrorGradeJudgeProviderFailed,
+	{execution.StageInitialize, execution.CodeStart}:    usagetelemetry.ErrorGradeJudgeStartFailed,
+	{execution.StageExecute, execution.CodeCreate}:      usagetelemetry.ErrorGradeJudgeSessionCreateFailed,
+	{execution.StageExecute, execution.CodeSend}:        usagetelemetry.ErrorGradeJudgeSessionSendFailed,
+}
+
 func classifyGradeError(err error) usagetelemetry.ErrorCode {
 	return classifyErrorTree(err, func(err error) (usagetelemetry.ErrorCode, bool) {
 		switch node := err.(type) { //nolint:errorlint // Exact per-node inspection; see classifyErrorTree.
@@ -74,6 +90,8 @@ func classifyGradeError(err error) usagetelemetry.ErrorCode {
 			return usagetelemetry.ErrorGradeEvidenceInvalid, true
 		case *gradeSpecLoadError:
 			return specLoadCode(node.path, node.err, usagetelemetry.ErrorGradeSpecNotFound, usagetelemetry.ErrorGradeSpecInvalid), true
+		case *execution.EvidenceJudgeFailure:
+			return gradeJudgeCodes[gradeJudgeStep{node.Diagnostic.Stage, node.Diagnostic.Code}], true
 		}
 		return usagetelemetry.NoErrorCode, false
 	})
