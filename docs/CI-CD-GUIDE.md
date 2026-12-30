@@ -1149,7 +1149,11 @@ monitors only registered gh-aw `*.lock.yml` workflows plus
 diagnose ordinary CI failures. It reports stalled, failed, disabled, orphaned,
 release, registry, review and idle-branch evidence, with links, fingerprint
 dedupe, per-kind and total caps, and no issue titles, bodies, comments, logs or
-commit messages in the digest. The CI coach instead uses successful
+commit messages in the digest. An `agent:blocked` or `agent:needs-decision`
+issue idle for seven days is `decision-stalled` unless one of its native
+`blocked_by` dependencies is open; such an issue is listed as dependency-blocked
+instead, and a blocker mentioned only in prose does not count. The CI coach
+instead uses successful
 `go-ci.yml` push runs on `main` from the last 14 days, reports p50/p90/max
 wall/job timing and runner-minutes, and names the job with the longest median
 (dependencies are not measured, so it is not called the critical path). It
@@ -1161,10 +1165,17 @@ finishes while the agent works, the publisher withholds them rather than
 attaching them to different evidence.
 
 Both agents are read-only. A separate code-rendered safe job recomputes the
-digest, verifies prior markers against the originating workflow run and may
-make only one `issues.create` call. `WAZA_WATCHDOG_WRITES` and
-`WAZA_CI_COACH_WRITES` must each be exactly `true` to write; leave both unset
-during cutover review. Reports never close, label, rerun or merge anything.
+digest, verifies prior markers against the originating workflow run and makes
+one `issues.create` call. With writes enabled, the watchdog leaves only its
+newest open verified report open: after creating a report, and on runs that
+create none, a separate scan of open reports (not limited to the 90-day marker
+memory) finds every other bot-authored watchdog report whose marker and
+originating run verify, and closes it with a `Superseded by #N.` comment and the
+`not_planned` reason, so a later run repairs a partially failed close. Previews
+close nothing, and a failed close fails the job after naming the current report.
+`WAZA_WATCHDOG_WRITES` and `WAZA_CI_COACH_WRITES` must each be exactly `true`
+to write; leave both unset during cutover review. Reports never label, rerun or
+merge anything, and the coach never closes one.
 Watchdog fingerprints deduplicate within the verified 90-day memory, while the
 coach emits at most one report per ISO week. Release observation is limited to
 a `release:ready` tracker that has not produced a GitHub release; hosted release
