@@ -723,6 +723,9 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     plan.releases = plan.releases.filter(related);
     assertOpenReleases();
   }
+  // Gating intake may still need an open milestone's summary, so only now drop one that would seed a tracker for a dropped change alone.
+  plan.releases = plan.releases.filter(({ version }) => !droppedReleases.has(version) || trackerFor(open, `Release ${version}`) ||
+    [...byIssue.values()].some(issue => issue.milestone?.title === version) || plan.issues.some(item => item.release === version));
   if ([...mapped, ...plan.issues.map(item => item.release)].some(release => VERSION.test(release ?? '') && !summarized.has(release) &&
       (releases.get(release)?.state !== 'open' || !known.has(`release:${release}`) || !trackerFor(open, `Release ${release}`)))) {
     throw new Error('Release mapping is missing its release summary.');

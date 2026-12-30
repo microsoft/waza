@@ -464,6 +464,26 @@ test('planner skips scope changes for withheld issues even when the agent claims
   }
 });
 
+test('a skipped change seeds no tracker in an open milestone unless the release is otherwise in use', async () => {
+  const milestone = { number: 1, title: 'v0.42.9', state: 'open' };
+  const run = async (author, extra = []) => {
+    const f = fake({ repoLabels: plannerLabels(), milestones: [structuredClone(milestone)], issues: [issue(42, readyTags, author), ...extra] });
+    await planRelease(f.github, context('schedule', {}), fullPlan([{ ...keep(42), release: 'v0.42.9', evidence: 'Claimed evidence.' },
+      ...extra.filter(item => !item.labels.some(label => label.name === 'agent:tracking')).map(item => keep(item.number))],
+    { releases: [{ version: 'v0.42.9', summary: 'Patch.' }] }), true);
+    assert.equal(f.issues[0].milestone?.title, author === outsider ? undefined : 'v0.42.9');
+    return { labels: f.writes.filter(([verb]) => verb === 'label').map(([, data]) => data.name),
+      tracker: f.issues.find(item => item.title === 'Release v0.42.9')?.body.split('\n\n')[0] };
+  };
+  const created = { labels: ['release:v0.42.9'], tracker: 'Patch.' };
+  assert.deepEqual(await run(outsider), { labels: [], tracker: undefined });
+  assert.deepEqual(await run({}), created);
+  assert.deepEqual(await run(outsider, [issue(43, readyTags, { milestone: structuredClone(milestone) })]), created);
+  assert.deepEqual(await run(outsider, [issue(43, readyTags, { user: { ...bot, type: 'Bot' }, body: '> gh-aw-workflow-id: go-fan' })]), created);
+  assert.deepEqual(await run(outsider, [issue(43, ['agent:tracking', 'type:roadmap'],
+    { title: 'Release v0.42.9', body: 'Old summary.', milestone: structuredClone(milestone) })]), created);
+});
+
 test('focused planner applies only the focused proposal and reports all skipped entries', async () => {
   const run = context('workflow_dispatch', { inputs: { issue_number: '42' } });
   const assignment = (number, release) => ({ ...keep(number), release, evidence: 'Verified release scope.' });

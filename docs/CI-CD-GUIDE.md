@@ -1001,9 +1001,9 @@ the agent. The job checks the author itself, in sweeps and focused runs. A trust
 maintainer comment or a recorded decision on such an issue does not lift this: set
 its milestone and its release and priority labels by hand, and the planner keeps
 them. A skipped change must still be well formed, including its release summary.
-It is skipped along with a summary that would only have created a new release for
-it; the rest of the batch applies, and the run summary and plan tracker list
-the skipped change until its issue is reviewed again.
+It is skipped along with a summary that would only have created a release or its
+label and tracker for it. The rest of the batch applies, and the run summary and
+plan tracker list the skipped change until its issue is reviewed again.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
