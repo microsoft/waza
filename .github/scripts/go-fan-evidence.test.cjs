@@ -15,7 +15,7 @@ require (
 require go.opentelemetry.io/otel/sdk v1.47.0
 `;
   const requests = [];
-  const result = await collectEvidence(manifest, endpoint => {
+  const { candidates, skipped } = await collectEvidence(manifest, endpoint => {
     requests.push(endpoint);
     switch (endpoint) {
       case 'repos/example/mono': return { private: false };
@@ -29,11 +29,70 @@ require go.opentelemetry.io/otel/sdk v1.47.0
     }
   });
   assert.equal(requests.filter(endpoint => endpoint === 'repos/example/mono').length, 1);
-  assert.deepEqual(result.map(({ module, current_tag, latest_tag }) => [module, current_tag, latest_tag]), [
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(candidates.map(({ module, current_tag, latest_tag }) => [module, current_tag, latest_tag]), [
     ['go.opentelemetry.io/otel/sdk', 'sdk/v1.47.0', 'sdk/v1.48.0'],
     ['github.com/example/mono/sdk/a', 'sdk/a/v0.4.0', 'sdk/a/v1.10.0'],
     ['github.com/example/mono/sdk/b/v2', 'sdk/b/v2.0.0', 'sdk/b/v2.4.1'],
   ]);
+});
+
+test('skips the commit pin without upstream requests and preserves eligible candidates', async () => {
+  const pin = 'v0.5.3-0.20261112181914-a84bc5ff572a';
+  const manifest = `require (
+  github.com/example/old v1.0.0
+  github.com/sigstore/protobuf-specs ${pin}
+  github.com/example/new v1.2.3-rc.20261112181914-a84bc5ff572a
+)`;
+  const requests = [];
+  const snapshot = await collectEvidence(manifest, (endpoint, paginated) => {
+    requests.push(endpoint);
+    if (paginated) return [];
+    return { private: false, pushed_at: endpoint.endsWith('/new') ? '2026-12-21T00:00:00Z' : '' };
+  });
+  assert.deepEqual(requests, [
+    'repos/example/old', 'repos/example/old/git/matching-refs/tags/v',
+    'repos/example/new', 'repos/example/new/git/matching-refs/tags/v',
+  ]);
+  assert.deepEqual(snapshot.skipped, [
+    { module: 'github.com/sigstore/protobuf-specs', version: pin, reason: 'pseudo-version' },
+  ]);
+  assert.deepEqual(snapshot.candidates.map(({ module, version, current_tag }) => [module, version, current_tag]), [
+    ['github.com/example/new', 'v1.2.3-rc.20261112181914-a84bc5ff572a', 'v1.2.3-rc.20261112181914-a84bc5ff572a'],
+    ['github.com/example/old', 'v1.0.0', 'v1.0.0'],
+  ]);
+});
+
+test('distinguishes an all-skipped snapshot from a manifest without recognized modules', async () => {
+  const pins = [
+    ['github.com/example/zero', 'v0.0.0-20240229181914-a84bc5ff572a'],
+    ['github.com/example/stable', 'v2.5.3-0.20261112181914-a84bc5ff572a+incompatible'],
+    ['github.com/example/prerelease/v2', 'v2.5.3-rc.1.0.20261112181914-a84bc5ff572a'],
+  ];
+  const manifest = pins.map(([name, pin]) => `require ${name} ${pin}`).join('\n');
+  const unexpectedRequest = endpoint => assert.fail(`Unexpected request: ${endpoint}`);
+  assert.deepEqual(await collectEvidence(manifest, unexpectedRequest), {
+    candidates: [], skipped: pins.map(([module, version]) => ({ module, version, reason: 'pseudo-version' })),
+  });
+  await assert.rejects(collectEvidence('require example.org/pkg v1.0.0', unexpectedRequest), /No direct GitHub modules/);
+});
+
+test('does not skip malformed pseudo-version lookalikes', async () => {
+  const versions = [
+    'v1.2.3-0.20260229181914-a84bc5ff572a',
+    'v1.2.0-0.20261112181914-a84bc5ff572a',
+    'v1.2.3-rc.01.0.20261112181914-a84bc5ff572a',
+    'v1.2.3-0.20261112181914-a84bc5ff572ab',
+    'v1.2.3-0.20261112181914-a84bc5ff572a+incompatible',
+  ];
+  const subdirPin = 'v2.3.1-0.20261112181914-a84bc5ff572a+incompatible';
+  const manifest = [
+    ...versions.map((version, index) => `require github.com/example/repo${index} ${version}`),
+    `require github.com/example/zzz/sdk ${subdirPin}`,
+  ].join('\n');
+  const { candidates, skipped } = await collectEvidence(manifest, (_, paginated) => paginated ? [] : { private: false });
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(candidates.map(({ current_tag }) => current_tag), [...versions, `sdk/${subdirPin}`]);
 });
 
 test('rejects missing public metadata and malformed tag responses', async () => {
@@ -47,8 +106,8 @@ test('retains current vanity-path modules as separate review candidates', async 
     ['golang.org/x/term', 'golang/term'], ['golang.org/x/text', 'golang/text'],
     ['google.golang.org/protobuf', 'protocolbuffers/protobuf-go'], ['gopkg.in/yaml.v3', 'yaml/go-yaml']];
   const manifest = modules.map(([name]) => `require ${name} v1.0.0`).join('\r\n');
-  const rows = await collectEvidence(manifest, (_, paginated) => paginated ? [] : { private: false });
-  assert.deepEqual(rows.map(row => [row.module, row.repository]), modules);
+  const { candidates } = await collectEvidence(manifest, (_, paginated) => paginated ? [] : { private: false });
+  assert.deepEqual(candidates.map(row => [row.module, row.repository]), modules);
 });
 
 test('follows tag pages exclusively through the DIFC proxy and reports transport errors', async () => {
