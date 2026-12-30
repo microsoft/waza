@@ -105,7 +105,7 @@ func TestWorkspace_SuggestNoArgs_MultiSkillCustomDir(t *testing.T) {
 	assert.Contains(t, result, "ext-b", "output should reference ext-b")
 }
 
-// [NEEDS-IMPL] Malformed .waza.yaml should not crash suggest.
+// A malformed .waza.yaml stops suggest with its error (#1696).
 func TestWorkspace_SuggestSkillWithMalformedConfig(t *testing.T) {
 	dir := t.TempDir()
 
@@ -119,7 +119,8 @@ func TestWorkspace_SuggestSkillWithMalformedConfig(t *testing.T) {
 	cmd.SetOut(out)
 	cmd.SetArgs([]string{"safe-skill"})
 	err := cmd.Execute()
-	require.NoError(t, err, "malformed .waza.yaml should not cause suggest to fail")
+	require.Error(t, err, "malformed .waza.yaml must stop suggest rather than fall back to defaults")
+	assert.Contains(t, err.Error(), ".waza.yaml line 1: invalid YAML")
 }
 
 // No args + no workspace → falls back to CWD scan (existing behavior).

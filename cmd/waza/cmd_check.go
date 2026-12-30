@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,8 +83,9 @@ func strictSpecVerdict(reports []*readinessReport) error {
 		return nil
 	}
 	return &ExitCodeError{
-		Code: CheckExitSpecViolation,
-		Err:  fmt.Errorf("spec compliance failed for %d skill(s): %s", len(failed), strings.Join(failed, ", ")),
+		Code:    CheckExitSpecViolation,
+		Err:     fmt.Errorf("spec compliance failed for %d skill(s): %s", len(failed), strings.Join(failed, ", ")),
+		Verdict: true,
 	}
 }
 
@@ -202,7 +204,7 @@ func checkFlags(cmd *cobra.Command) (string, bool, error) {
 		return "", false, err
 	}
 	if format != "text" && format != "json" {
-		return "", false, fmt.Errorf("invalid format %q: expected text or json", format)
+		return "", false, checkInvalidOptionsError(fmt.Errorf("invalid format %q: expected text or json", format))
 	}
 	strict, err := cmd.Flags().GetBool("strict")
 	if err != nil {
@@ -219,50 +221,57 @@ func runCheck(cmd *cobra.Command, args []string) error {
 
 	// If arg looks like a file path, use it directly
 	if len(args) > 0 && workspace.LooksLikePath(args[0]) {
-		skillDir := args[0]
-		if !filepath.IsAbs(skillDir) {
-			wd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("getting working directory: %w", err)
-			}
-			skillDir = filepath.Join(wd, skillDir)
-		}
-		// If the path points directly to a SKILL.md file, use its parent directory.
-		if filepath.Base(skillDir) == "SKILL.md" {
-			if info, err := os.Stat(skillDir); err == nil && !info.IsDir() {
-				skillDir = filepath.Dir(skillDir)
-			}
-		}
-		report, err := checkReadiness(skillDir, nil)
-		if err != nil {
-			return err
-		}
-		reports := []*readinessReport{report}
-		return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
+		return runCheckPath(cmd, format, strict, args[0])
 	}
 
-	// Try workspace detection
+	// An unreadable working directory would otherwise surface as a config
+	// load failure below.
+	wd, err := workspace.Getwd()
+	if err != nil {
+		return fmt.Errorf("getting working directory: %w", err)
+	}
+	// Config comes first: discovery silently ignores an invalid one, which
+	// would turn a config error into "skill not found".
+	if _, err := loadProjectConfig(wd); err != nil {
+		return err
+	}
 	wsCtx, err := resolveWorkspace(args)
+	if err != nil && len(args) > 0 {
+		return err
+	}
 	if err == nil && len(wsCtx.Skills) > 0 {
 		reports, err := runCheckForSkills(cmd, wsCtx, format)
 		return finishCheck(strict, reports, err)
 	}
 
 	// Fallback: current directory
-	skillDir := "."
+	report, err := checkReadiness(wd, nil)
+	if err != nil {
+		return err
+	}
+
+	reports := []*readinessReport{report}
+	return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
+}
+
+func runCheckPath(cmd *cobra.Command, format string, strict bool, skillDir string) error {
 	if !filepath.IsAbs(skillDir) {
-		wd, err := os.Getwd()
+		wd, err := workspace.Getwd()
 		if err != nil {
 			return fmt.Errorf("getting working directory: %w", err)
 		}
 		skillDir = filepath.Join(wd, skillDir)
 	}
-
+	// If the path points directly to a SKILL.md file, use its parent directory.
+	if filepath.Base(skillDir) == "SKILL.md" {
+		if info, err := os.Stat(skillDir); err == nil && !info.IsDir() {
+			skillDir = filepath.Dir(skillDir)
+		}
+	}
 	report, err := checkReadiness(skillDir, nil)
 	if err != nil {
 		return err
 	}
-
 	reports := []*readinessReport{report}
 	return finishCheck(strict, reports, outputCheckReport(cmd, format, reports))
 }
@@ -417,32 +426,30 @@ func padRight(s string, width int) string {
 }
 
 func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readinessReport, error) {
-	report := &readinessReport{}
-
-	// 1. Check for SKILL.md
-	skillPath := filepath.Join(skillDir, "SKILL.md")
-	if _, err := os.Stat(skillPath); errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no SKILL.md found in %s", skillDir)
-	} else if err != nil {
-		return nil, fmt.Errorf("checking SKILL.md: %w", err)
-	}
-	report.skillPath = skillPath
-
-	// 2. Load and parse SKILL.md
-	data, err := os.ReadFile(skillPath)
+	// Config comes first: a malformed config can misdirect discovery to a
+	// directory without SKILL.md.
+	cfg, err := loadProjectConfig(skillDir)
 	if err != nil {
-		return nil, fmt.Errorf("reading SKILL.md: %w", err)
+		return nil, err
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	data, err := os.ReadFile(skillPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, &checkSkillMissingError{dir: skillDir}
+	}
+	if err != nil {
+		return nil, checkInputError(fmt.Errorf("reading SKILL.md: %w", err))
 	}
 	var sk skill.Skill
 	if err := sk.UnmarshalText(data); err != nil {
 		return nil, fmt.Errorf("parsing SKILL.md: %w", err)
 	}
 	sk.Path = skillPath
-	report.skillName = sk.Frontmatter.Name
+	report := &readinessReport{skillPath: skillPath, skillName: sk.Frontmatter.Name}
 
 	// 3. Run compliance scoring
-	tokenLimit := resolveSkillTokenLimit(skillDir)
-	warnThreshold := resolveWarningThreshold(skillDir)
+	tokenLimit := resolveSkillTokenLimit(skillDir, cfg.Tokens)
+	warnThreshold := cfg.Tokens.WarningThreshold
 	complianceData, err := (&checks.ComplianceScoreChecker{TokenLimit: tokenLimit, WarningThreshold: warnThreshold}).Score(sk)
 	if err != nil {
 		return nil, err
@@ -530,14 +537,14 @@ func checkReadiness(skillDir string, wsCtx *workspace.WorkspaceContext) (*readin
 // (primary) or .token-limits.json (fallback) and returns the resolved
 // limit for SKILL.md.
 // Falls back to 0 (which lets TokenBudgetChecker use scoring.TokenSoftLimit).
-func resolveSkillTokenLimit(startDir string) int {
+func resolveSkillTokenLimit(startDir string, tokens projectconfig.TokensConfig) int {
 	// Try project config first (.waza.yaml tokens.limits section)
-	if cfg, err := projectconfig.Load(startDir); err == nil && cfg.Tokens.Limits != nil {
-		defaults := cfg.Tokens.Limits.Defaults
+	if tokens.Limits != nil {
+		defaults := tokens.Limits.Defaults
 		if defaults == nil {
 			defaults = make(map[string]int)
 		}
-		overrides := cfg.Tokens.Limits.Overrides
+		overrides := tokens.Limits.Overrides
 		if overrides == nil {
 			overrides = make(map[string]int)
 		}
@@ -569,16 +576,6 @@ func resolveSkillTokenLimit(startDir string) int {
 	return 0 // fall back to TokenBudgetChecker default (scoring.TokenSoftLimit)
 }
 
-// resolveWarningThreshold returns the configured token warning threshold
-// from .waza.yaml. Returns 0 if not configured.
-func resolveWarningThreshold(startDir string) int {
-	cfg, err := projectconfig.Load(startDir)
-	if err != nil {
-		return 0
-	}
-	return cfg.Tokens.WarningThreshold
-}
-
 // outputCheckReport dispatches to text or JSON output.
 func outputCheckReport(cmd *cobra.Command, format string, reports []*readinessReport) error {
 	if format == "json" {
@@ -607,8 +604,14 @@ func outputCheckJSON(cmd *cobra.Command, reports []*readinessReport) error {
 	if err := enc.Encode(jsonReport); err != nil {
 		return fmt.Errorf("encoding JSON: %w", err)
 	}
-	_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-	return err
+	n, err := cmd.OutOrStdout().Write(buf.Bytes())
+	if err == nil && n < buf.Len() {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		return &checkOutputError{err: err}
+	}
+	return nil
 }
 
 // buildSkillJSON converts a readinessReport to its JSON representation.

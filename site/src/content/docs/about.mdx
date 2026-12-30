@@ -128,17 +128,22 @@ Found a bug or have a feature request?
 
 ### Contribute Code
 
-1. **Fork** the repository
-2. **Create a branch** for your feature: `git checkout -b feature/my-feature`
-3. **Make changes** following the code style
-4. **Write tests** for new functionality
-5. **Run linter and tests**:
+Outside contributions start from an accepted issue. The full rules, including the advisory
+Contributor intake check on fork PRs, are in
+[CONTRIBUTING.md](https://github.com/microsoft/waza/blob/main/CONTRIBUTING.md).
+
+1. **Open or find an issue** and wait for a maintainer to add the `contributor:accepted` label
+2. **Fork** the repository
+3. **Create a branch** for your change: `git checkout -b feature/my-feature`
+4. **Make changes** following the code style, keeping the PR to at most 400 changed lines
+5. **Write tests** for new functionality
+6. **Run linter and tests**:
    ```bash
    make lint
    make test
    ```
-6. **Commit** with clear messages: `feat: Add my feature`
-7. **Push** to your fork and open a pull request
+7. **Commit** with clear messages: `feat: Add my feature`
+8. **Push** to your fork and open a pull request with a `Fixes #N` line (or `Refs #N` for partial work)
 
 ### Development Setup
 

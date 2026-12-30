@@ -5,6 +5,7 @@ const path = require('node:path');
 const {
   REPO,
   createRequestBudget,
+  openReports,
   paginateWithCap,
   priorReports,
   publishIssue,
@@ -36,6 +37,8 @@ const FIXED = new Set(['.github/workflows/waza-decide.yml', '.github/workflows/p
 const OWNERS = new Set(['shayne', 'unassigned']);
 const RUN_FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 const ISSUE_CAP = 500;
+// GitHub allows 50 blocked-by dependencies per issue; the cap only bounds a misbehaving response.
+const BLOCKER_CAP = 100;
 const BRANCH_CAP = 1000;
 const VERSION = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const CRON_GAP_CACHE = new Map();
@@ -261,6 +264,21 @@ async function issueEvents(github, budget, number) {
     { ...REPO, issue_number: number }, 100, response => response.data);
 }
 
+// Native `blocked_by` dependencies only; an issue merely mentioned in prose does not block.
+// A malformed summary fails the run; an absent one is read from the dependencies endpoint.
+async function openBlockers(github, budget, issue) {
+  const summary = issue.issue_dependencies_summary;
+  if (summary !== undefined && summary !== null) {
+    const total = summary.total_blocked_by;
+    if (!Number.isSafeInteger(total) || total < 0) throw new Error(`Invalid dependency summary for issue #${issue.number}.`);
+    if (total === 0) return [];
+  }
+  const blockers = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by',
+    { ...REPO, issue_number: issue.number }, BLOCKER_CAP);
+  return blockers.filter(blocker => blocker?.state === 'open' && Number.isSafeInteger(blocker.number))
+    .map(blocker => blocker.number);
+}
+
 async function issueAndPullInventory(github, budget) {
   const params = { ...REPO, state: 'open', sort: 'created', direction: 'asc' };
   const issues = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/issues', params, ISSUE_CAP);
@@ -390,6 +408,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
   }
 
   const { issues, pulls } = await issueAndPullInventory(github, budget);
+  const dependencyBlocked = [];
   for (const issue of issues) {
     const labels = names(issue);
     if (labels.includes('release:ready')) {
@@ -413,10 +432,17 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
         }
       }
     }
-    for (const label of ['agent:blocked', 'agent:needs-decision']) {
-      if (labels.includes(label) && ageHours(now, issue.updated_at) >= 7 * 24) {
-        const age = ageHours(now, issue.updated_at);
-        const bucket = escalation(age, 7 * 24);
+    const stalled = ['agent:blocked', 'agent:needs-decision'].filter(label => labels.includes(label));
+    if (stalled.length && ageHours(now, issue.updated_at) >= 7 * 24) {
+      const blockers = await openBlockers(github, budget, issue);
+      // Waiting on an open native blocker is a dependency, not a stalled decision.
+      if (blockers.length) {
+        dependencyBlocked.push({ issue: issue.number, blocked_by: blockers });
+        continue;
+      }
+      const age = ageHours(now, issue.updated_at);
+      const bucket = escalation(age, 7 * 24);
+      for (const label of stalled) {
         findings.push(finding('decision-stalled', `stale:${label}:#${issue.number}:${issue.updated_at}:${bucket}`,
           link(`issues/${issue.number}`), link(`issues/${issue.number}#issue-events`), age));
       }
@@ -519,6 +545,7 @@ async function buildWatchdogDigest(github, now = new Date(), budget = createRequ
     workflow_path: WORKFLOW_PATH, snapshot_sha256: sha256(fingerprints.slice().sort().join('\n')),
     workflows_monitored: workflows.length, request_count: budget.used, findings: active,
     truncation, old_branches: oldBranches, idle_copilot_branches: idleCopilotBranches,
+    dependency_blocked: dependencyBlocked,
     // Only the schedule evidence a finding can use; unscheduled workflows contribute nothing.
     latest_schedule: Object.fromEntries([...latestSchedules].map(([workflow, run]) => [workflow,
       run ? { id: run.id, created_at: run.created_at, conclusion: run.conclusion } : null])),
@@ -561,6 +588,11 @@ function parseAnnotations(digest) {
   return result;
 }
 
+function dependencyLine(entries) {
+  if (!entries.length) return 'none';
+  return entries.map(entry => `[#${entry.issue}](${link(`issues/${entry.issue}`)}) (${entry.blocked_by.length} open)`).join(', ');
+}
+
 function reportBody(digest, findings, annotations, context) {
   const rows = findings.map(entry => {
     const annotation = annotations.get(entry.fingerprint) ?? { owner: 'unassigned', rank: 3, note: '' };
@@ -581,6 +613,7 @@ function reportBody(digest, findings, annotations, context) {
     ...rows,
     '',
     `Older-than-30-day idle branches: ${digest.old_branches}. Idle (48h-30d) copilot/ branches without an open PR: ${digest.idle_copilot_branches}.`,
+    `Dependency-blocked (open native blockers, not decision-stalled): ${dependencyLine(digest.dependency_blocked ?? [])}.`,
     `Truncation: ${Object.keys(digest.truncation).length ? JSON.stringify(digest.truncation) : 'none'}.`,
     '',
     `Generated by [machine watchdog](${link(`actions/runs/${context.runId}`)}). Relates to release and developer-infrastructure health; no CI failure diagnosis is performed.`,
@@ -596,29 +629,63 @@ async function publish(github, context, annotationsJson = process.env.GH_AW_AGEN
   const digest = await buildWatchdogDigest(github, now, budget, known);
   const annotations = parseAnnotations(digest);
   const active = digest.findings;
+  const enabled = writesEnabled(WRITE_VAR);
+  // Without a new report the newest open verified report stays current, so a rerun repairs a partial supersede.
+  const keepNewest = async message => {
+    if (!enabled) return message;
+    const open = await openReports(github, budget, 'watchdog', WORKFLOW_PATH);
+    return supersede(github, budget, open, open[0]?.issue_number, message);
+  };
   if (previous.some(marker => marker.snapshot === digest.snapshot_sha256)) {
-    return `Machine watchdog snapshot ${digest.snapshot_sha256} was already reported.`;
+    return keepNewest(`Machine watchdog snapshot ${digest.snapshot_sha256} was already reported.`);
   }
   let findings = active.map(item => ({ ...item, new: !known.has(item.fingerprint) }));
-  if (!findings.some(item => item.new)) return 'No new machine-watchdog fingerprints; no report created.';
+  if (!findings.some(item => item.new)) return keepNewest('No new machine-watchdog fingerprints; no report created.');
   const body = reportBody(digest, findings, annotations, context);
   const finalMarkers = await priorReports(github, budget, 'watchdog', WORKFLOW_PATH, new Date(digest.snapshot));
   const finalKnown = new Set(finalMarkers.flatMap(marker => marker.fingerprints ?? []));
   if (finalMarkers.some(marker => marker.snapshot === digest.snapshot_sha256) ||
       !findings.some(item => !finalKnown.has(item.fingerprint))) {
-    return 'A concurrent machine-watchdog report covered this snapshot or its new fingerprints.';
+    return keepNewest('A concurrent machine-watchdog report covered this snapshot or its new fingerprints.');
   }
   findings = active.map(item => ({ ...item, new: !finalKnown.has(item.fingerprint) }));
+  const open = enabled ? await openReports(github, budget, 'watchdog', WORKFLOW_PATH) : [];
+  if (enabled && budget.used + 1 + 2 * open.length > budget.limit) {
+    throw new Error(`Request budget cannot cover the report and superseding ${open.length} prior report(s).`);
+  }
   const result = await publishIssue(github, {
     budget,
-    enabled: writesEnabled(WRITE_VAR),
+    enabled,
     title: `${TITLE_PREFIX}${new Date(digest.snapshot).toISOString().slice(0, 10)} automation health`,
     body: reportBody(digest, findings, annotations, context),
     labels: LABELS,
     core,
     reason: `${findings.filter(item => item.new).length} new automation-health fingerprint(s) observed; cutover variable ${WRITE_VAR} is not exactly true.`,
   });
-  return result.markdown;
+  if (!result.created) return result.markdown;
+  return supersede(github, budget, open, result.number, result.markdown);
+}
+
+// Closes every open verified report except `current`. Issue numbers come only from the verified open-report scan;
+// annotations never name an issue.
+async function supersede(github, budget, open, current, message) {
+  const stale = open.filter(marker => marker.issue_number !== current);
+  if (!stale.length) return message;
+  if (!Number.isSafeInteger(current)) throw new Error('Current report number is unavailable; prior reports were not superseded.');
+  if (budget.used + 2 * stale.length > budget.limit) {
+    throw new Error(`Request budget cannot cover superseding ${stale.length} prior report(s).`);
+  }
+  for (const { issue_number: issueNumber } of stale) {
+    try {
+      budget.consume('POST /repos/{owner}/{repo}/issues/{issue_number}/comments');
+      await github.rest.issues.createComment({ ...REPO, issue_number: issueNumber, body: `Superseded by #${current}.` });
+      budget.consume('PATCH /repos/{owner}/{repo}/issues/{issue_number}');
+      await github.rest.issues.update({ ...REPO, issue_number: issueNumber, state: 'closed', state_reason: 'not_planned' });
+    } catch (error) {
+      throw new Error(`Report #${current} is current, but superseding #${issueNumber} failed: ${error.message}`, { cause: error });
+    }
+  }
+  return `${message}\n\nSuperseded ${stale.length} prior report(s) with #${current}.`;
 }
 
 module.exports = {

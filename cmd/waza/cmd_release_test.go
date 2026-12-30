@@ -214,7 +214,7 @@ func TestSelectedReleasePolicyExitBoundary(t *testing.T) {
 				cmd.SetErr(io.Discard)
 				err := cmd.Execute()
 				var exit *ExitCodeError
-				if !errors.As(err, &exit) || exit.Code != 1 || !strings.Contains(out.String(), "invalid") {
+				if !errors.As(err, &exit) || exit.Code != 1 || exit.Verdict || !strings.Contains(out.String(), "invalid") {
 					t.Fatalf("strict selection error=%v output=%s", err, out.String())
 				}
 			})
@@ -274,7 +274,7 @@ func TestSelectedReleaseRendering(t *testing.T) {
 	var out bytes.Buffer
 	err := runControlledAssessment(&out, filepath.Join(t.TempDir(), "missing"), "collection", "human")
 	var exit *ExitCodeError
-	if !errors.As(err, &exit) || exit.Code != 1 || !strings.Contains(out.String(), "invalid") {
+	if !errors.As(err, &exit) || exit.Code != 1 || exit.Verdict || !strings.Contains(out.String(), "invalid") {
 		t.Fatalf("unreadable selected policy passed: %v", err)
 	}
 }

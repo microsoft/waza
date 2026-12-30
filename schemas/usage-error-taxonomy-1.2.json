@@ -87,6 +87,31 @@
       "coordinates": [{"event": "command_completed", "command": "run", "surface": null, "outcome": "runtime_error", "taxonomy_version": "1.2", "error_code": "run_no_tasks_selected", "error_stage": "input", "classification": "expected_configuration"}]
     }
   ],
+  "fault_classes": {
+    "user": "A file, flag, argument, environment variable or config value the user controls. The CLI says it is a setup problem, not a waza bug.",
+    "external": "An outside service such as authentication, network, model provider or rate limits. The CLI names the service.",
+    "waza": "A defect in waza. Any failure without an error_code also counts as waza, so the unclassified share is tracked as possible defects.",
+    "rule": "Fault, service and hint are static per error_code and are never event fields. Every code in taxonomies 1.0, 1.1 and 1.2 has exactly one faults item; later v0.43.0 codes append here."
+  },
+  "faults": [
+    {"error_code": "aggregate_invalid_input", "fault": "user", "hint": "Check the aggregate inputs against the manifest-aggregate-1.0 schema."},
+    {"error_code": "isolation_invalid_input", "fault": "user", "hint": "Check the isolation request and host declaration against the execution-isolation-1.0 schema."},
+    {"error_code": "copilot_provider_failed", "fault": "user", "hint": "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+    {"error_code": "copilot_start_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+    {"error_code": "copilot_auth_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+    {"error_code": "copilot_session_create_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry later, and check the GitHub Copilot service status and your rate limits."},
+    {"error_code": "copilot_session_send_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry later, and check the GitHub Copilot service status and your rate limits."},
+    {"error_code": "run_spec_not_found", "fault": "user", "hint": "Check the eval spec path, or run from the directory that contains it."},
+    {"error_code": "run_spec_invalid", "fault": "user", "hint": "Fix the eval spec errors shown above; the eval YAML reference lists every field."},
+    {"error_code": "run_module_offline_unavailable", "fault": "user", "hint": "Run `waza get` while online to cache the module, then retry offline."},
+    {"error_code": "run_program_grader_untrusted", "fault": "user", "hint": "Trust the remote program grader with `waza add --allow-exec`, or remove it from the spec."},
+    {"error_code": "run_copilot_provider_failed", "fault": "user", "hint": "Check COPILOT_PROVIDER_BASE_URL and the related custom provider settings."},
+    {"error_code": "run_copilot_start_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry, and if it keeps failing check that the Copilot runtime can start on this machine."},
+    {"error_code": "run_copilot_auth_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Sign in with `copilot login`, or set GITHUB_TOKEN in CI, using an account with Copilot access."},
+    {"error_code": "run_copilot_session_create_failed", "fault": "external", "service": "GitHub Copilot", "hint": "Retry later, and check the GitHub Copilot service status and your rate limits."},
+    {"error_code": "run_setup_hook_failed", "fault": "user", "hint": "Fix the before_run hook in the eval spec; run its command by hand to see the error."},
+    {"error_code": "run_no_tasks_selected", "fault": "user", "hint": "Check the task files and any task or tag filters, because none were selected."}
+  ],
   "authoritative_emission": {
     "direct_command": "Each fault is classified once, on the waza run command_completed event. waza run benchmark execution_completed events stay 1.0."
   },

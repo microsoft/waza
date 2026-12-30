@@ -36,7 +36,7 @@ func runControlledAssessment(out io.Writer, policyPath, directory, format string
 		return &ExitCodeError{Code: 1, Err: err}
 	}
 	if !d.Accepted {
-		return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected release policy did not pass")}
+		return &ExitCodeError{Code: 1, Err: fmt.Errorf("selected release policy did not pass"), Verdict: assessmentError == nil}
 	}
 	return nil
 }

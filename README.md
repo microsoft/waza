@@ -283,6 +283,12 @@ contract and the
 
 ## Quick Start
 
+`waza run` uses defaults if `.waza.yaml` is absent. If the file is invalid,
+the command reports a setup problem and exits with code 2 before running the
+evaluation. See the
+[project configuration reference](https://microsoft.github.io/waza/reference/waza-yaml/)
+to correct the reported problem.
+
 For contributor regression gates and sanitized MCP, CLI, and repository
 recorded-outcome examples, see the [compatibility corpus](docs/COMPATIBILITY.md)
 and [example guide](examples/compatibility/README.md). Run `NO_COLOR=1 make test-compat`
@@ -662,8 +668,11 @@ but does not authenticate its assertion or change the execution outcome. See
 [portable external execution adapters](site/src/content/docs/guides/runner-adapters.mdx).
 
 **Release qualification (available in v0.42.0):** the manual `Release
-Qualification` workflow accepts only the exact current `main` commit and
-uploads evidence and an assurance package to that workflow run. It creates no
+Qualification` workflow accepts the exact current `main` commit or, after
+`main` moves on, the newest release-metadata commit while `main` still carries
+its version, dispatched from a pinned `release-candidate/vX.Y.Z` branch (see
+[candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)).
+It uploads evidence and an assurance package to that workflow run. It creates no
 version tag, GitHub Release, or public registry image. The tag release path
 reuses the same validation, binary/image build, attestations, offline
 verification, and evidence packaging before publication. Only the tag-release
@@ -783,6 +792,8 @@ enforcement**. Invalid configuration exits 1; unresolved/unsupported prerequisit
 warn and exit 0 unless `--strict` selects exit 1. Existing `run`, `grade`, `check`,
 and `gate` behavior is unchanged. The independently versioned `waza.preflight`
 report is not evaluation results and is excluded from results/dashboard discovery.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; the JSON `executor` field is unchanged.
 Ref-only eval graders with a missing pinned cache stay unresolved: their effective
 name is supplied by the preset/fallback after expansion. Known explicit duplicate
 names remain invalid. Task/checkpoint graders still require inline declarations.
@@ -1988,7 +1999,7 @@ injection or a complete waza verdict from filesystem rewards alone.
 
 Run graders against agent output without executing an agent. Designed for standalone grading of previous eval runs.
 
-File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model. The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
+File-based checks ordinarily require the actual preserved agent workspace, selected with `--workspace`; neither snapshot hashes nor a successful replay supplies that state. Prompt graders can contact the configured judge model; legacy prompt graders judge the saved final output, and the judge starts only when such a grader runs (`continue_session` graders are rejected because the actor session has ended). The explicit `--evidence-snapshot` mode instead verifies selected captured files for a narrow file-only operation on Linux/macOS, without model calls.
 
 Final prompt graders can opt into `config.evidence_context: {}` to judge frozen
 task/conversation/tool/output evidence in a fresh isolated session, without actor
@@ -2724,7 +2735,7 @@ config:
   trigger_skill_routing: true
 ```
 
-`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior.
+`trigger_skill_routing` only has an effect when `inject_skill_body: false`; it adds an eval-only instruction to invoke the target skill when the task is in scope, without injecting the skill body or changing ordinary evaluation behavior. An agent-only target (an `.agent.md` with no `SKILL.md`) cannot be invoked through the skill tool, so routing is omitted with a warning.
 
 ### CSV Dataset Support
 
@@ -3145,10 +3156,11 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 - **[Tutorial](docs/TUTORIAL.md)** - Getting started with writing skill evals
 - **[CI Integration](docs/SKILLS_CI_INTEGRATION.md)** - GitHub Actions workflows for skill evaluation
 - **[Token Management](docs/TOKEN-LIMITS.md)** - Tracking and optimizing skill context size
+- **[Troubleshooting Errors](https://microsoft.github.io/waza/reference/errors/)** - What the fault line after an error means, `WAZA_ERROR_FORMAT=json`, and every error code with its fix
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for coding guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how outside contributions are accepted (an accepted issue first, then a linked PR) and [AGENTS.md](AGENTS.md) for coding guidelines.
 
 - Use [conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, etc.)
 - Go CI is required: `Build and Test Go Implementation` and `Lint Go Code` must pass

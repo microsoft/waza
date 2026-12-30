@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,12 @@ import (
 	"github.com/microsoft/waza/internal/projectconfig"
 	"github.com/microsoft/waza/internal/workspace"
 )
+
+// errNoSkillsDetected marks workspace detection that found no skill.
+var errNoSkillsDetected = errors.New("no skills detected in workspace; provide a path or skill name")
+
+// errNoWorkspaceEval marks a detected skill that has no eval file.
+var errNoWorkspaceEval = errors.New("no eval file found")
 
 type projectWorkspaceDetectPaths struct {
 	configDir string
@@ -72,7 +79,7 @@ func configDetectOptions() []workspace.DetectOption {
 //   - No args + multi-skill workspace → returns context with all skills
 //   - No workspace detected → returns error
 func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
-	wd, err := os.Getwd()
+	wd, err := workspace.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("getting working directory: %w", err)
 	}
@@ -88,7 +95,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 			return ctx, nil
 		}
 		if ctx.Type == workspace.ContextNone {
-			return nil, fmt.Errorf("no workspace detected and %q is not a file path", arg)
+			return nil, workspace.MarkSkillNotFound(fmt.Errorf("no workspace detected and %q is not a file path", arg))
 		}
 		si, err := workspace.FindSkill(ctx, arg)
 		if err != nil {
@@ -102,7 +109,7 @@ func resolveWorkspace(args []string) (*workspace.WorkspaceContext, error) {
 	case workspace.ContextSingleSkill, workspace.ContextMultiSkill:
 		return ctx, nil
 	default:
-		return nil, fmt.Errorf("no skills detected in workspace; provide a path or skill name")
+		return nil, errNoSkillsDetected
 	}
 }
 
@@ -132,7 +139,7 @@ func resolveEvalPath(si *workspace.SkillInfo) (string, error) {
 		return "", err
 	}
 	if evalPath == "" {
-		return "", fmt.Errorf("no eval file found for skill %q", si.Name)
+		return "", fmt.Errorf("%w for skill %q", errNoWorkspaceEval, si.Name)
 	}
 	return evalPath, nil
 }

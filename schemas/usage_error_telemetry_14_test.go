@@ -14,8 +14,8 @@ import (
 // Pinned so the collector mirror can prove byte-identical contract files.
 const (
 	usageError14SchemaSHA256   = "960dcc0e34dad8fea7f6276487d69c9bd2446a163ede4623450f0148e99469d8"
-	usageError12TaxonomySHA256 = "286d35589578453b0f7fc42ff9c1214774437c02e466ae915d1f6f8925221c03"
-	usageError14ManifestSHA256 = "2be01201b77795710c5a17686a6170d526e593b5bf4a87b538eb4e875aa5ea08"
+	usageError12TaxonomySHA256 = "b8142c655c00cbd5f4f5eb0cc572e306e7cf2b8d2a227c133ac6fadf037a7068"
+	usageError14ManifestSHA256 = "aa37dbc5fc3ad8063ae22ea54faed65684619a533090ab35b7063d0dae7a1c62"
 )
 
 func TestUsageErrorTelemetry14CanonicalArtifacts(t *testing.T) {

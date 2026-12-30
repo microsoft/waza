@@ -304,8 +304,9 @@ func runGate(out io.Writer, opts *gateOptions) error {
 	// short message so callers using runGate directly (tests, library use)
 	// receive context.
 	return &ExitCodeError{
-		Code: report.ExitCode,
-		Err:  fmt.Errorf("waza gate: %s (exit %d)", report.Outcome, report.ExitCode),
+		Code:    report.ExitCode,
+		Err:     fmt.Errorf("waza gate: %s (exit %d)", report.Outcome, report.ExitCode),
+		Verdict: true,
 	}
 }
 

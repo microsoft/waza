@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { artifactId, repo, verifyRun } = require('./run-source.cjs');
 const { planCheck: plan, publish } = require('./publish-pull.cjs');
-const { reviewSha256 } = require('./verdict-v1.cjs');
+const { confirmationSha256, reviewSha256 } = require('./verdict-v1.cjs');
 const hex = letter => letter.repeat(40);
 const [base, head, target, executed, trusted, root, updated] = [...'abcdef0'].map(hex);
 const dispatcher = '.github/workflows/independent-review-dispatch.yml';
@@ -11,9 +11,9 @@ const producer = '.github/workflows/independent-review-evidence.yml';
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 42, base, head, target, run: '56', attempt: '2',
   reviewSha256: reviewSha256('reviewed\n') };
 const { reviewSha256: _digest, ...commits } = source;
-const planCheck = (get, identity, readVerdict, text = 'reviewed\n') => plan(get, identity, readVerdict, reviewed => {
+const planCheck = (get, identity, readVerdict, diff = 'reviewed\n', context) => plan(get, identity, readVerdict, reviewed => {
   assert.deepEqual(reviewed, commits);
-  return text;
+  return { diff, context };
 });
 const author = { pr: 42, head, model: 'human', attestation: 9 };
 const user = { login: 'operator', id: 8, type: 'User' };
@@ -27,7 +27,7 @@ function fixture() {
     referenced_workflows: [{ path: `microsoft/waza/${producer}@${executed}`, ref: 'refs/heads/main', sha: executed }] };
   const latest = { ...run }, live = { number: 42, state: 'open', draft: false, merge_commit_sha: target,
     head: { sha: head }, base: { sha: base, ref: 'main', repo: repository }, user };
-  const blobs = [dispatcher, producer, ...['snapshot', 'review', 'verdict-v1'].map(n => `.github/independent-review/${n}.cjs`)]
+  const blobs = [dispatcher, producer, ...['snapshot', 'review', 'verdict-v1', 'cited-context'].map(n => `.github/independent-review/${n}.cjs`)]
     .map(path => ({ path, mode: '100644', type: 'blob', sha: base }));
   const name = 'independent-review-v1-56-2';
   const artifact = { id: 234, name, size_in_bytes: 300, expired: false,
@@ -62,6 +62,20 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   f.live.base.sha = root;
   f.live.merge_commit_sha = updated;
   const check = await planCheck(f.get, identity, bytes(verdict));
+  assert.equal(check.output.text, undefined);
+  const refuted = { ...verdict, findings: [{ severity: 'medium', path: 'a.go', line: 4, message: 'Unknown key.', disposition: 'refuted' }],
+    confirmer: [{ requested: 'claude-sonnet-5.5', model: 'claude-sonnet-5.5', family: 'claude', responseId: 'confirm' }] };
+  const context = '{"target":"ccc","files":[{"path":"a.go","kind":"whole","excerpts":[{"startLine":1,"text":"safe"}]}]}';
+  assert.equal((await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context)).conclusion, 'failure');
+  refuted.source = { ...source, reviewSha256: confirmationSha256('reviewed\n', refuted.findings, context) };
+  const advisory = await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context);
+  assert.equal(advisory.conclusion, 'success');
+  assert.equal((await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context.replace('safe', 'unsafe'))).conclusion, 'failure');
+  assert.equal((await planCheck(f.get, identity, bytes({
+    ...refuted, findings: [{ ...refuted.findings[0], line: 5 }],
+  }), 'reviewed\n', context)).conclusion, 'failure');
+  assert.match(advisory.output.summary, /claude-sonnet-5\.5 refuted 1 advisory finding/);
+  assert.equal(advisory.output.text, '- Advisory (medium) `a.go:4`: Unknown key.');
   assert.equal(await publish(f.get, (route, method, body) => {
     assert.deepEqual([route, method, body.conclusion, body.head_sha], [`${repo}/check-runs`, 'POST', 'success', head]);
     assert.deepEqual(JSON.parse(body.external_id), { v: 1, pr: 42, ref: 'main', base, head, run: 56, attempt: 2,

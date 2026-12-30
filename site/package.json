@@ -20,7 +20,7 @@
   "dependencies": {
     "@astrojs/mdx": "^8.2.0",
     "@astrojs/starlight": "^0.43.3",
-    "astro": "^7.4.14",
+    "astro": "^7.5.0",
     "rehype-parse": "^9.0.1",
     "rehype-remark": "^10.0.1",
     "remark-gfm": "^4.0.1",
@@ -35,6 +35,11 @@
     "typescript": "7.1.2"
   },
   "overrides": {
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.1",
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0",
+      "domutils": "4.1.0"
+    }
   }
 }

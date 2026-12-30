@@ -63,7 +63,10 @@ checks (`Lint`, `ubuntu-latest`, `windows-latest`, and
   rather than run number, and waits until it finishes, up to 100 minutes.
   If eligible validation runs tie at the newest start time, selection fails
   closed because second-resolution timestamps cannot order their attempts.
-  Metadata-only runs are excluded before checking for that ambiguity.
+  Metadata-only runs are excluded before checking for that ambiguity, and so
+  are tied runs that completed as cancelled, such as the run concurrency
+  cancels when a PR opens with a label. If exactly one tied run is left, it is
+  the source; otherwise selection still fails closed.
 - It downloads that run's newest unexpired source-bound completeness plan
   (`pr-completeness-plan-<run>-<attempt>`), resolved from the run's actual
   artifacts rather than job attempts: a partial rerun relabels retained jobs
@@ -356,13 +359,41 @@ are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
 sizes (`null` for an absent side). A PR whose only changes are binary still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
-the complete reviewed text. The publisher rebuilds that text from the bound
-commits and rejects a verdict whose digest differs, so a verdict covers only
-the manifest it reviewed. An incomplete review and a
+the complete diff for verdicts without findings. For verdicts with findings,
+it also binds the ordered findings (without dispositions) and the exact cited
+context sent to the confirmer. The publisher reconstructs the input from the
+bound commits and rejects a verdict whose digest differs. An incomplete review and a
 review with blocking findings are distinct nonpassing artifacts. The reviewer
 accepts one tool-free response: a single answer message, or commentary chunks
 of one API request ending in its final answer. See the
 [v1 validator](../.github/independent-review/verdict-v1.cjs).
+
+**Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
+A MEDIUM or HIGH finding from one model family blocks only after a second
+family confirms it. When the deciding reviewer returns findings, the first
+available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
+author's and the reviewer's families, receives the findings, the same diff,
+and the regular UTF-8 files they cite from the exact test-merge commit
+used for the diff. The reviewer gets no extra files. Context is limited
+to 8 KiB of JSON per file and 81 KiB total. For oversized files, the
+enclosing Git function context is included where it fits, using the
+same test-merge line numbers as the findings.
+Missing files, unavailable context, and omitted citations
+are labeled rather than silently truncated. The confirmer treats all of
+this as untrusted data and answers `confirmed` or `refuted` for each finding.
+Its runtime model must equal the
+requested model. Unavailable and unconfirmed confirmers are recorded, and the next
+one is tried. A reply that is not the contracted JSON object, including prose or
+fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+candidates fall back the same way. If no candidate replies validly, the job fails
+with an explicit error and writes no verdict. Each invalid reply logs one
+fixed-format reason to stderr, and the reply text itself is never logged.
+verdict.json then keeps
+`findings`, each with a `disposition`, and a `confirmer` chain recording the
+second model. The verdict is `pass` only when every finding is `refuted`; the
+publisher reports those findings as advisory in the check output. Any
+`confirmed` finding, or no available confirmer (every finding `unverified`),
+keeps the verdict `findings`, so the gate never weakens silently.
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
@@ -541,6 +572,15 @@ was cancelled before its lint step could report success and upload a receipt.
 The split gives the controls and each platform separate budgets; the old
 combined-job p95 is not a measurement of the new jobs.
 
+Both Go Lint jobs check out only the tested commit and its parents, without
+tags or LFS objects. The checkout's three-minute cap bounds its built-in
+retries; a 30-second Git HTTP low-speed cutoff makes stalled transfers
+retryable. The platform workers fetch only the selected complexity base when
+needed, with one bounded retry; the aggregate job keeps its tested-parent
+receipt checks and bounds their history fallback separately. The
+`TestGoLintUsesBoundedShallowCheckouts` check prevents regression to the
+whole-repository checkout that stalled the merge queue in [#1755](https://github.com/microsoft/waza/issues/1755).
+
 To revise a budget, use `gh run view <run-id> --attempt <n> --json jobs` on
 recent comparable Actions attempts. Record the run IDs, attempt numbers and
 selection criteria; compute p95 from successful `completedAt - startedAt`
@@ -618,12 +658,16 @@ pushes, without requiring golangci-lint. A stale or grown baseline fails
 locally before CI.
 
 The separate Git base guard rejects baseline additions or increases even if
-source and snapshot change together. Local checks use `origin/main`;
+source and snapshot change together. Local checks compare against the merge base
+of `HEAD` and `origin/main`, so a branch cut before main lowered or removed an
+entry is not charged for functions it never touched;
 `WAZA_COMPLEXITY_BASE` can specify the actual selected base commit for a stack.
 CI passes the authoritative PR base SHA, push-before SHA, freshly fetched main
 for dispatch, or exact release source SHA, and retains the necessary history. Missing/unresolved base
 evidence fails. The initial reviewed bootstrap is allowed only against
-`ed7f940dd7364e7c4193a2745dac0eac1c5903a7`; a later deletion cannot reactivate it.
+`ed7f940dd7364e7c4193a2745dac0eac1c5903a7` selected through `WAZA_COMPLEXITY_BASE`;
+a later deletion cannot reactivate it, and a local merge base without the
+baseline fails until the branch merges `origin/main`.
 Run `go run ./.github/scripts/complexity check` to exercise both the current-tree
 ratchet and this base guard. Release checks compare the already-landed source
 baseline to itself; PR, push, and dispatch admission enforce shrink-only changes.
@@ -949,7 +993,17 @@ dispatches and sweeps the repository daily. The planner runs one batch at a
 time and queues up to 100 pending runs without replacing an earlier dispatch.
 Focused batches can omit `releases` when there are no release summaries;
 assigning a version still requires its summary. Agent jobs read; separate
-threat-gated jobs validate proposals before writing.
+threat-gated jobs validate proposals before writing. A malformed batch writes
+nothing. The apply job skips a release or priority change that the agent marked
+`verified: false`. It also skips one for an issue whose author lacks write access,
+whatever the agent claimed, because that issue's title and body were withheld from
+the agent. The job checks the author itself, in sweeps and focused runs. A trusted
+maintainer comment or a recorded decision on such an issue does not lift this: set
+its milestone and its release and priority labels by hand, and the planner keeps
+them. A skipped change must still be well formed, including its release summary.
+It is skipped along with a summary that would only have created a release or its
+label and tracker for it. The rest of the batch applies, and the run summary and
+plan tracker list the skipped change until its issue is reviewed again.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory
@@ -976,6 +1030,14 @@ run, was unchanged when the run began, and afterwards holds exactly the planner'
 own label, milestone and stack-plan writes. Every other comment must be unchanged
 and must predate the run, and the stack-plan comment must still be the exact
 revision this pass wrote.
+The planner removes `release:ready` from a release tracker before it changes the
+tracker's scope or verified markers, and adds it back only after writing them,
+when the tracker is still ready. After writing new markers it also removes a
+`release:ready` that another actor added while they changed, so when the run
+succeeds the approval event follows the new markers. A failed first removal
+leaves the approved markers unchanged. If a later step fails, the planner has
+not approved the new markers, but a grant another actor made during the run can
+remain until the tracker is re-approved.
 A member the planner left untouched must keep its `updated_at`. Any other change
 during the run withdraws it, and an explicit in-focus `not-ready` review withdraws a
 recorded verification, even when gating scheduling later marks the issue ready.
@@ -997,8 +1059,10 @@ without reading their history.
 An invalid or unavailable target fails rather than falling back to a sweep.
 Titles, branch names and text by authors without write access are withheld. The apply job
 never writes a batch with `complete: false`, and rejects a complete batch whose
-digest snapshot predates the run, that omits required issue coverage, or that lists an
-issue in, or proposed for, an unpublished release as a closure candidate.
+digest snapshot predates the run or that omits required issue coverage.
+Outside the disputed workflow finding path, it accepts a closure candidate in
+or proposed for an unpublished release only with a linked closing PR whose
+merge commit is on `main` and no still-open closing PR.
 Closure candidates are reported in the run summary, and in the plan tracker on
 full passes. These checks also run when writes are disabled.
 
@@ -1095,7 +1159,11 @@ monitors only registered gh-aw `*.lock.yml` workflows plus
 diagnose ordinary CI failures. It reports stalled, failed, disabled, orphaned,
 release, registry, review and idle-branch evidence, with links, fingerprint
 dedupe, per-kind and total caps, and no issue titles, bodies, comments, logs or
-commit messages in the digest. The CI coach instead uses successful
+commit messages in the digest. An `agent:blocked` or `agent:needs-decision`
+issue idle for seven days is `decision-stalled` unless one of its native
+`blocked_by` dependencies is open; such an issue is listed as dependency-blocked
+instead, and a blocker mentioned only in prose does not count. The CI coach
+instead uses successful
 `go-ci.yml` push runs on `main` from the last 14 days, reports p50/p90/max
 wall/job timing and runner-minutes, and names the job with the longest median
 (dependencies are not measured, so it is not called the critical path). It
@@ -1107,10 +1175,17 @@ finishes while the agent works, the publisher withholds them rather than
 attaching them to different evidence.
 
 Both agents are read-only. A separate code-rendered safe job recomputes the
-digest, verifies prior markers against the originating workflow run and may
-make only one `issues.create` call. `WAZA_WATCHDOG_WRITES` and
-`WAZA_CI_COACH_WRITES` must each be exactly `true` to write; leave both unset
-during cutover review. Reports never close, label, rerun or merge anything.
+digest, verifies prior markers against the originating workflow run and makes
+one `issues.create` call. With writes enabled, the watchdog leaves only its
+newest open verified report open: after creating a report, and on runs that
+create none, a separate scan of open reports (not limited to the 90-day marker
+memory) finds every other bot-authored watchdog report whose marker and
+originating run verify, and closes it with a `Superseded by #N.` comment and the
+`not_planned` reason, so a later run repairs a partially failed close. Previews
+close nothing, and a failed close fails the job after naming the current report.
+`WAZA_WATCHDOG_WRITES` and `WAZA_CI_COACH_WRITES` must each be exactly `true`
+to write; leave both unset during cutover review. Reports never label, rerun or
+merge anything, and the coach never closes one.
 Watchdog fingerprints deduplicate within the verified 90-day memory, while the
 coach emits at most one report per ISO week. Release observation is limited to
 a `release:ready` tracker that has not produced a GitHub release; hosted release
@@ -2043,16 +2118,24 @@ waza run evals/my-skill/eval.yaml \
 ### Approval-Based Releases
 
 The [Release scope guard](../.github/workflows/release-scope-guard.yml)
-reopens issues closed as completed in a `vX.Y.Z` milestone until a non-draft
-GitHub release is published for that exact tag. A published prerelease for the
-exact tag counts; a tag alone or a draft does not. The guard leaves scope drops
-(`not_planned` and `duplicate`) and post-publication closeout untouched.
-Fixing PRs keep `Closes #N`. The guard reopens the issue without removing the
-merged closing PR link, so the planner can count the fix toward `release:ready`
-when that PR merged into `microsoft/waza:main`. Use `Refs #N` for trackers and
-for issues the PR only partly fixes. The guard handles delivered issue-close
-events; GitHub does not start it for closures made with another workflow's
-default `GITHUB_TOKEN`.
+keeps completed issues closed when GitHub records a closing PR merged to
+`microsoft/waza:main` or a closing commit on `main`. Use `Fixes #N` when a PR
+completes the issue. Use `Refs #N` for partial stack layers, umbrella issues,
+and release trackers; only the last layer that completes an issue closes it.
+
+For a manual close of a historical fix, the issue needs a native GitHub
+closing PR link to a verified fix on `main` and no still-open closing PR.
+A comment citing a PR is not sufficient. Other completed issues in a `vX.Y.Z`
+milestone are reopened until GitHub publishes a non-draft release for that
+exact tag. A published prerelease for that tag counts; a tag alone or a draft
+does not. The guard leaves `not_planned` and `duplicate` scope drops and
+post-publication closeout untouched. It handles delivered issue-close events;
+GitHub does not start it for closures made with another workflow's default
+`GITHUB_TOKEN`.
+
+The guard requires the latest timeline transition to be a closure whose
+timestamp is within two seconds of the issue's live `closedAt`. If those
+timestamps do not match within that window, the guard fails without reopening.
 
 ```yaml
 - name: Check score before release
