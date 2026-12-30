@@ -54,7 +54,8 @@ When no path is given, workspace detection determines what to analyze:
 
 If the first argument looks like a skill name (no path separators or file
 extension), it is resolved via workspace detection to scope suggestions to
-that skill's directory.`,
+that skill's directory. If no skill has that name but a file or directory of
+that name exists, it is treated as a path.`,
 		Args:          cobra.ArbitraryArgs,
 		RunE:          runSuggest,
 		SilenceErrors: true,
@@ -120,16 +121,17 @@ func runSuggest(cmd *cobra.Command, args []string) error {
 		// Explicit paths — use as-is (escape hatch)
 		filePaths = args
 	} else if len(args) > 0 {
-		// Skill name — resolve via workspace with config options
-		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)
-		if ctxErr != nil {
-			return fmt.Errorf("detecting workspace: %w", ctxErr)
+		// Skill name — resolve via workspace with config options, falling back
+		// to a path when no such skill exists but the path does
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], opts...)
+		if resolveErr != nil {
+			return resolveErr
 		}
-		si, findErr := workspace.FindSkill(ctx, args[0])
-		if findErr != nil {
-			return findErr
+		if isPath {
+			filePaths = args
+		} else {
+			rootDir = skillDir
 		}
-		rootDir = si.Dir
 	} else {
 		// No args: workspace-aware mode
 		ctx, ctxErr := workspace.DetectContext(rootDir, opts...)

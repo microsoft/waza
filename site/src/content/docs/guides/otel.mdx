@@ -28,11 +28,19 @@ graph TD
   Turn2 -.-> Tool2["tool observation (timing unavailable)"]
 ```
 
-Attributes reuse OpenTelemetry **GenAI** semantic convention keys
-(`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`,
-`gen_ai.usage.output_tokens`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, …)
-where applicable. These conventions are evolving; Waza observation events are
-not individual GenAI operation spans.
+Waza reuses the following attributes from
+[OpenTelemetry GenAI semantic conventions v0.1.0](https://github.com/open-telemetry/semantic-conventions-genai/tree/d0e74ba6c48bcc4ded473b1828a8212f06b23753)
+at commit `d0e74ba6c48bcc4ded473b1828a8212f06b23753`. The attributes are
+in Development status; Waza's spans and observation events are not all
+individual GenAI operation spans.
+
+| GenAI attribute | Where and what Waza emits |
+| --- | --- |
+| `gen_ai.operation.name` | `execute_tool` on tool-call spans and tool observation events; absent on turns. |
+| `gen_ai.request.model` | Configured model identifier, when nonempty, on eval and turn spans. |
+| `gen_ai.response.model` | Reported model identifier on model observations and per-model usage events. |
+| `gen_ai.tool.name`, `gen_ai.tool.call.id` | Recorded tool name and, when nonempty, call ID on tool-call spans and tool observation events. |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` | Integer token counts on available `waza.usage` events, including recorded zero. |
 
 Post-execution usage and untimed diagnostic events are timestamped at the
 observed actor-execution end, within the exported turn interval. Projection
@@ -55,9 +63,10 @@ does not establish an API-call end boundary: no model-call span is synthesized
 from that timestamp and a reported duration. Missing IDs stay missing; counting
 these events is not a verified count of unique calls.
 
-Turns report the configured engine as `waza.eval.engine`; a mock or custom
-engine is never labeled `gen_ai.system=github_copilot`. Engine identity does not
-establish a model provider's identity, including when Copilot routes to BYOK.
+Turns report the configured engine as `waza.eval.engine`. Engine identity does
+not establish a model provider's identity, including when Copilot routes to
+BYOK. A turn wraps a Waza executor call across engine types, so it is not
+labeled as a chat completion or as a GenAI agent operation.
 
 ### Usage scope and units
 
@@ -77,7 +86,7 @@ turn. Older diagnostic observations may be dropped.
 | `waza.usage.scope=execution_delta` | Engine-declared non-cumulative usage for this execution. |
 | `waza.usage.scope=session_delta` | Increase between known cumulative session snapshots, scoped to this attempt. |
 | `waza.usage.scope=unavailable` | Execution returned no response, so neither counters nor their cumulative/per-execution scope are known. |
-| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read_tokens` | Recorded token counts for the declared delta scope, including explicitly recorded zero. |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens` | Recorded token counts for the declared delta scope, including explicitly recorded zero. |
 | `waza.usage.request_count` | Per-model request count, from `ModelUsage.RequestCount`; not premium cost. |
 | `waza.usage.premium_request_cost` | Fractional Copilot premium-request units, from per-model `RequestCost` or aggregate `PremiumRequests`; not request count, currency or AI credits. |
 | `waza.usage.provider` | Observed provider route, or `unknown`. Custom and mixed routes never emit a premium cost. |
@@ -247,12 +256,28 @@ To capture full payloads (e.g. for debugging in a private collector), pass:
 waza run eval.yaml --otel-exporter otlp --otel-include-payloads
 ```
 
-When enabled, the following attributes carry full content instead of the
-hash/length surrogates:
-- `gen_ai.prompt` — user/system prompt sent to the model
-- `gen_ai.completion` — model completion text
-- `gen_ai.tool.arguments` — JSON arguments passed to a tool
-- `gen_ai.tool.result` — tool execution output
+The opt-in attributes below carry the same observed raw payloads instead of
+hash/length surrogates. Waza exports turn-level input and final actor output,
+not complete model-facing message history or individual model choices. Tool
+payloads are serialized JSON and are not guaranteed to be objects or, for
+results, to come from a successful call.
+
+### Migrate existing trace queries
+
+Update filters, field selections, and saved dashboards for this exporter. It
+does not emit the old and new names together.
+
+| Previous key or filter | Replacement |
+| --- | --- |
+| `gen_ai.prompt` | `waza.prompt` (turn prompt, opt-in) |
+| `gen_ai.completion` | `waza.completion` (final actor output, opt-in) |
+| `gen_ai.tool.arguments` | `waza.tool.arguments` (serialized arguments, opt-in) |
+| `gen_ai.tool.result` | `waza.tool.result` (serialized result, opt-in) |
+| `gen_ai.usage.cache_read_tokens` | `gen_ai.usage.cache_read.input_tokens` on `waza.usage` events |
+| `gen_ai.operation.name=chat` on turns | Filter on span name `waza.turn`, optionally with `waza.turn.kind`. |
+
+Redacted hash and length keys, usage scopes, and the separate
+`waza runner telemetry` contract are unchanged.
 
 ## Responder decision telemetry
 

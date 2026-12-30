@@ -82,7 +82,7 @@ grader defaults are unchanged. Exit 1 unless strict corpus assessment passes.`,
 			if err != nil {
 				return assuranceOperationalError(err, preserved)
 			}
-			return writeAssuranceReport(cmd.OutOrStdout(), report, outputPath, preserved)
+			return emitAssuranceReport(cmd.OutOrStdout(), report, outputPath, preserved)
 		},
 	}
 	cmd.Flags().StringVar(&referencesPath, "references", "", "Strict versioned reference-label JSON; evidence paths are rooted at its directory")
@@ -172,14 +172,14 @@ func closeAssuranceRoot(root *os.Root, preserved bool, returnErr *error) {
 	}
 }
 
-func writeAssuranceReport(out io.Writer, report *assurance.Report, outputPath string, preserved bool) error {
+func emitAssuranceReport(out io.Writer, report *assurance.Report, outputPath string, preserved bool) error {
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding assurance report: %w", err)
 	}
 	data = append(data, '\n')
 	if outputPath != "" {
-		if err := os.WriteFile(outputPath, data, 0o600); err != nil {
+		if err := writeAssuranceReport(outputPath, data); err != nil {
 			return errors.New("writing assurance report failed")
 		}
 	}
@@ -256,4 +256,11 @@ func loadAssuranceEvalSpec(ctx context.Context, path string) (*models.EvalSpec, 
 		spec.Graders[i] = merged
 	}
 	return spec, nil
+}
+
+func writeAssuranceReport(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }

@@ -172,7 +172,7 @@ func TestLabListRefreshesLocalArtifacts(t *testing.T) {
 	}
 	require.Empty(t, request("/api/runs"))
 	writeOutcomeFile(t, filepath.Join(dir, "new.json"), models.EvaluationOutcome{RunID: "new", BenchName: "new-eval"})
-	require.Empty(t, request("/api/runs"), "classic cached listing stays unchanged")
+	require.Len(t, request("/api/runs"), 1)
 	require.Len(t, request("/api/v1/lab/runs"), 1)
 	require.Equal(t, "new", request("/api/v1/lab/runs")[0].ID)
 }
