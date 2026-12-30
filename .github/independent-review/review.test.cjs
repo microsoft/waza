@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { review } = require('./review.cjs');
-const { reviewSha256, validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
+const { confirmationSha256, reviewSha256, validatePassingVerdict, validateVerdict } = require('./verdict-v1.cjs');
 
 const diff = '+const x = 1;\n';
 const source = { event: 'pull_request', repository: 'microsoft/waza', pr: 123,
@@ -15,6 +15,8 @@ const json = (model, value) => reply(model, JSON.stringify(value));
 const prose = 'The diff substantiates the finding. ::error::injected';
 const findings = [{ severity: 'high', path: 'a.go', line: 3, message: 'Deadlock.' },
   { severity: 'medium', path: 'b.go', line: 9, message: 'Unknown key.' }];
+const context = '{}';
+const reviewed = { ...source, reviewSha256: confirmationSha256(diff, findings, context) };
 const raised = json('mai-code-2', { verdict: 'findings', findings });
 // Author gpt, reviewer mai-code-2 (after a hydrafusion fallback): the confirmer pool is claude-sonnet-5.5 alone.
 function run(reviewer, confirmer, calls = [], who = authors) {
@@ -24,8 +26,8 @@ function run(reviewer, confirmer, calls = [], who = authors) {
     const bytes = review({ ...snapshot, authors: who }, (model, _text, kind) => {
       calls.push(`${kind}:${model}`);
       return kind === 'review' ? reviewer(model) : confirmer(model);
-    });
-    return { verdict: validateVerdict(bytes, source, who), bytes, log };
+    }, () => context);
+    return { verdict: validateVerdict(bytes, JSON.parse(bytes).findings ? reviewed : source, who), bytes, log };
   } finally { process.stderr.write = write; }
 }
 
@@ -54,7 +56,7 @@ test('an invalid confirmer leaves every finding unverified', () => {
     assert.equal(verdict.verdict, 'findings');
     assert.deepEqual(verdict.findings.map(finding => finding.disposition), ['unverified', 'unverified']);
     assert.deepEqual(verdict.confirmer, [{ requested: 'claude-sonnet-5.5', outcome: 'invalid' }]);
-    assert.throws(() => validatePassingVerdict(bytes, source, authors), /Nonpassing review: findings/);
+    assert.throws(() => validatePassingVerdict(bytes, reviewed, authors), /Nonpassing review: findings/);
     assert.equal(log.length, 1);
     assert.match(log[0], /^independent-review: invalid confirm response from claude-sonnet-5\.5 \(runtime claude-sonnet-5\.5\): (not JSON|not the contracted object)\n$/);
   }

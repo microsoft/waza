@@ -359,6 +359,9 @@ It contains `source`, `executor`, `complete`, `tasks`, `capabilities`,
 completed, **not satisfaction, enforcement, live readiness, or valid config**.
 Partial reports retain actionable diagnostics and do not silently verify
 unexamined evidence.
+The human summary shows `Executor: unavailable` when the reported executor is
+empty or whitespace-only. The JSON report preserves the original `executor`
+string.
 
 Diagnostics contain stable `code`, `state`, `severity`, `source`,
 optional `task_id`/`requirement_id`, `message`, and `remediation`.

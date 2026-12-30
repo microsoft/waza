@@ -792,6 +792,8 @@ enforcement**. Invalid configuration exits 1; unresolved/unsupported prerequisit
 warn and exit 0 unless `--strict` selects exit 1. Existing `run`, `grade`, `check`,
 and `gate` behavior is unchanged. The independently versioned `waza.preflight`
 report is not evaluation results and is excluded from results/dashboard discovery.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; the JSON `executor` field is unchanged.
 Ref-only eval graders with a missing pinned cache stay unresolved: their effective
 name is supplied by the preset/fallback after expansion. Known explicit duplicate
 names remain invalid. Task/checkpoint graders still require inline declarations.
@@ -3164,7 +3166,7 @@ artifact redaction; see the [capture diagnostic boundary](docs/graders/diff.md).
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for coding guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how outside contributions are accepted (an accepted issue first, then a linked PR) and [AGENTS.md](AGENTS.md) for coding guidelines.
 
 - Use [conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, etc.)
 - Go CI is required: `Build and Test Go Implementation` and `Lint Go Code` must pass

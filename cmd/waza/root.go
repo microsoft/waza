@@ -113,12 +113,18 @@ func execute(diagnostics io.Writer, args []string) (*cobra.Command, bool, error)
 	rootCmd.SetArgs(args)
 	helpError := configureCommandHelp(rootCmd)
 	rootCmd.InitDefaultCompletionCmd(args...)
-	if err := leadingFlagError(rootCmd, args); err != nil {
+	rootCmd.SetFlagErrorFunc(classifyFlagError)
+	rootMiss, err := checkLeadingFlags(rootCmd, args)
+	if err != nil {
 		return rootCmd, false, err
 	}
+	markUsageValidators(rootCmd)
 	entered := false
 	markCommandEntry(rootCmd, &entered)
 	cmd, err := rootCmd.ExecuteC()
+	if rootMiss && cmd == rootCmd && err != nil {
+		return cmd, entered, usageError(cmd, usagetelemetry.ErrorCLIUnknownCommand, err)
+	}
 	if err == nil {
 		err = helpError()
 	}
@@ -191,7 +197,7 @@ var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
 	"new eval":        classifyNewEvalError,
 	"check":           withProjectConfigCode(usagetelemetry.ErrorCheckConfigInvalid, classifyCheckError),
 	"spec verify":     classifySpecError,
-	"coverage":        classifyCoverageError,
+	"coverage":        withProjectConfigCode(usagetelemetry.ErrorCoverageConfigInvalid, classifyCoverageError),
 	"init":            withProjectConfigCode(usagetelemetry.ErrorInitConfigInvalid, nil),
 	"registry search": withProjectConfigCode(usagetelemetry.ErrorRegistrySearchConfigInvalid, nil),
 	"results list":    withProjectConfigCode(usagetelemetry.ErrorResultsConfigInvalid, nil),
@@ -201,8 +207,11 @@ var commandErrorClassifiers = map[string]func(error) usagetelemetry.ErrorCode{
 // commandErrorCode classifies a command failure only by its exact command and
 // a sentinel or typed error; every other failure stays unclassified.
 func commandErrorCode(command string, err error, entered bool) usagetelemetry.ErrorCode {
-	if err == nil || !entered || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return usagetelemetry.NoErrorCode
+	}
+	if !entered {
+		return preEntryErrorCode(command, err)
 	}
 	switch {
 	case command == "aggregate" && errors.Is(err, manifestaggregate.ErrInvalid):

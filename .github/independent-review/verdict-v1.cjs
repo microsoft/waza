@@ -9,9 +9,11 @@ const record = (value, keys) => value !== null && typeof value === 'object' &&
   !Array.isArray(value) && Object.keys(value).length === keys.length &&
   keys.every(key => Object.hasOwn(value, key));
 const reviewSha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const findingsText = findings => JSON.stringify(findings.map(({ severity, path, line, message }) => ({ severity, path, line, message })));
+const confirmationSha256 = (diff, findings, context) => reviewSha256(JSON.stringify([diff, findingsText(findings), context]));
 
 const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
-// A reviewed source also binds the exact text the reviewer saw, including any lockfile summary and binary manifest.
+// A reviewed source binds the diff and, for findings, the ordered claims and cited context.
 function validateSource(source, reviewed = false) {
   const keys = ['event', 'repository', 'base', 'target', 'run', 'attempt', 'pr', 'head', ...reviewed ? ['reviewSha256'] : []];
   requireValue(source?.event === 'pull_request', 'Unsupported review event');
@@ -116,4 +118,4 @@ function validatePassingVerdict(...args) {
   requireValue(verdict.verdict === 'pass', `Nonpassing review: ${verdict.verdict}`);
   return verdict;
 }
-module.exports = { candidates, confirmers, modelFamily, reviewSha256, validatePassingVerdict, validateSource, validateVerdict, validFindings };
+module.exports = { candidates, confirmationSha256, confirmers, findingsText, modelFamily, reviewSha256, validatePassingVerdict, validateSource, validateVerdict, validFindings };

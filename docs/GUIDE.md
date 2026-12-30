@@ -446,6 +446,8 @@ waza preflight --workspace --skills-dir skills --evals-dir evals --eval-file eva
 
 Preflight verifies only local schemas/configuration, task discovery/IDs, paths,
 locked cached graders, mock matching, references, and static capability support.
+The human summary shows `Executor: unavailable` when the reported executor is
+blank; `--format json` preserves the original `executor` string.
 For `inputs.repos`, it neither resolves nor inspects the selected Git revision
 and neither materializes nor inspects its worktree; `repository.revision` remains
 unresolved even when `workspace_capture_precheck` is enabled. The opt-in is a

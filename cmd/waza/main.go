@@ -76,7 +76,11 @@ func runMain(diagnostics io.Writer, args []string) int {
 
 	cmd, entered, err := execute(diagnostics, args)
 	errCode := commandErrorCode(commandName(cmd), err, entered)
-	code := reportExitWith(diagnostics, err, failureContext{code: errCode, annotate: annotatedCommand(cmd), commandLine: commandLineFailure(err, entered)})
+	fc := failureContext{code: errCode, annotate: annotatedCommand(cmd), commandLine: commandLineFailure(err, entered)}
+	if usage, ok := errors.AsType[*cliUsageError](err); ok && !entered {
+		fc.usage = usage
+	}
+	code := reportExitWith(diagnostics, err, fc)
 	errCode = verdictFreeCode(errCode, err, code)
 
 	// Cobra returns a nil error without running anything for --help and for

@@ -96,7 +96,7 @@ func TestShippedPolicy(t *testing.T) {
 	assert.True(t, shippedDefaultOn, "collection is on by default for developers")
 	assert.False(t, shippedCIOn, "CI is never collected")
 	assert.False(t, shippedDevOn, "development builds are never collected")
-	assert.False(t, shippedSpoolOn, "the shutdown spool stays off until replay ships")
+	assert.True(t, shippedSpoolOn, "the shutdown spool ships with replay")
 }
 
 func TestLocalBuildDefaultsAreNotReleases(t *testing.T) {
@@ -406,7 +406,7 @@ func TestShutdownSpoolsRetryableDelivery(t *testing.T) {
 	require.Len(t, loadSpool(spoolPath(path)).Events, 1)
 }
 
-func TestShutdownSpoolIsOffByDefault(t *testing.T) {
+func TestShutdownSpoolHonorsGate(t *testing.T) {
 	spoolOnShutdown = false
 	t.Cleanup(func() { spoolOnShutdown = true })
 	collector := newFakeCollector(t, http.StatusServiceUnavailable, http.StatusServiceUnavailable)
