@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ func (h *Handlers) HandleHealth(w http.ResponseWriter, _ *http.Request) {
 
 // HandleSummary returns aggregate KPI metrics across all runs.
 func (h *Handlers) HandleSummary(w http.ResponseWriter, _ *http.Request) {
+	h.refreshOrKeepSnapshot()
 	summary, err := h.store.Summary()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -64,6 +66,19 @@ func (h *Handlers) HandleSummary(w http.ResponseWriter, _ *http.Request) {
 
 // HandleRuns returns a list of all runs, with optional sort/order query params.
 func (h *Handlers) HandleRuns(w http.ResponseWriter, r *http.Request) {
+	h.refreshOrKeepSnapshot()
+	h.writeRuns(w, r)
+}
+
+func (h *Handlers) refreshOrKeepSnapshot() {
+	if store, ok := h.store.(storage.ResultsRefresher); ok {
+		if err := store.Reload(); err != nil {
+			slog.Warn("refreshing evaluation results failed", "error", err)
+		}
+	}
+}
+
+func (h *Handlers) writeRuns(w http.ResponseWriter, r *http.Request) {
 	sortField := r.URL.Query().Get("sort")
 	order := r.URL.Query().Get("order")
 
@@ -83,7 +98,7 @@ func (h *Handlers) HandleLabRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.HandleRuns(w, r)
+	h.writeRuns(w, r)
 }
 
 // HandleRunDetail returns full run detail with per-task results.

@@ -229,6 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without canceling the caller's context (#1402).
 - Engine shutdown keeps ephemeral shared-client workspaces until abandoned SDK
   calls return and reports failed deferred session cleanup (#1402).
+- Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798).
 - The release planner skips and reports a release or priority change for an issue
   whose text was withheld from its agent, even if the agent marks it verified (#1794).
@@ -328,10 +329,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `waza run --output` and `--reporter junit:<path>` now create missing parent
   directories, so a finished benchmark is no longer lost when the results
   folder does not exist yet (#1496).
+- `waza assure --output` now creates missing parent directories before writing
+  the assurance report (#1602).
 - `code` and `program` graders now receive each tool call's recorded arguments,
   including MCP tool keys, in `tool_calls[].arguments` instead of five built-in
   fields that were empty strings when unset. The program grading context version
   is now `2` (#1571).
+- `waza serve` without `--lab` rescans the results directory on every run list
+  and summary request, so reloading the dashboard shows new results without a
+  restart. If a rescan fails, the last good snapshot is served and a warning is
+  logged (#1546).
 
 ## [0.42.9] - 2026-12-19
 
