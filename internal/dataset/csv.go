@@ -1,6 +1,8 @@
 package dataset
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -42,7 +44,13 @@ func readCSVAt(root *os.Root, path string) (rows []Row, err error) {
 }
 
 func readCSV(input io.Reader, path string) ([]Row, error) {
-	reader := csv.NewReader(input)
+	// Strip a leading UTF-8 BOM (e.g. from Excel CSV exports) so it does
+	// not corrupt the first column header.
+	buffered := bufio.NewReader(input)
+	if b, err := buffered.Peek(3); err == nil && bytes.Equal(b, []byte{0xef, 0xbb, 0xbf}) {
+		_, _ = buffered.Discard(3)
+	}
+	reader := csv.NewReader(buffered)
 	records, err := reader.ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("csv: parse %s: %w", path, err)
