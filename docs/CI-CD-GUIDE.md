@@ -994,11 +994,16 @@ time and queues up to 100 pending runs without replacing an earlier dispatch.
 Focused batches can omit `releases` when there are no release summaries;
 assigning a version still requires its summary. Agent jobs read; separate
 threat-gated jobs validate proposals before writing. A malformed batch writes
-nothing. A release or priority change marked `verified: false`, such as one for
-an issue whose text is withheld, must still be well formed, including its
-release summary. It is then skipped, along with a summary that would only have
-created a new release for it; the rest of the batch applies, and the run summary
-and plan tracker list the skipped change until its issue is reviewed again.
+nothing. The apply job skips a release or priority change that the agent marked
+`verified: false`. It also skips one for an issue whose author lacks write access,
+whatever the agent claimed, because that issue's title and body were withheld from
+the agent. The job checks the author itself, in sweeps and focused runs. A trusted
+maintainer comment or a recorded decision on such an issue does not lift this: set
+its milestone and its release and priority labels by hand, and the planner keeps
+them. A skipped change must still be well formed, including its release summary.
+It is skipped along with a summary that would only have created a new release for
+it; the rest of the batch applies, and the run summary and plan tracker list
+the skipped change until its issue is reviewed again.
 
 Before the planner agent starts, a deterministic step pages repository lists
 into compact files under `/tmp/gh-aw/planning`. Sweeps keep a compact inventory

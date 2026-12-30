@@ -414,7 +414,7 @@ function normalizePlan(plan, focused) {
   } : item), ...kept] };
 }
 
-// Returns the well-formed proposals whose scope or priority change lacks verified evidence; planRelease drops only those changes.
+// Returns the well-formed proposals whose scope or priority change lacks verified evidence; planRelease drops those changes.
 function validatePlan(plan, focused) {
   if (!Array.isArray(plan?.issues) || plan.issues.length > 200 ||
       !Array.isArray(plan.releases) || plan.releases.length > 12 ||
@@ -561,12 +561,21 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const report = (kind, number, reason) => unapplied.push({ number, line: `- ${kind} #${number}: ${reason}.` });
   const reportReady = (number, reason) => report('Ready proposal', number, reason);
   const reportBrief = (number, reason) => report('Decision brief', number, reason);
-  // An unverified change is checked as submitted above, then not applied; out-of-focus entries are already listed as skipped.
-  const unverifiedReleases = new Set(unverified.map(item => item.release));
-  for (const item of unverified) {
+  const api = github.rest.issues;
+  const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
+  const open = await inventory();
+  // The agent never saw a withheld issue's text, so its claim to have verified a change there does not count.
+  const withheld = new Set(open.filter(issue => (focus === null || issue.number === focus) && !trustedAuthor(issue))
+    .map(issue => issue.number));
+  const dropped = plan.issues.filter(item => unverified.includes(item) ||
+    (withheld.has(item.number) && (item.release !== null || item.priority !== null)));
+  // A dropped change is checked as submitted above, then not applied; out-of-focus entries are already listed as skipped.
+  const droppedReleases = new Set(dropped.map(item => item.release));
+  for (const item of dropped) {
     const changes = [item.release !== null && `release ${item.release}`, item.priority !== null && `priority ${item.priority}`];
     if (focus === null || item.number === focus) {
-      report('Scope or priority change', item.number, `${changes.filter(Boolean).join(' and ')} not applied without verified evidence`);
+      report('Scope or priority change', item.number, `${changes.filter(Boolean).join(' and ')} not applied ` +
+        (withheld.has(item.number) ? 'because the issue text is withheld' : 'without verified evidence'));
     }
     Object.assign(item, { release: null, priority: null });
   }
@@ -579,9 +588,6 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     }
   }
   const { droppedVersions, skipped } = focus ? focusPlan(plan, proposal, focus) : { skipped: [] };
-  const api = github.rest.issues;
-  const inventory = () => github.paginate(api.listForRepo, { ...REPO, state: 'open', per_page: 100 });
-  const open = await inventory();
   const byIssue = new Map(open.filter(editable).map(issue => [issue.number, issue]));
   if (plan.issues.some(item => !byIssue.has(item.number)) || plan.briefs.some(item => !byIssue.has(item.number))) {
     throw new Error('Planning target is no longer an open implementation issue.');
@@ -625,7 +631,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
   const milestones = await github.paginate(api.listMilestones, { ...REPO, state: 'all', per_page: 100 });
   const releases = new Map(milestones.map(m => [m.title, m]));
   // As with a discarded out-of-focus assignment, a dropped change must not seed a new release or steer gating intake.
-  plan.releases = plan.releases.filter(({ version }) => !unverifiedReleases.has(version) || releases.get(version)?.state === 'open' ||
+  plan.releases = plan.releases.filter(({ version }) => !droppedReleases.has(version) || releases.get(version)?.state === 'open' ||
     plan.issues.some(item => item.release === version));
   const changedScope = new Set();
   const proposedRelease = new Map(plan.issues.filter(item => item.release !== null).map(item => [item.number, item.release]));
