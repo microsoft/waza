@@ -22,6 +22,8 @@ import (
 	"github.com/microsoft/waza/internal/commandmock"
 	"github.com/microsoft/waza/internal/jsonrpc"
 	"github.com/microsoft/waza/internal/models"
+	"github.com/microsoft/waza/internal/testutil"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 )
 
@@ -183,14 +185,20 @@ func TestRecoveryCommandMockDelayedContextCancellation(t *testing.T) {
 	require.NotEmpty(t, root)
 	t.Chdir(workspace)
 	t.Setenv(commandmock.SessionEnvironmentVariable, session.ID())
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
+	// The mock publishes its started record before reserving this step.
+	marker := filepath.Join(root, "sessions", session.ID(), "sequences", "mock-0000-response-0000", "step-00000000")
 	cmd := newRootCommand()
-	cmd.SetContext(ctx)
 	cmd.SetArgs([]string{"__command-mock", "--root", root, "--name", "az", "--", "account"})
 	var diagnostic bytes.Buffer
 	cmd.SetErr(&diagnostic)
-	executed, err := cmd.ExecuteC()
+	var executed *cobra.Command
+	testutil.DeadlineAfter(t, func() bool {
+		_, statErr := os.Stat(marker)
+		return statErr == nil
+	}, func(ctx context.Context) {
+		cmd.SetContext(ctx)
+		executed, err = cmd.ExecuteC()
+	})
 	var exit *ExitCodeError
 	require.ErrorAs(t, err, &exit)
 	require.Equal(t, 124, exit.Code)

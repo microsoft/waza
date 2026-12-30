@@ -705,16 +705,17 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	var systemMessageParts []string
 	if !req.NoSkills {
 		skillDirs = e.getSkillDirs(sourceDir, req)
+		definitionDirs := TargetDefinitionDirs("", skillDirs, req.EvalDir)
 		var msg string
 		if e.diagnostics != nil {
-			msg, err = buildSkillSystemMessageChecked(skillDirs, req.SkillName, !req.SuppressSkillBody, false)
+			msg, err = buildSkillSystemMessageChecked(definitionDirs, req.SkillName, !req.SuppressSkillBody, false)
 			if err != nil {
 				op := operationFrom(ctx)
 				op.report(StageExecute, CodeExecute, "")
 				return nil, op.err()
 			}
 		} else {
-			msg = buildSkillSystemMessage(skillDirs, req.SkillName, !req.SuppressSkillBody)
+			msg = buildSkillSystemMessage(definitionDirs, req.SkillName, !req.SuppressSkillBody)
 		}
 		if msg != "" {
 			systemMessageParts = append(systemMessageParts, msg)
@@ -860,8 +861,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				op.report(StageExecute, shutdownCode(ctx, err, CodeResume), req.SessionID)
 				return nil, op.err()
 			}
-			return nil, fmt.Errorf("failed to resume session (%s): %w", req.SessionID,
-				addModelUnavailableHint(err, "", modelID, sessionModel, e.provider.enabled()))
+			return nil, e.resumeFailure(ctx, req.SessionID, err, modelID, sessionModel)
 		}
 	}
 
@@ -902,6 +902,9 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	cancelSendCtx := func(error) {}
 	cancelSkillCtx := func() {}
 	var canceledForSkill atomic.Bool
+	turn := req.turnLedger()
+	// Registered before the teardown defer so it runs after it on every path.
+	defer func() { turn.settle(resp, e.exposedExecutionCause) }()
 	defer func() {
 		defer cancelSkillCtx()
 		defer cancelSendCtx(nil)
@@ -918,6 +921,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			}
 		}()
 		if sessionAbandoned {
+			turn.note(errors.New("abandoned unresponsive Copilot session after force stop"))
 			slog.Warn("abandoned unresponsive Copilot session after force stop", "sessionID", sessionID)
 			return
 		}
@@ -964,6 +968,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 				cleanupErr = errors.New("session cleanup abandoned after cancellation grace")
 			}
 			resp.Success = false
+			turn.observeTeardown(err, abandoned)
 			cleanupMsg := fmt.Sprintf("session teardown failed: %v", cleanupErr)
 			if resp.ErrorMsg == "" {
 				resp.ErrorMsg = cleanupMsg
@@ -1160,6 +1165,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		var cancelFirst context.CancelCauseFunc
 		sendCtx, cancelFirst = context.WithCancelCause(ctx)
 		cancelSendCtx = func(err error) { cancelFirst(err) }
+		turn.ownFirstEventWatchdog(sendCtx, req.FirstEventTimeout)
 		timer := time.AfterFunc(req.FirstEventTimeout, func() {
 			cancelFirst(errFirstEventTimeout)
 		})
@@ -1255,13 +1261,18 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			// Session-start hang: no turn event arrived within the budget.
 			// Surface a distinct, actionable error rather than the opaque
 			// context-canceled / deadline message SendAndWait returns.
+			raw := err
 			err = fmt.Errorf("session start timeout: no first turn within %s (no turn event arrived): %w", req.FirstEventTimeout, errFirstEventTimeout)
 			errMsg = err.Error()
+			turn.Observe(raw, err, nil)
 		} else if turnEventsDrainFailed {
 			errMsg = err.Error()
+			turn.Observe(err, err, nil)
 		} else if errors.Is(sendErr, context.DeadlineExceeded) {
+			raw := err
 			err = fmt.Errorf("trial timed out: %w", context.DeadlineExceeded)
 			errMsg = err.Error()
+			turn.Observe(raw, err, nil)
 		} else {
 			// errors that are returned inline, as part of the conversation, also come back
 			// in the returned error. Rather than having one of those fun functions that returns
@@ -1270,8 +1281,10 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			eventMessage := eventsCollector.ErrorMessage()
 			diagnosticMessage := diagnosticEventMessage
 			eventsMu.Unlock()
-			err = e.annotateModelSendFailure(ctx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
+			var sendCoded error
+			sendCoded, err = e.sendFailure(ctx, sendCtx, err, eventMessage, diagnosticMessage, modelID, sessionModel)
 			errMsg = err.Error()
+			turn.Observe(err, err, sendCoded)
 		}
 		if err != nil && e.diagnostics != nil {
 			op := operationFrom(ctx)
@@ -1315,6 +1328,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 			err = fmt.Errorf("%s: %w", cleanupCancellation(sendCtx), sendCtx.Err())
 		}
 		errMsg = err.Error()
+		turn.Observe(sendCtx.Err(), err, nil)
 	}
 	usage := usageCollector.UsageStats()
 	e.provider.applyToUsage(usage)
@@ -1339,7 +1353,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 		DurationMs:            duration.Milliseconds(),
 		ToolCalls:             toolCalls,
 		ErrorMsg:              errMsg,
-		ExecutionCause:        e.exposedExecutionCause(err),
+		ExecutionCause:        e.exposedExecutionCause(turn.Cause()),
 		Success:               err == nil && workspaceCaptureErr == nil,
 		ExecutionSucceeded:    err == nil,
 		WorkspaceDir:          workspaceDir,
@@ -1357,6 +1371,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 
 	if rejected := req.UserInput.rejectionsSince(userInputRejectionMark); rejected != nil {
 		resp.ExecutionSucceeded = false
+		turn.note(rejected)
 		if resp.Success {
 			resp.Success = false
 			resp.ErrorMsg = rejected.Error()
@@ -1368,6 +1383,7 @@ func (e *CopilotEngine) execute(ctx context.Context, req *ExecutionRequest, clie
 	}
 	if denials := policyRecorder.snapshot(); len(denials) > 0 {
 		resp.ExecutionSucceeded = false
+		turn.record(errors.New(ToolPolicyViolationMessage(len(denials))), &ToolPolicyViolationError{Count: len(denials)})
 		resp.ToolPolicyDenials = denials
 		for _, d := range denials {
 			if e.diagnostics != nil {
@@ -2294,6 +2310,26 @@ func buildSkillSystemMessageChecked(skillDirs []string, skillName string, inject
 	return "", nil
 }
 
+// TargetDefinitionDirs returns the roots searched for the target SKILL.md or
+// .agent.md: cwd, skill paths, then the eval directory (#1466), dropping blank
+// entries and later duplicates of the same absolute path.
+func TargetDefinitionDirs(cwd string, skillPaths []string, evalDir string) []string {
+	dirs := make([]string, 0, len(skillPaths)+2)
+	seen := make(map[string]bool, len(skillPaths)+2)
+	for _, dir := range append(append([]string{cwd}, skillPaths...), evalDir) {
+		key, err := filepath.Abs(dir)
+		if err != nil {
+			key = filepath.Clean(dir)
+		}
+		if strings.TrimSpace(dir) == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		dirs = append(dirs, dir)
+	}
+	return dirs
+}
+
 // ResolveAgentDefinition uses the same selection and SKILL.md precedence as
 // system-message injection, including nested directories and fallback names.
 func ResolveAgentDefinition(skillDirs []string, skillName string) (string, *skill.AgentFrontmatter, error) {
@@ -2349,20 +2385,36 @@ func IsSkillAvailable(skillDirs []string, skillName string) bool {
 	return err == nil && sd != nil
 }
 
+// TriggerSkillRoutingAvailable keeps a requested routing control only when a
+// SKILL.md for the target is in the SDK's skill roots, warning when it is dropped.
+// The SDK skill tool cannot invoke an agent-only target (#1674, #1688).
+func TriggerSkillRoutingAvailable(requested bool, skillDirs []string, skillName string) bool {
+	if !requested {
+		return false
+	}
+	if sd, err := findSkillDefinitionWithReader(skillDirs, skillName, false, routingDefinitionReader); err == nil && sd != nil {
+		return true
+	}
+	slog.Warn("trigger_skill_routing requested but no SKILL.md for the target skill is in the session's skill directories; routing instruction omitted", "skill", skillName, "dirs", skillDirs)
+	return false
+}
 func findSkillDefinition(skillDirs []string, skillName string) (*skillDefinition, error) {
 	return findSkillDefinitionWithLogging(skillDirs, skillName, true)
 }
 
 // definitionReader reads a definition file. strictSkill reports every SKILL.md
 // read error other than absence instead of falling back to agent files.
+// skillOnly never falls back to agent files.
 type definitionReader struct {
 	read        func(string) ([]byte, error)
 	strictSkill bool
+	skillOnly   bool
 }
 
 var (
 	runtimeDefinitionReader = definitionReader{read: os.ReadFile}
 	offlineDefinitionReader = definitionReader{read: workspace.ReadSkillDefinition, strictSkill: true}
+	routingDefinitionReader = definitionReader{read: os.ReadFile, skillOnly: true}
 )
 
 func findSkillDefinitionWithLogging(skillDirs []string, skillName string, logRaw bool) (*skillDefinition, error) {
@@ -2509,8 +2561,12 @@ func loadSkillDefinitionWithReader(dir string, logRaw bool, reader definitionRea
 }
 
 // listAgentEntries applies the reader's SKILL.md policy to the directory
-// listing: strict readers report every failure other than absence.
+// listing: strict readers report every failure other than absence, and
+// skillOnly readers list no agents.
 func listAgentEntries(dir string, reader definitionReader) ([]os.DirEntry, error) {
+	if reader.skillOnly {
+		return nil, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && reader.strictSkill && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("listing agents in %q: %w", dir, err)

@@ -273,6 +273,10 @@ structurally sensitive keys are sanitized **before serialization**, without
 modifying original results. Opaque bytes, unsafe keys or identifiers, malformed
 JSON, duplicate keys, trailing values, excessive nesting, and unsupported values
 are rejected. Numeric lexical tokens are preserved without float coercion.
+A rejected identifier, fixture path or object key names the matched rules, never
+the matched text; custom rule names that could reveal it are counted as withheld,
+or the rule detail is omitted. Waza-generated temporary names are lowercase so
+the shipped rules cannot match them; custom rules that do are still rejected.
 
 Custom `--redact policy.yaml` rules replace defaults unless `extend: true`:
 

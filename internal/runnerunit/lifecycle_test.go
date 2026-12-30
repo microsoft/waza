@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -380,6 +381,115 @@ func TestLifecycleObserverSeesOnlyCommittedEvents(t *testing.T) {
 	if observed != 0 {
 		t.Fatalf("observer reported %d uncommitted events", observed)
 	}
+}
+
+// heldAfterFuncs closes Done on cancel but runs AfterFunc callbacks only on
+// release, like the budget attempt context, which runs them after unlocking.
+type heldAfterFuncs struct {
+	context.Context
+	mu   sync.Mutex
+	held []func()
+}
+
+func (c *heldAfterFuncs) AfterFunc(f func()) func() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held = append(c.held, f)
+	return func() bool { return false }
+}
+
+// Value hides the embedded cancel context, so stdlib AfterFunc uses the
+// AfterFunc method above rather than registering with it directly.
+func (c *heldAfterFuncs) Value(any) any { return nil }
+
+func (c *heldAfterFuncs) release() {
+	c.mu.Lock()
+	held := c.held
+	c.held = nil
+	c.mu.Unlock()
+	for _, f := range held {
+		f()
+	}
+}
+
+// stopsAtDisarm is canceled the moment its AfterFunc registration is
+// disarmed, so the stop lands after the callback can no longer run.
+type stopsAtDisarm struct {
+	context.Context
+	disarmed atomic.Bool
+}
+
+func (c *stopsAtDisarm) AfterFunc(func()) func() bool {
+	return func() bool { return !c.disarmed.Swap(true) }
+}
+
+func (c *stopsAtDisarm) Value(any) any { return nil }
+
+func (c *stopsAtDisarm) Err() error {
+	if c.disarmed.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestLifecycleRecordsStopObservedBeforeItsCallback(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	ctx := &heldAfterFuncs{Context: parent}
+	// Late callbacks must not record the request a second time.
+	committed := trackCommitted(t, ctx, cancel, ctx.release)
+	want := []string{"started:", "cancel_requested:caller", "cancel_acknowledged:", "finished:"}
+	if !slices.Equal(committed, want) {
+		t.Fatalf("journal committed %v, want %v", committed, want)
+	}
+}
+
+func TestLifecycleIgnoresStopAfterDisarm(t *testing.T) {
+	parent, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	ctx := &stopsAtDisarm{Context: parent}
+	committed := trackCommitted(t, ctx, func() {}, func() {})
+	want := []string{"started:", "finished:"}
+	if !slices.Equal(committed, want) {
+		t.Fatalf("journal committed %v, want %v", committed, want)
+	}
+}
+
+// trackCommitted tracks one run on ctx, calling during inside it and after
+// once tracking returns, and returns the events the journal committed.
+func trackCommitted(t *testing.T, ctx context.Context, during, after func()) []string {
+	t.Helper()
+	backend, err := artifactmanifest.OpenLocal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	execID, _ := executionattempt.NewExecutionID()
+	decisionID, _ := executionattempt.NewDecisionID()
+	scope, err := executionlifecycle.Scope(execID, artifactmanifest.Hash([]byte("reservation")), decisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := executionlifecycle.Open(backend, scope, func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var committed []string
+	recorder := newLifecycleRecorder(ctx, journal)
+	recorder.appended = func(event executionlifecycle.Event) {
+		committed = append(committed, string(event.Event)+":"+event.Reason)
+	}
+	trackLifecycle(ctx, recorder, time.Minute, func(context.Context) Report {
+		during()
+		return Report{Status: "completed"}
+	})
+	after()
+	finishLifecycle(recorder, runnerterminal.Canceled)
+	recorder.close()
+	if err := journal.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return committed
 }
 
 type recorderCredential struct{}

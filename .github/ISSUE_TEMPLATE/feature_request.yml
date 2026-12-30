@@ -1,0 +1,36 @@
+name: Feature, docs or maintenance request
+description: Propose new behavior, a documentation fix or a maintenance task.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Outside contributors: a maintainer must add `contributor:accepted` before a PR for this issue is
+        reviewed (see CONTRIBUTING.md). Large changes are split into PRs of at most 400 changed lines.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Type of request
+      options: [Feature, Documentation, Maintenance, Question or investigation]
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and desired outcome
+      description: What is missing or wrong today, who it affects, and what should be true afterwards.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is in and out of scope, likely files or areas, and related issues.
+      value: "- In scope:\n- Out of scope:\n- Likely files or areas:\n- Related issues:"
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkable outcomes, plus the tests or checks that should prove them.
+      value: "- [ ] "
+    validations:
+      required: true

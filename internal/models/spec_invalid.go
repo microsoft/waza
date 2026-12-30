@@ -20,6 +20,23 @@ type invalidEvalSpecError struct{ err error }
 func (e *invalidEvalSpecError) Error() string   { return e.err.Error() }
 func (e *invalidEvalSpecError) Unwrap() []error { return []error{e.err, ErrInvalidEvalSpec} }
 
+// ErrInvalidTestCase marks a task file rejected by YAML decoding or
+// validation when loaded from a path. Like ErrInvalidEvalSpec, it never marks
+// a failure to load a referenced resource.
+var ErrInvalidTestCase = errors.New("invalid test case")
+
+type invalidTestCaseError struct{ err error }
+
+func (e *invalidTestCaseError) Error() string   { return e.err.Error() }
+func (e *invalidTestCaseError) Unwrap() []error { return []error{e.err, ErrInvalidTestCase} }
+
+func invalidTestCase(err error) error {
+	if referencedResourceFailure(err) {
+		return err
+	}
+	return &invalidTestCaseError{err: err}
+}
+
 func invalidEvalSpec(err error) error {
 	if err == nil || referencedResourceFailure(err) {
 		return err

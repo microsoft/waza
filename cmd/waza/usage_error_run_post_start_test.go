@@ -22,9 +22,10 @@ func writePostStartSpec(t *testing.T, extra string) string {
 	return path
 }
 
-// Taxonomy 1.2 stays off by default; with it on, a waza run failure after the
-// spec loads is sent as schema 1.4 without changing output or exit status.
-func TestUsageTelemetry_RunPostStartErrorsUseSchema14OnlyWhenEnabled(t *testing.T) {
+// Taxonomy 1.2 ships on: a waza run failure after the spec loads is sent as
+// schema 1.4, and with the gate forced off it keeps the 1.0 event. Neither
+// changes output or exit status.
+func TestUsageTelemetry_RunPostStartErrorsUseSchema14(t *testing.T) {
 	isolateUsageTelemetry(t)
 	collector := newUsageCollector(t)
 	for name, tc := range map[string]struct {
@@ -42,21 +43,8 @@ func TestUsageTelemetry_RunPostStartErrorsUseSchema14OnlyWhenEnabled(t *testing.
 
 			shipped := invokeCLI(t, args...)
 			assert.Equal(t, off, shipped)
-			for _, event := range collector.take() {
-				assert.NotEqual(t, "1.4", event["schema_version"], "taxonomy 1.2 is inert by default")
-			}
-
-			defer usagetelemetry.OverrideErrorTaxonomy12ForTesting(true)()
-			on := invokeCLI(t, args...)
-			assert.Equal(t, off, on)
-			assert.NotEqual(t, ExitSuccess, on.code)
-			var command map[string]any
-			for _, event := range collector.take() {
-				if event["event"] == "command_completed" {
-					command = event
-				}
-			}
-			require.NotNil(t, command)
+			assert.NotEqual(t, ExitSuccess, shipped.code)
+			command := lastCommandCompleted(t, collector.take())
 			assert.Equal(t, "1.4", command["schema_version"])
 			assert.Equal(t, "1.2", command["taxonomy_version"])
 			assert.Equal(t, tc.code, command["error_code"])
@@ -64,6 +52,25 @@ func TestUsageTelemetry_RunPostStartErrorsUseSchema14OnlyWhenEnabled(t *testing.
 			body, err := json.Marshal(command)
 			require.NoError(t, err)
 			assert.NotContains(t, string(body), "secret")
+
+			defer usagetelemetry.OverrideErrorTaxonomy12ForTesting(false)()
+			gated := invokeCLI(t, args...)
+			assert.Equal(t, off, gated)
+			command = lastCommandCompleted(t, collector.take())
+			assert.Equal(t, "1.0", command["schema_version"])
+			assert.NotContains(t, command, "error_code")
 		})
 	}
+}
+
+func lastCommandCompleted(t *testing.T, events []map[string]any) map[string]any {
+	t.Helper()
+	var command map[string]any
+	for _, event := range events {
+		if event["event"] == "command_completed" {
+			command = event
+		}
+	}
+	require.NotNil(t, command)
+	return command
 }

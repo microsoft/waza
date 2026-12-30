@@ -21,6 +21,10 @@ const ErrorTaxonomy11Version = "1.1"
 // (schemas/usage-error-taxonomy-1.2.json).
 const ErrorTaxonomy12Version = "1.2"
 
+// ErrorTaxonomy13Version is carried by schema 1.5 usage events
+// (schemas/usage-error-taxonomy-1.3.json).
+const ErrorTaxonomy13Version = "1.3"
+
 // ErrorCode is one typed cause from the closed error taxonomy. Callers
 // select a code only from an errors.Is sentinel or exact typed diagnostic;
 // unknown causes use NoErrorCode and keep the unchanged 1.0 event.
@@ -116,10 +120,15 @@ var errorCollectionOn = true
 // unchanged 1.0 event.
 var errorTaxonomy11On = true
 
-// errorTaxonomy12On gates schema 1.4 emission. It stays off until the
-// collector validates and stores schema 1.4 (#1256); until then taxonomy 1.2
+// errorTaxonomy12On gates schema 1.4 emission. The collector validates and
+// stores schema 1.4 (#1256). With it off, taxonomy 1.2 causes keep the
+// unchanged 1.0 event.
+var errorTaxonomy12On = true
+
+// errorTaxonomy13On gates schema 1.5 emission. It stays off until the
+// collector validates and stores schema 1.5 (#1636); until then taxonomy 1.3
 // causes keep the unchanged 1.0 event.
-var errorTaxonomy12On = false
+var errorTaxonomy13On = false
 
 type errorSourceKey struct{}
 
@@ -166,7 +175,8 @@ func RecordExecutionError(surface, mode, outcome string, tasks int, elapsed time
 func errorFields(code ErrorCode, source ErrorSource) map[string]any {
 	entry, ok := errorRegistry[code]
 	if !ok || (entry.Taxonomy == ErrorTaxonomy11Version && !errorTaxonomy11On) ||
-		(entry.Taxonomy == ErrorTaxonomy12Version && !errorTaxonomy12On) {
+		(entry.Taxonomy == ErrorTaxonomy12Version && !errorTaxonomy12On) ||
+		(entry.Taxonomy == ErrorTaxonomy13Version && !errorTaxonomy13On) {
 		return nil
 	}
 	extra := map[string]any{"schema_version": entry.Schema, "taxonomy_version": entry.Taxonomy,

@@ -133,7 +133,7 @@ Existing run/check exit policies are unchanged.`,
 				}
 				for _, report := range reports {
 					if report.Failed(strict) {
-						return &ExitCodeError{Code: 1, Err: fmt.Errorf("preflight prerequisites failed; inspect diagnostics")}
+						return &ExitCodeError{Code: 1, Err: fmt.Errorf("preflight prerequisites failed; inspect diagnostics"), Verdict: true}
 					}
 				}
 				return nil
@@ -152,7 +152,7 @@ Existing run/check exit policies are unchanged.`,
 				return err
 			}
 			if report.Failed(strict) {
-				return &ExitCodeError{Code: 1, Err: fmt.Errorf("preflight prerequisites failed; inspect diagnostics")}
+				return &ExitCodeError{Code: 1, Err: fmt.Errorf("preflight prerequisites failed; inspect diagnostics"), Verdict: true}
 			}
 			return nil
 		},

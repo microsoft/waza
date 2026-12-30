@@ -3,13 +3,13 @@
 package graders
 
 import (
-	"crypto/rand"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"unsafe"
 
+	"github.com/microsoft/waza/internal/randname"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,7 +22,7 @@ func mkdirPrivateTemp(pattern string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(os.TempDir(), pattern+rand.Text())
+	dir := filepath.Join(os.TempDir(), pattern+randname.Text())
 	p, err := windows.UTF16PtrFromString(dir)
 	if err != nil {
 		return "", err

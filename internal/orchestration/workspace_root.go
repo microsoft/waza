@@ -356,6 +356,12 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 				return err
 			}
 		}
+		// The eval directory and its immediate children are the definition fallback.
+		if specDir != "" {
+			if err := validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir); err != nil {
+				return err
+			}
+		}
 	}
 	agentPaths, err := models.ResolveAgentPaths(spec.EffectiveAgentPaths(taskAgentPaths), specDir)
 	if err != nil {
@@ -367,6 +373,37 @@ func validateWorkspaceRootTaskDiscoveryOverlap(
 		}
 	}
 	return nil
+}
+
+func validateWorkspaceRootIsNotEvalDir(workspaceRoot, specDir string) error {
+	const description = "eval definition discovery directory"
+	canonicalRoot, err := canonicalPlacementPath(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("resolving workspace root %q: %w", workspaceRoot, err)
+	}
+	canonicalEval, err := canonicalPlacementPath(specDir)
+	if err != nil {
+		return fmt.Errorf("resolving %s %q: %w", description, specDir, err)
+	}
+	// Discovery reads the eval directory's immediate children.
+	parent := filepath.Dir(canonicalRoot)
+	parentInfo, parentErr := os.Stat(parent)
+	evalInfo, evalErr := os.Stat(canonicalEval)
+	if parent == canonicalEval || parentErr == nil && evalErr == nil && os.SameFile(parentInfo, evalInfo) {
+		return fmt.Errorf("workspace root %q cannot be directly inside the %s %q", workspaceRoot, description, specDir)
+	}
+	// A root that is or contains the eval directory lets task writes replace its definitions.
+	rel, relErr := filepath.Rel(canonicalRoot, canonicalEval)
+	contains := relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if !contains {
+		if contains, err = existingAncestorHasIdentity(canonicalEval, canonicalRoot); err != nil {
+			return fmt.Errorf("comparing %s %q with workspace root %q: %w", description, specDir, workspaceRoot, err)
+		}
+	}
+	if contains {
+		return fmt.Errorf("workspace root %q cannot be or contain the %s %q", workspaceRoot, description, specDir)
+	}
+	return validateImmediateDiscoveryAliases(workspaceRoot, canonicalEval, description)
 }
 
 // validateSkillWorkingDirectoryOverlap matches the SDK's use of cwd as one
@@ -396,28 +433,40 @@ func validateSkillWorkingDirectoryOverlap(workspaceRoot, cwd string) error {
 			return err
 		}
 	}
-	entries, err := os.ReadDir(cwd)
+	return validateImmediateDiscoveryAliases(workspaceRoot, cwd, "skill discovery working directory")
+}
+
+// validateImmediateDiscoveryAliases rejects a symlinked immediate child of a
+// one-level discovery root that resolves into or over the workspace root.
+func validateImmediateDiscoveryAliases(workspaceRoot, dir, description string) error {
+	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("listing skill discovery working directory %q: %w", cwd, err)
+		return fmt.Errorf("listing %s %q: %w", description, dir, err)
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
 		if err != nil {
 			return fmt.Errorf("checking immediate skill discovery entry %q: %w", entry.Name(), err)
 		}
+		entryPath := filepath.Join(dir, entry.Name())
+		if info.IsDir() {
+			if err := validateDefinitionFileAliases(workspaceRoot, entryPath); err != nil {
+				return err
+			}
+		}
 		if info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
-		info, err = os.Stat(filepath.Join(cwd, entry.Name()))
+		info, err = os.Stat(entryPath)
 		if errors.Is(err, os.ErrNotExist) {
 			validator := discoverySymlinkValidator{
 				workspaceRoot: workspaceRoot,
 				description:   "immediate skill discovery alias",
 			}
-			if err := validator.validateDanglingSymlink(filepath.Join(cwd, entry.Name())); err != nil {
+			if err := validator.validateDanglingSymlink(filepath.Join(dir, entry.Name())); err != nil {
 				return err
 			}
 			continue
@@ -426,17 +475,62 @@ func validateSkillWorkingDirectoryOverlap(workspaceRoot, cwd string) error {
 			return fmt.Errorf("checking immediate skill discovery alias %q: %w", entry.Name(), err)
 		}
 		if !info.IsDir() {
+			if err := validateDefinitionFileAlias(workspaceRoot, entryPath); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := validateDiscoveryTreeOverlapDirect(
 			workspaceRoot,
-			filepath.Join(cwd, entry.Name()),
+			entryPath,
 			"immediate skill discovery alias",
 		); err != nil {
 			return err
 		}
+		if err := validateDefinitionFileAliases(workspaceRoot, entryPath); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// validateDefinitionFileAliases checks definition-file symlinks directly inside dir.
+func validateDefinitionFileAliases(workspaceRoot, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		// Discovery cannot list such a directory either.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("listing skill discovery entry %q: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		if err := validateDefinitionFileAlias(workspaceRoot, filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateDefinitionFileAlias rejects a definition symlink whose live or future target overlaps the
+// workspace root. Names match case-insensitively, as Windows discovery opens SKILL.md.
+func validateDefinitionFileAlias(workspaceRoot, path string) error {
+	name := strings.ToLower(filepath.Base(path))
+	if name != "skill.md" && !strings.HasSuffix(name, ".agent.md") {
+		return nil
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		validator := discoverySymlinkValidator{workspaceRoot: workspaceRoot, description: "skill definition"}
+		return validator.validateDanglingSymlink(path)
+	}
+	if err != nil {
+		return fmt.Errorf("resolving skill definition symlink %q: %w", path, err)
+	}
+	return validateDiscoveryTreeOverlapDirect(workspaceRoot, target, "skill definition symlink")
 }
 
 // validateDiscoveryTreeOverlap adds discovery-specific context to the shared

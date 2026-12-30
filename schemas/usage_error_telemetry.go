@@ -20,6 +20,7 @@ const (
 	usageErrorTelemetrySchemaID   = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.2.schema.json"
 	usageErrorTelemetry13SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.3.schema.json"
 	usageErrorTelemetry14SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.4.schema.json"
+	usageErrorTelemetry15SchemaID = "https://microsoft.github.io/waza/schemas/usage-error-telemetry-1.5.schema.json"
 )
 
 var (
@@ -61,6 +62,10 @@ var compiledUsageErrorTelemetry14Schema = sync.OnceValues(func() (*jsonschema.Sc
 	return compileOfflineSchema(usageErrorTelemetry14SchemaID, UsageErrorTelemetry14SchemaJSON)
 })
 
+var compiledUsageErrorTelemetry15Schema = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileOfflineSchema(usageErrorTelemetry15SchemaID, UsageErrorTelemetry15SchemaJSON)
+})
+
 func compileOfflineSchema(id, raw string) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
 	if err != nil {
@@ -94,6 +99,13 @@ func ValidateUsageErrorTelemetry13Event(body []byte) error {
 // same pre-decoding checks as schema 1.2.
 func ValidateUsageErrorTelemetry14Event(body []byte) error {
 	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry14Schema, "1.4")
+}
+
+// ValidateUsageErrorTelemetry15Event validates one exact schema-1.5 usage
+// event body (taxonomy 1.3 coordinates: waza run runtime errors, command-line
+// and pre-entry setup errors) with the same pre-decoding checks as schema 1.2.
+func ValidateUsageErrorTelemetry15Event(body []byte) error {
+	return validateUsageErrorEvent(body, compiledUsageErrorTelemetry15Schema, "1.5")
 }
 
 func validateUsageErrorEvent(body []byte, compile func() (*jsonschema.Schema, error), version string) error {

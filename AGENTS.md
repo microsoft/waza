@@ -458,8 +458,11 @@ The learning-material handoff is nonblocking and may be split into
 authorized linked PRs, but the handoff must record the exact generator merge
 SHA and state that a source-only PR did not regenerate the `.pptx`.
 
-Before qualification, settle the milestone and backlog, then make the dated
-release-metadata change the exact commit intended for the tag. Keep
+Before qualification, settle the milestone and backlog, approve the release
+tracker with `release:ready`, then make the dated release-metadata change the
+exact commit intended for the tag; tag admission requires the approval that the
+candidate run's readiness receipt recorded, or an admin or maintainer override
+on the tracker for that commit and scope (see docs/RELEASE.md). Keep
 `version.txt`, `extension.yaml`, changelog, README, release pages, samples,
 documentation tests, and e2e expectations consistent. Use the same full
 40-character source frontier in the changelog and release article; preserve
@@ -476,8 +479,13 @@ Before dispatching Release Qualification, verify that the committed
 `version.txt` and `extension.yaml` agree. The manual path in
 `.github/workflows/release-qualification.yml` takes only `candidate_sha` and
 reads the candidate version from that commit's `version.txt`; there is no
-separate manual version to update. Dispatch for the exact current `main` SHA
-and tag only that qualified commit. Any later source change invalidates that evidence.
+separate manual version to update. Dispatch for the exact current `main` SHA, or,
+after `main` moves on, for the release-metadata commit from a pinned
+`release-candidate/vX.Y.Z` branch (see
+[candidate qualification](docs/RELEASE.md#candidate-qualification-without-publication)),
+and tag only that qualified commit; `release.yml` tag admission refuses any other.
+Evidence covers only that commit: changing the
+candidate's source, or newer release metadata on `main`, requires a new candidate.
 Inspect each publisher and its artifacts independently: a failed overall
 workflow can follow successful external publication. For policy-denied
 registry-sync PR creation, follow the run/attempt-bound handoff artifact while
