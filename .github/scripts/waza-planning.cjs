@@ -1223,6 +1223,7 @@ async function planRelease(github, context, proposal, enabled, receipt) {
     const lastScope = members.length === 0 && priorScope?.length === 0
       ? (/<!-- waza-release-completed:([\d,]+) -->/.exec(old?.body ?? '')?.[1]?.split(',').map(Number) ?? [])
       : priorScope;
+    const completed = [];
     let sameScope = Boolean(priorScope) && members.every(issue => priorScope.includes(issue.number));
     for (const n of sameScope ? lastScope.filter(n => !members.some(issue => issue.number === n)) : []) {
       let left;
@@ -1231,13 +1232,19 @@ async function planRelease(github, context, proposal, enabled, receipt) {
       } catch (error) {
         if (error.status !== 404 && error.status !== 410) throw error;
       }
-      if (!(left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number)) sameScope = false;
+      if (left?.state === 'closed' && left.state_reason === 'completed' && left.milestone?.number === milestone.number) {
+        completed.push(n);
+      } else {
+        sameScope = false;
+      }
     }
-    const fullyCompleted = members.length === 0 && sameScope && lastScope.length > 0;
+    const fullyCompleted = members.length === 0 && sameScope && completed.length > 0;
+    // Preserve completed departures on the transition to empty, even when a scope change withholds readiness.
+    const saveCompleted = members.length === 0 && completed.length > 0 && (sameScope || priorScope.length > 0);
     // Tag admission uses the open scope as an allowlist. Completed IDs must not let a reopened issue slip through.
     const scopeMarker = `<!-- waza-release-scope:${members.map(i => i.number).sort((a,b) => a-b).join(',')} -->\n` +
       `<!-- waza-release-verified:${verified.map(i => `${i.number}@${i.updated_at}`).join(',')} -->` +
-      (fullyCompleted ? `\n<!-- waza-release-completed:${lastScope.join(',')} -->` : '');
+      (saveCompleted ? `\n<!-- waza-release-completed:${completed.join(',')} -->` : '');
     const hasWork = members.length > 0 || fullyCompleted;
     const ready = allReviewed && !focus && hasWork && eligible.length === members.length &&
       !changedScope.has(version) && sameScope && prerequisites.length === 0;

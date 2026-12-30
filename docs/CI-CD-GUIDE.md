@@ -1045,6 +1045,12 @@ Focused runs also withdraw stale readiness from unrelated approved trackers.
 The usual release gates still apply: the first sweep records verification and
 scope, and a later sweep can grant `release:ready` once the scope is stable.
 
+When the open scope becomes empty, the planner records the prior members that
+closed as completed in that milestone, even if another member moved out or was
+not completed. A mixed departure withholds `release:ready` for that sweep.
+The next full sweep may grant it after rechecking that the recorded members
+are still completed in the same milestone. The open-scope allowlist stays empty.
+
 The planner removes `release:ready` from a release tracker before it changes the
 tracker's scope or verified markers, and adds it back only after writing them,
 when the tracker is still ready. After writing new markers it also removes a
