@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const REPO = Object.freeze({ owner: 'microsoft', repo: 'waza' });
 const BOT = 'github-actions[bot]';
 const REQUEST_LIMIT = 800;
+// Open automated-analysis issues across all report workflows; reaching it fails closed.
+const OPEN_REPORT_CAP = 500;
 
 function createRequestBudget(limit = REQUEST_LIMIT) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid request budget.');
@@ -149,7 +151,7 @@ async function verifiedMarkers(github, budget, issues, kind, workflowPath, cap =
       throw error;
     }
     if (run?.path !== workflowPath || Number(run.id) !== marker.run_id) continue;
-    verified.push({ ...marker, issue_number: issue.number, state: issue.state });
+    verified.push({ ...marker, issue_number: issue.number });
     if (verified.length >= cap) break;
   }
   return verified;
@@ -177,6 +179,15 @@ async function priorReports(github, budget, kind, workflowPath, now, days = 90, 
     }
     if (current.length === 0 || (current.length < 100 && !hasNextPage(response))) break;
   }
+  return verifiedMarkers(github, budget, candidates, kind, workflowPath, cap);
+}
+
+// Every open verified report for a workflow, newest first, independent of the bounded fingerprint memory.
+async function openReports(github, budget, kind, workflowPath, cap = OPEN_REPORT_CAP) {
+  const issues = await paginateWithCap(github, budget, 'GET /repos/{owner}/{repo}/issues',
+    { ...REPO, state: 'open', labels: 'automated-analysis', sort: 'created', direction: 'desc' }, cap);
+  const candidates = issues.filter(issue => issue.state === 'open' && issue.user?.login === BOT &&
+    parseMarker(issue.body, kind)?.workflow === workflowPath);
   return verifiedMarkers(github, budget, candidates, kind, workflowPath, cap);
 }
 
@@ -216,6 +227,7 @@ module.exports = {
   REQUEST_LIMIT,
   createRequestBudget,
   markerRegex,
+  openReports,
   parseMarker,
   paginateWithCap,
   priorReports,

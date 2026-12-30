@@ -313,7 +313,7 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	require.Contains(t, prompt, "one `search_issues` call: query `repo:microsoft/waza is:issue \"gh-aw-workflow-id: go-fan\" in:body`")
 	require.Contains(t, prompt, "Never pass `fields` to `search_issues` or `search_pull_requests`")
 	require.Contains(t, prompt, "Never call `list_issues`")
-	require.Contains(t, prompt, "A filtered item is not a prior report")
+	require.Contains(t, prompt, "History is complete only when no item was filtered and `total_count` equals the number of items returned. If it is incomplete, emit `noop`")
 	require.Contains(t, prompt, "If the integrity policy filtered it, the evidence is unavailable: emit `noop`")
 
 	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")

@@ -651,13 +651,15 @@ test('the newest report stays current: creation or a later run supersedes only o
     { number: 11, state: 'closed', user: bot, body: marker(78, ['older:fp']), created_at: iso(60) },
     { number: 12, state: 'open', user: { login: 'drive-by' }, body: marker(77, ['old:fp']), created_at: iso(20) },
     { number: 13, state: 'open', user: bot, body: marker(79, ['old:fp']), created_at: iso(40) },
+    // Outside the 90-day fingerprint memory, but still an open report.
+    { number: 9, state: 'open', user: bot, body: marker(76, ['ancient:fp']), created_at: iso(120 * 24) },
   ]) => {
     const f = fakeWatchdog({
       runs: new Map([[1, [run(82)]]]),
       jobs: new Map([[82, [job('agent'), job('detection'), job('apply_release_plan', 'failure')]]]),
       reports,
-      runsById: new Map([[77, { id: 77, path: workflowPath }], [78, { id: 78, path: workflowPath }],
-        [79, { id: 79, path: '.github/workflows/other.lock.yml' }]]),
+      runsById: new Map([[76, { id: 76, path: workflowPath }], [77, { id: 77, path: workflowPath }],
+        [78, { id: 78, path: workflowPath }], [79, { id: 79, path: '.github/workflows/other.lock.yml' }]]),
     });
     const order = [];
     for (const name of ['create', 'createComment', 'update']) {
@@ -672,10 +674,11 @@ test('the newest report stays current: creation or a later run supersedes only o
   try {
     process.env.WAZA_WATCHDOG_WRITES = 'true';
     const enabled = make();
-    assert.match(await publish(enabled.github, { runId: 905 }), /Superseded 1 prior report\(s\) with #999\.$/);
-    assert.deepEqual(enabled.order, ['create:new', 'createComment:10', 'update:10']);
-    assert.deepEqual(enabled.state.comments, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, body: 'Superseded by #999.' }]);
-    assert.deepEqual(enabled.state.updates, [{ owner: 'microsoft', repo: 'waza', issue_number: 10, state: 'closed', state_reason: 'not_planned' }]);
+    assert.match(await publish(enabled.github, { runId: 905 }), /Superseded 2 prior report\(s\) with #999\.$/);
+    assert.deepEqual(enabled.order, ['create:new', 'createComment:10', 'update:10', 'createComment:9', 'update:9']);
+    assert.deepEqual(enabled.state.comments.map(comment => [comment.issue_number, comment.body]),
+      [[10, 'Superseded by #999.'], [9, 'Superseded by #999.']]);
+    assert.deepEqual(enabled.state.updates[0], { owner: 'microsoft', repo: 'waza', issue_number: 10, state: 'closed', state_reason: 'not_planned' });
 
     const failing = make();
     failing.github.rest.issues.update = async () => { throw new Error('boom'); };
