@@ -1240,6 +1240,15 @@ Compile these sources with
 `gh aw compile waza-triage waza-planner waza-watchdog waza-ci-coach --strict`
 using gh-aw v1.4.8, and keep both new generated locks with their sources.
 
+### Go Fan dependency reviews
+
+[Go Fan](../.github/workflows/go-fan.md) reviews at most one eligible direct
+Go dependency per run. The evidence collector records commit-pinned Go
+pseudo-versions separately without looking up a tag or release for them.
+If all supported direct modules are pseudo-version pins, the workflow reports
+that nothing was reviewed. Tagged candidates still require complete review
+history and exact-version upstream evidence.
+
 ### Living standup
 
 [Waza Living Standup](../.github/workflows/waza-standup.md) runs at 15:00
