@@ -2570,7 +2570,7 @@ Shutdown-usage fallback is excluded for session IDs with an in-progress disconne
 
 Outcome publication applies permissions through the owned temporary-file handle, so replacement of its pathname cannot redirect that permission change to another file. Existing regular-file permissions and the creation umask remain respected. Use output directories and ancestors that untrusted users cannot modify: publication and temporary-path cleanup still use pathnames and do not provide an attacker-writable-namespace confinement guarantee.
 
-Completed startup keeps its lifetime context alive through graceful SDK cleanup. Authentication failure immediately cleans up an owned client and retains any cleanup error; later engine shutdown still performs final SDK cleanup. Shared clients remain the top-level owner's responsibility. Partial-startup cleanup remains once-only.
+Completed startup keeps its lifetime context alive through graceful SDK cleanup. Engine shutdown cancels an owned client's in-flight diagnostic startup and authentication; with a shared client it stops waiting without abandoning the startup other engines share. Authentication failure immediately cleans up an owned client and retains any cleanup error; later engine shutdown still performs final SDK cleanup. Shared clients remain the top-level owner's responsibility. Partial-startup cleanup remains once-only.
 
 ```yaml
 # tasks/publish.yaml

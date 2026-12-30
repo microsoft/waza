@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -330,44 +331,92 @@ func TestCopilotEngineStartupSharedWaiterDoesNotCancelOwner(t *testing.T) {
 	require.EqualValues(t, 1, client.stops.Load())
 }
 
+func TestCopilotEngineDiagnosticShutdownKeepsSharedStartup(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	t.Setenv("COPILOT_CLI_PATH", "")
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	previousConstruct, previousPath := sharedConstruct, embeddedCLIPath
+	t.Cleanup(func() { sharedConstruct, embeddedCLIPath = previousConstruct, previousPath })
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }}
+	sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
+	embeddedCLIPath = func() (string, error) { return "unused-embedded-cli", nil }
+	observe := &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}
+	first, second := NewCopilotEngineBuilder("first", observe).Build(), NewCopilotEngineBuilder("second", observe).Build()
+	require.Same(t, first.client, second.client)
+
+	firstResult := make(chan error, 1)
+	go func() { firstResult <- first.Initialize(context.Background()) }()
+	awaitStartup(t, entered)
+	require.NoError(t, first.Shutdown(context.Background()))
+	require.Error(t, startupResult(t, firstResult), "shutdown ends the sole waiter's Initialize")
+	require.Zero(t, client.forces.Load(), "one engine's shutdown must not abandon the shared startup")
+
+	unblock()
+	require.NoError(t, second.Initialize(context.Background()))
+	require.EqualValues(t, 1, client.starts.Load())
+	require.NoError(t, second.Shutdown(context.Background()))
+	require.Zero(t, client.stops.Load(), "engines do not own the shared client")
+	require.NoError(t, ShutdownSharedClient(context.Background()))
+	require.EqualValues(t, 1, client.stops.Load())
+}
+
 func TestCopilotEngineStartupSameEngineCanceledWaiterDoesNotPoisonInitialization(t *testing.T) {
 	for _, diagnostic := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordinary", true: "diagnostic"}[diagnostic], func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(release) }) }
-			client := &startupBarrierClient{start: func(context.Context) error {
-				close(entered)
-				<-release
-				return nil
-			}}
-			engine := startupTestEngine(t, client, diagnostic)
-			t.Cleanup(func() {
-				unblock()
-				require.NoError(t, engine.Shutdown(context.Background()))
+			synctest.Test(t, func(t *testing.T) {
+				testSameEngineCanceledWaiter(t, diagnostic)
 			})
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			canceledResult, remainingResult := make(chan error, 1), make(chan error, 1)
-			go func() { canceledResult <- engine.Initialize(ctx) }()
-			awaitStartup(t, entered)
-			waitContext := &startupWaitContext{Context: context.Background(), registered: make(chan struct{})}
-			go func() { remainingResult <- engine.Initialize(waitContext) }()
-			awaitStartup(t, waitContext.registered)
-			cancel()
-			canceledErr := startupResult(t, canceledResult)
-			require.Error(t, canceledErr)
-			require.Zero(t, client.forces.Load())
-			require.Zero(t, client.stops.Load())
-			unblock()
-			require.NoError(t, startupResult(t, remainingResult), "a canceled waiter must not consume engine-wide initialization")
-			require.ErrorIs(t, canceledErr, context.Canceled)
-			require.EqualValues(t, 1, client.authCalls.Load(), "the remaining caller must authenticate")
-			require.NoError(t, engine.Initialize(context.Background()))
-			require.EqualValues(t, 1, client.starts.Load())
-			require.EqualValues(t, 1, client.authCalls.Load(), "successful authentication stays cached")
 		})
 	}
+}
+
+func testSameEngineCanceledWaiter(t *testing.T, diagnostic bool) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	client := &startupBarrierClient{start: func(context.Context) error {
+		close(entered)
+		<-release
+		return nil
+	}}
+	engine := startupTestEngine(t, client, diagnostic)
+	t.Cleanup(func() {
+		unblock()
+		require.NoError(t, engine.Shutdown(context.Background()))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	canceledResult, remainingResult := make(chan error, 1), make(chan error, 1)
+	go func() { canceledResult <- engine.Initialize(ctx) }()
+	awaitStartup(t, entered)
+	go func() { remainingResult <- engine.Initialize(context.Background()) }()
+	// Diagnostic Initialize links each caller to engine shutdown, so a context's
+	// first Done call does not prove the caller has joined startup.
+	synctest.Wait()
+	managed, ok := engine.client.(*startupClient)
+	require.True(t, ok)
+	managed.mu.Lock()
+	waiters := managed.waiters
+	managed.mu.Unlock()
+	require.Equal(t, 2, waiters, "both callers must be waiting on the same startup")
+	cancel()
+	canceledErr := startupResult(t, canceledResult)
+	require.Error(t, canceledErr)
+	require.Zero(t, client.forces.Load())
+	require.Zero(t, client.stops.Load())
+	unblock()
+	require.NoError(t, startupResult(t, remainingResult), "a canceled waiter must not consume engine-wide initialization")
+	require.ErrorIs(t, canceledErr, context.Canceled)
+	require.EqualValues(t, 1, client.authCalls.Load(), "the remaining caller must authenticate")
+	require.NoError(t, engine.Initialize(context.Background()))
+	require.EqualValues(t, 1, client.starts.Load())
+	require.EqualValues(t, 1, client.authCalls.Load(), "successful authentication stays cached")
 }
 
 func TestCopilotEngineStartupCompletionCancellationDoesNotPoisonInitialization(t *testing.T) {
