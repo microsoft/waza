@@ -23,7 +23,8 @@ func newProfileCmd() *cobra.Command {
 section count, code block count, and workflow step detection.
 
 If the argument looks like a skill name (no path separators or file
-extension), it is resolved via workspace detection.
+extension), it is resolved via workspace detection. If no skill has that name
+but a file or directory of that name exists, it is treated as a path.
 
 Produces a one-line summary and optional warnings for each file.`,
 		Args: cobra.ArbitraryArgs,
@@ -48,21 +49,22 @@ type SkillProfile struct {
 
 const sectionWarningMinimum = 3
 
-// profileWorkspace returns the working directory and its token warning
-// threshold, which falls back to 2500 when .waza.yaml does not set it.
-func profileWorkspace() (string, int, error) {
-	rootDir, err := workspace.Getwd()
+// profileWorkspace returns the working directory, the workspace DetectOptions
+// from its .waza.yaml and its token warning threshold, which falls back to
+// 2500 when .waza.yaml does not set it.
+func profileWorkspace() (string, []workspace.DetectOption, int, error) {
+	rootDir, opts, err := tokensWorkspace()
 	if err != nil {
-		return "", 0, fmt.Errorf("getting current directory: %w", err)
+		return "", nil, 0, err
 	}
 	cfg, err := loadProjectConfig(rootDir)
 	if err != nil {
-		return "", 0, err
+		return "", nil, 0, err
 	}
 	if cfg.Tokens.WarningThreshold <= 0 {
-		return rootDir, projectconfig.DefaultTokenWarningThreshold, nil
+		return rootDir, opts, projectconfig.DefaultTokenWarningThreshold, nil
 	}
-	return rootDir, cfg.Tokens.WarningThreshold, nil
+	return rootDir, opts, cfg.Tokens.WarningThreshold, nil
 }
 
 var numberedStepRe = regexp.MustCompile(`(?m)^\s*\d+\.\s+`)
@@ -159,23 +161,22 @@ func runProfile(cmd *cobra.Command, args []string) error {
 		return invalidOptions(err)
 	}
 
-	rootDir, threshold, err := profileWorkspace()
+	rootDir, opts, threshold, err := profileWorkspace()
 	if err != nil {
 		return err
 	}
 
-	// If the first arg looks like a skill name, resolve via workspace
+	// If the first arg looks like a skill name, resolve via workspace,
+	// falling back to a path when no such skill exists but the path does.
 	if len(args) > 0 && !workspace.LooksLikePath(args[0]) {
-		ctx, ctxErr := workspace.DetectContext(rootDir)
-		if ctxErr != nil {
-			return fmt.Errorf("detecting workspace: %w", ctxErr)
+		skillDir, isPath, resolveErr := resolveSkillArg(rootDir, args[0], opts...)
+		if resolveErr != nil {
+			return resolveErr
 		}
-		si, findErr := workspace.FindSkill(ctx, args[0])
-		if findErr != nil {
-			return findErr
+		if !isPath {
+			rootDir = skillDir
+			args = nil
 		}
-		rootDir = si.Dir
-		args = nil
 	}
 
 	// Find SKILL.md files specifically
