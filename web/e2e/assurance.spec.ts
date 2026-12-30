@@ -308,10 +308,11 @@ test("actual offline producer outputs retain version boundaries and operational 
 });
 
 async function inspectActualPreservedCLIReports(page: Page, directory: string) {
-  const requests: string[] = [];
-  page.on("request", (request) => { if (request.method() !== "GET") requests.push(request.url()); });
   await page.goto("/#/assurance");
   await page.reload();
+  await page.waitForLoadState("networkidle");
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
   const input = page.getByLabel("Supplied assurance report");
   const preserved = page.getByRole("checkbox", { name: /Explicitly inspect preserved-native report 1.2/ });
   await input.setInputFiles(path.join(directory, "cli-failed.json"));
@@ -338,6 +339,7 @@ async function inspectActualPreservedCLIReports(page: Page, directory: string) {
   await expect(observation).not.toHaveAttribute("open", "");
   await links.first().click();
   await expect(observation).toHaveAttribute("open", "");
+  await expect(observation.locator("summary")).toBeFocused();
   await expect(page).toHaveURL(/#\/assurance$/);
   await expect(observation.getByText(/actual native pass: true/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Supplied limitations" })).toContainText("No task agent, judge, paid execution");

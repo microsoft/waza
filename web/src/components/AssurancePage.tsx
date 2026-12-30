@@ -34,6 +34,7 @@ function NotPassedRequirements({ report }: { report: AssuranceReport }) {
               const target = document.getElementById(observationAnchor(index, caseIndex));
               if (target instanceof HTMLDetailsElement) target.open = true;
               target?.scrollIntoView();
+              target?.querySelector("summary")?.focus();
             }}>{observation.case_id}: {observation.state}; agreement {String(observation.agreement)}</a>
             {" "}evidence (report-local text, not opened): {observation.evidence.map((reference) =>
               `${reference.origin.eval_id}/${reference.origin.task_id}/run ${reference.origin.run_number}: ${reference.artifact_id}${reference.pointer || ""}`).join("; ") || "none supplied"}
