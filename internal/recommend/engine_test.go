@@ -214,6 +214,39 @@ func TestNormalize_AllEqual(t *testing.T) {
 	}
 }
 
+func TestNormalizeSpeed(t *testing.T) {
+	tests := []struct {
+		name      string
+		durations []float64
+		want      []float64
+	}{
+		{"equal", []float64{2000, 2000}, []float64{5, 5}},
+		{"milliseconds apart", []float64{6, 9}, []float64{5, 5}},
+		{"half the minimum spread", []float64{2000, 2500}, []float64{7.5, 2.5}},
+		{"under 10% of a long run", []float64{95000, 100000}, []float64{7.5, 2.5}},
+		{"full range", []float64{1000, 3000, 5000}, []float64{10, 5, 0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for i, d := range tt.durations {
+				require.InDelta(t, tt.want[i], normalizeSpeed(d, tt.durations), 0.05)
+			}
+		})
+	}
+}
+
+func TestRecommend_TimingJitterIsATie(t *testing.T) {
+	rec := NewEngine().Recommend([]ModelInput{
+		{ModelID: "m-a", Outcome: makeOutcome(0, 0, 0, 9)},
+		{ModelID: "m-b", Outcome: makeOutcome(0, 0, 0, 6)},
+	})
+
+	require.NotNil(t, rec)
+	require.Equal(t, "m-a", rec.RecommendedModel)
+	require.Zero(t, rec.WinnerMarginPct)
+	require.Contains(t, rec.Reason, "Tied with m-b")
+}
+
 func TestRecommend_ZeroScores(t *testing.T) {
 	engine := NewEngine()
 	results := []ModelInput{
