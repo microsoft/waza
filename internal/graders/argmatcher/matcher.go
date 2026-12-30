@@ -72,6 +72,8 @@ type Matcher struct {
 	// compiled state (populated by Compile, not serialized).
 	compiledRegex  *regexp.Regexp
 	compiledSchema *jsonschema.Schema
+	exactYAML      *yaml.Node
+	exactJSON      json.RawMessage
 }
 
 // RangeSpec specifies an inclusive (gte/lte) or exclusive (gt/lt) numeric
@@ -119,6 +121,7 @@ func (m *Matcher) DecodeYAMLWithLoader(node *yaml.Node, loader jsonschema.URLLoa
 		}
 		m.Kind = KindEquals
 		m.Equals = v
+		m.exactYAML, m.exactJSON = value, nil
 	case KindRegex:
 		var s string
 		if err := value.Decode(&s); err != nil {
@@ -140,6 +143,7 @@ func (m *Matcher) DecodeYAMLWithLoader(node *yaml.Node, loader jsonschema.URLLoa
 		}
 		m.Kind = KindRange
 		m.Range = &r
+		m.exactYAML, m.exactJSON = value, nil
 	case KindJSONSchema:
 		var schema map[string]any
 		if err := value.Decode(&schema); err != nil {
@@ -180,6 +184,7 @@ func (m *Matcher) UnmarshalJSON(data []byte) error {
 			}
 			m.Kind = KindEquals
 			m.Equals = v
+			m.exactYAML, m.exactJSON = nil, value
 		case KindRegex:
 			var s string
 			if err := json.Unmarshal(value, &s); err != nil {
@@ -201,6 +206,7 @@ func (m *Matcher) UnmarshalJSON(data []byte) error {
 			}
 			m.Kind = KindRange
 			m.Range = &r
+			m.exactYAML, m.exactJSON = nil, value
 		case KindJSONSchema:
 			var schema map[string]any
 			if err := json.Unmarshal(value, &schema); err != nil {

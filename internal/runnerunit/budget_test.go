@@ -346,6 +346,10 @@ func (e *lateActivityEngine) Shutdown(ctx context.Context) error {
 }
 
 func TestRequestTimeoutBeforeBudgetKeepsTimeout(t *testing.T) {
+	synctest.Test(t, testRequestTimeoutBeforeBudgetKeepsTimeout)
+}
+
+func testRequestTimeoutBeforeBudgetKeepsTimeout(t *testing.T) {
 	request := fixture(t)
 	request.TimeoutMS = 20
 	request.Budgets = &executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(60), ToolCalls: limit(0)}}
@@ -363,12 +367,16 @@ func TestRequestTimeoutBeforeBudgetKeepsTimeout(t *testing.T) {
 }
 
 func TestTaskTimeoutBeforeBudgetKeepsTimeout(t *testing.T) {
+	synctest.Test(t, testTaskTimeoutBeforeBudgetKeepsTimeout)
+}
+
+func testTaskTimeoutBeforeBudgetKeepsTimeout(t *testing.T) {
 	request := fixture(t)
 	request.TimeoutMS = 60_000
 	request.Budgets = &executionbudget.Request{Limits: executionbudget.Limits{WallTimeMS: limit(60_000), ToolCalls: limit(0)}}
 	report, input := admit(wire(t, request))
 	require.NotNil(t, input)
-	input.spec.Config.TimeoutSec = 1
+	input.task.TimeoutSec = new(1)
 	report.Mode = "mock"
 	engine := &lateActivityEngine{instrumented: &instrumented{AgentEngine: execution.NewMockEngine(input.spec.Config.ModelID), mode: "timeout"}}
 	report = admittedAttempt(t.Context(), input, false, func(ctx context.Context) Report { return execute(ctx, report, input, engine) })
