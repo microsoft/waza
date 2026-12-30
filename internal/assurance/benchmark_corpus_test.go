@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -367,6 +368,132 @@ func TestBenchmarkCorpusFixturePersistence(t *testing.T) {
 	require.Equal(t, 1.0, doc.Domains[0].MinimumAgreement)
 }
 
+func TestBenchmarkCorpusCommittedReplay(t *testing.T) {
+	pkg, err := BuildBenchmarkCorpus()
+	require.NoError(t, err)
+	root, err := os.OpenRoot("testdata")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+
+	labels, err := root.ReadFile("benchmark_corpus.json")
+	require.NoError(t, err)
+	references, err := ParseReferences(labels)
+	require.NoError(t, err)
+	source := []byte("waza reference benchmark corpus v1.0\n")
+	report, err := VerifyPreserved(t.Context(), VerifyRequest{
+		References: references,
+		Now:        time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC),
+		EvalSource: source,
+		Spec:       pkg.CombinedSpec, Tasks: pkg.Tasks, SnapshotRoot: root,
+	})
+	require.NoError(t, err)
+	require.Equal(t, PreservedReportVersion, report.SchemaVersion)
+	require.Equal(t, PreservedAssessmentMode, report.AssessmentMode)
+	require.Equal(t, byteSHA256(labels), report.LabelsSHA256)
+	require.False(t, report.Review.Eligible)
+	require.Equal(t, ReviewSourceNotAccepted, report.Review.Reason)
+	require.Contains(t, report.Bindings, Binding{
+		Domain: "eval_source_bytes", Applicable: true, State: "verified",
+		Expected: new(byteSHA256(source)), Actual: new(byteSHA256(source)),
+	})
+	index := slices.IndexFunc(report.Bindings, func(binding Binding) bool { return binding.Domain == "implementation_executable_bytes" })
+	require.NotEqual(t, -1, index)
+	require.Nil(t, report.Bindings[index].Expected)
+	require.Equal(t, "missing", report.Bindings[index].State)
+
+	state := AssessmentNotAssessed
+	if !preservedWorkspaceSupported() {
+		state = AssessmentError
+	}
+	require.Equal(t, state, report.State)
+	requireBenchmarkReplayDomains(t, report.Domains)
+	requireBenchmarkReplayObservations(t, report.Requirements)
+	if !preservedWorkspaceSupported() {
+		requireBenchmarkUnsupportedWorkspace(t, references, root, pkg)
+	}
+}
+
+func requireBenchmarkUnsupportedWorkspace(t *testing.T, references *ReferenceSet, root *os.Root, pkg *BenchmarkCorpusPackage) {
+	t.Helper()
+	document, err := references.Document()
+	require.NoError(t, err)
+	for _, candidate := range document.Cases {
+		data, err := root.ReadFile(candidate.Snapshot)
+		require.NoError(t, err, candidate.ID)
+		for _, check := range candidate.Checks {
+			if check.RequirementID != "outcome" {
+				continue
+			}
+			observation := ObservePreservedMechanical(t.Context(), PreservedMechanicalInput{
+				Task: pkg.Tasks[candidate.TaskID], Spec: pkg.CombinedSpec, Check: check.Check,
+				SnapshotBytes: data, ManifestSHA256: candidate.ManifestSHA256, Evidence: check.Evidence,
+			})
+			require.ErrorContains(t, observation.Err, "materializing preserved workspace", candidate.ID)
+			require.ErrorContains(t, observation.Err, "unsupported on this platform", candidate.ID)
+		}
+	}
+}
+
+func requireBenchmarkReplayDomains(t *testing.T, domains []DomainAssessment) {
+	t.Helper()
+	var ids []string
+	for _, domain := range domains {
+		ids = append(ids, domain.ID)
+		require.Equal(t, 16, domain.DeclaredCases, domain.ID)
+		require.Equal(t, 32, domain.ExpectedChecks, domain.ID)
+		if preservedWorkspaceSupported() {
+			require.Equal(t, 16, domain.ObservedCases, domain.ID)
+			require.Equal(t, 32, domain.ObservedChecks, domain.ID)
+		} else {
+			require.Zero(t, domain.ObservedCases, domain.ID)
+			require.Equal(t, 16, domain.ObservedChecks, domain.ID)
+		}
+		require.Equal(t, domain.ObservedChecks, domain.Agreements, domain.ID)
+	}
+	require.ElementsMatch(t, []string{"mcp", "cli", "repository"}, ids)
+}
+
+func requireBenchmarkReplayObservations(t *testing.T, requirements []RequirementAssessment) {
+	t.Helper()
+	type observationKey struct{ caseID, taskID, requirementID string }
+	expected := make(map[observationKey]bool)
+	for _, scenario := range DefaultBenchmarkScenarios() {
+		taskID := scenario.Task().TestID
+		for _, candidate := range scenario.Cases() {
+			expected[observationKey{candidate.ID, taskID, "outcome"}] = candidate.OutcomeExpected
+			expected[observationKey{candidate.ID, taskID, "boundary"}] = candidate.BoundaryExpected
+		}
+	}
+	require.Len(t, expected, 96)
+	require.Len(t, requirements, 24)
+	for _, requirement := range requirements {
+		require.Len(t, requirement.Observations, 4, requirement.TaskID)
+		for _, observation := range requirement.Observations {
+			key := observationKey{observation.CaseID, requirement.TaskID, requirement.RequirementID}
+			want, found := expected[key]
+			require.True(t, found, "unexpected or duplicate observation: %+v", key)
+			delete(expected, key)
+			require.Equal(t, want, observation.ExpectedPassed, "%+v", key)
+			requireBenchmarkReplayVerdict(t, requirement.RequirementID, observation, want)
+		}
+	}
+	require.Empty(t, expected)
+}
+
+func requireBenchmarkReplayVerdict(t *testing.T, requirement string, observation ChallengeObservation, want bool) {
+	t.Helper()
+	if requirement == "outcome" && !preservedWorkspaceSupported() {
+		require.Equal(t, OperationalError, observation.State, observation.CaseID)
+		require.Nil(t, observation.Result, observation.CaseID)
+		require.Nil(t, observation.Agreement, observation.CaseID)
+		return
+	}
+	require.Equal(t, Observed, observation.State, observation.CaseID)
+	require.NotNil(t, observation.Result, observation.CaseID)
+	require.Equal(t, want, observation.Result.Passed, observation.CaseID)
+	require.Equal(t, new(true), observation.Agreement, observation.CaseID)
+}
+
 func TestBenchmarkCorpusVerifyPreserved(t *testing.T) {
 	pkg, err := BuildBenchmarkCorpus()
 	require.NoError(t, err)
@@ -376,7 +503,7 @@ func TestBenchmarkCorpusVerifyPreserved(t *testing.T) {
 	inMemoryDoc := pkg.Document
 	inMemoryDoc.ImplementationExecutableSHA256 = new(executable)
 
-	// Replay directly against the committed reference fixture and snapshots root
+	// Bind synthetic labels to this test executable to exercise strict pass.
 	root, err := os.OpenRoot(filepath.Join(".", "testdata"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, root.Close()) })

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRuns, useRunDetail } from "../hooks/useApi";
 import type { RunDetail, TaskResult } from "../api/client";
 import TaskTrajectoryCompare from "./TaskTrajectoryCompare";
@@ -105,28 +105,60 @@ function RunSelector({
   );
 }
 
-function TaskComparisonTable({
-  runA,
-  runB,
-  selectedTask,
-  onSelectTask,
-}: {
-  runA: RunDetail;
-  runB: RunDetail;
-  selectedTask: string | null;
-  onSelectTask: (name: string | null) => void;
+type TaskPair = { a?: TaskResult; b?: TaskResult };
+
+function uniqueIndices(tasks: TaskResult[], field: "id" | "name") {
+  const indices = new Map<string, number | null>();
+  tasks.forEach((task, index) => {
+    const value = task[field];
+    if (value) indices.set(value, indices.has(value) ? null : index);
+  });
+  return indices;
+}
+
+function pairTasks(left: TaskResult[], right: TaskResult[]): TaskPair[] {
+  const idsA = uniqueIndices(left, "id");
+  const idsB = uniqueIndices(right, "id");
+  const namesA = uniqueIndices(left, "name");
+  const namesB = uniqueIndices(right, "name");
+  const used = new Set<number>();
+  // Reserve stable-ID matches before considering legacy rows with only a name.
+  const matches = left.map((a, i) => {
+    const j = a.id && idsA.get(a.id) === i ? idsB.get(a.id) : undefined;
+    if (j != null) used.add(j);
+    return j;
+  });
+  const pairs: TaskPair[] = left.map((a, i) => {
+    let j = matches[i];
+    if (j == null && namesA.get(a.name) === i) {
+      const n = namesB.get(a.name);
+      if (n != null && !used.has(n) && (!a.id || !right[n]!.id)) {
+        j = n;
+        used.add(n);
+      }
+    }
+    return { a, b: j != null ? right[j] : undefined };
+  });
+  right.forEach((b, i) => { if (!used.has(i)) pairs.push({ b }); });
+  return pairs;
+}
+
+function pairName({ a, b }: TaskPair): string {
+  if (a && b && a.name !== b.name) return `${a.name} → ${b.name}`;
+  return a?.name ?? b?.name ?? "";
+}
+
+function TaskLabel(pair: TaskPair) {
+  const label = pairName(pair);
+  const id = pair.a?.id || pair.b?.id;
+  return <>{label}{id && id !== label && <span className="ml-2 text-xs text-zinc-400">{id}</span>}</>;
+}
+
+function TaskComparisonTable({ tasks, selectedTask, onSelectTask }: {
+  tasks: TaskPair[];
+  selectedTask: TaskPair | null;
+  onSelectTask: (pair: TaskPair | null) => void;
 }) {
-  const taskMap = new Map<string, { a?: TaskResult; b?: TaskResult }>();
-  for (const t of runA.tasks) {
-    taskMap.set(t.name, { a: t });
-  }
-  for (const t of runB.tasks) {
-    const existing = taskMap.get(t.name) ?? {};
-    taskMap.set(t.name, { ...existing, b: t });
-  }
-
-  const tasks = Array.from(taskMap.entries());
-
   return (
     <div className="overflow-x-auto rounded-lg border border-zinc-700 bg-zinc-800">
       <table className="w-full text-left text-sm">
@@ -162,13 +194,15 @@ function TaskComparisonTable({
           </tr>
         </thead>
         <tbody>
-          {tasks.map(([name, { a, b }]) => (
+          {tasks.map(({ a, b }, i) => (
             <tr
-              key={name}
-              onClick={() => onSelectTask(selectedTask === name ? null : name)}
-              className={`cursor-pointer border-b border-zinc-700/50 hover:bg-zinc-700/30 ${selectedTask === name ? "bg-zinc-700/40" : ""}`}
+              key={i}
+              onClick={() => onSelectTask(selectedTask === tasks[i] ? null : tasks[i]!)}
+              className={`cursor-pointer border-b border-zinc-700/50 hover:bg-zinc-700/30 ${selectedTask === tasks[i] ? "bg-zinc-700/40" : ""}`}
             >
-              <td className="px-4 py-3 font-medium text-zinc-100">{name}</td>
+              <td className="px-4 py-3 font-medium text-zinc-100">
+                <TaskLabel a={a} b={b} />
+              </td>
               <td className="px-4 py-3">
                 <OutcomeCell outcome={a?.outcome} />
               </td>
@@ -251,7 +285,7 @@ export default function CompareView() {
   const { data: runs, isLoading: runsLoading } = useRuns();
   const [idA, setIdA] = useState("");
   const [idB, setIdB] = useState("");
-  const [selectedTask, setSelectedTask] = useState<string | null>(null);
+  const [selectedTask, setSelectedTask] = useState<TaskPair | null>(null);
 
   const detailA = useRunDetail(idA);
   const detailB = useRunDetail(idB);
@@ -259,6 +293,8 @@ export default function CompareView() {
   const loading = detailA.isLoading || detailB.isLoading;
   const runA = detailA.data;
   const runB = detailB.data;
+  const tasks = useMemo(() => pairTasks(runA?.tasks ?? [], runB?.tasks ?? []), [runA, runB]);
+  const selected = selectedTask && tasks.includes(selectedTask) ? selectedTask : null;
 
   return (
     <div className="space-y-6">
@@ -427,20 +463,15 @@ export default function CompareView() {
                 Click a row to view trajectory diff
               </span>
             </h3>
-            <TaskComparisonTable runA={runA} runB={runB} selectedTask={selectedTask} onSelectTask={setSelectedTask} />
+            <TaskComparisonTable tasks={tasks} selectedTask={selectedTask} onSelectTask={setSelectedTask} />
           </div>
 
           {/* Trajectory diff panel */}
-          {selectedTask && (() => {
-            const tA = runA.tasks.find((t) => t.name === selectedTask);
-            const tB = runB.tasks.find((t) => t.name === selectedTask);
-            if (!tA || !tB) return null;
-            return (
-              <div className="rounded-lg border border-zinc-700 bg-zinc-800/60 p-4">
-                <TaskTrajectoryCompare taskName={selectedTask} taskA={tA} taskB={tB} />
-              </div>
-            );
-          })()}
+          {selected?.a && selected.b && (
+            <div className="rounded-lg border border-zinc-700 bg-zinc-800/60 p-4">
+              <TaskTrajectoryCompare taskName={pairName(selected)} taskA={selected.a} taskB={selected.b} />
+            </div>
+          )}
         </div>
       )}
 
