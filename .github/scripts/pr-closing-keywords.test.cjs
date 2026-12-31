@@ -47,10 +47,13 @@ test('an indented-code comment opener does not hide later prose', () => {
   assert.deepEqual(scan('Intro\n\n\t<!-- closes #7 -->\n\n<!-- closes #8 -->'), [
     { issue: '7', source: 'PR body', match: 'closes #7' },
   ]);
+  assert.deepEqual(scan('Intro\n\n>     <!-- closes #12 -->').map(({ issue }) => issue), ['12']);
+  assert.deepEqual(scan('Intro\n>     <!-- closes #13 -->').map(({ issue }) => issue), ['13']);
 });
 
 test('indented code cannot supply a declaration, but a + bullet can', () => {
   assert.equal(scan('Intro\n\n    - Fixes #12\n\nCloses #12')[0]?.issue, '12');
+  assert.equal(scan('Intro\n\n>     - Fixes #12\n\nCloses #12')[0]?.issue, '12');
   assert.deepEqual(scan('+ Fixes #12\nThe final layer closes #12.'), []);
 });
 

@@ -11,6 +11,11 @@ function fenceDelimiter(line) {
   return /^(?: {0,3}|[ \t]*[-*+][ \t]+)(`{3,}|~{3,})(.*)$/.exec(unquoted);
 }
 
+function unquote(line) {
+  const prefix = /^(?:[ ]{0,3}>[ \t]?)*/.exec(line)[0];
+  return { depth: prefix.split('>').length - 1, content: line.slice(prefix.length) };
+}
+
 function scanBody(body) {
   const literalOpeners = new Set();
   for (;;) {
@@ -28,18 +33,22 @@ function scanOnce(body, literalOpeners) {
   let comment = false;
   let openedAt;
   let previousBlank = true;
+  let previousDepth = 0;
   let indentedCode = false;
   const lines = (body ?? '').replace(/\r\n?/g, '\n').split('\n').map((line, index, input) => {
-    const afterBlank = previousBlank;
-    const blank = !line.trim();
+    const { depth, content } = unquote(line);
+    // A change in blockquote depth starts a new block, like a blank line.
+    const afterBlank = previousBlank || depth !== previousDepth;
+    const blank = !content.trim();
     previousBlank = blank;
+    previousDepth = depth;
     const delimiter = fenceDelimiter(line);
     if (fence) {
       if (delimiter && delimiter[1][0] === fence[0] &&
           delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
       return line;
     }
-    if (!comment && !inlineCode && !blank && INDENTED_CODE.test(line) && (afterBlank || indentedCode)) {
+    if (!comment && !inlineCode && !blank && INDENTED_CODE.test(content) && (afterBlank || indentedCode)) {
       indentedCode = true;
       return line;
     }
