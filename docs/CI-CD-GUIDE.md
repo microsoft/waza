@@ -378,7 +378,7 @@ of one API request ending in its final answer. See the
 **Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
 A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
-available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
+available model in `gpt-6.1-sol`, `claude-haiku-5.5`, `mai-code-2`, skipping the
 author's and the reviewer's families, receives the findings, the same diff,
 and the regular UTF-8 files they cite from the exact test-merge commit
 used for the diff. The reviewer gets no extra files. Context is limited
@@ -390,17 +390,44 @@ are labeled rather than silently truncated. The confirmer treats all of
 this as untrusted data and answers `confirmed` or `refuted` for each finding.
 Its runtime model must equal the
 requested model. Unavailable and unconfirmed confirmers are recorded, and the next
-one is tried. A reply that is not the contracted JSON object, including prose or
-fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+one is tried. A confirm reply must be the contracted JSON object, or exactly one
+code fence holding it with nothing before or after. Any other reply, including
+prose, text around the JSON and a fenced review reply, is recorded as `invalid`,
+and the next confirmer is tried. Reviewer
 candidates fall back the same way. If no candidate replies validly, the job fails
 with an explicit error and writes no verdict. Each invalid reply logs one
-fixed-format reason to stderr, and the reply text itself is never logged.
+fixed-format reason to stderr. For a reply that is not JSON it names the shape:
+`empty`, `fenced block`, `text around JSON`, `truncated or malformed JSON` or
+`prose`. The reply text itself is never logged.
 verdict.json then keeps
 `findings`, each with a `disposition`, and a `confirmer` chain recording the
 second model. The verdict is `pass` only when every finding is `refuted`; the
 publisher reports those findings as advisory in the check output. Any
 `confirmed` finding, or no available confirmer (every finding `unverified`),
 keeps the verdict `findings`, so the gate never weakens silently.
+
+A wrong `refuted` passes a PR, while a missing answer only blocks it, so a
+confirmer must answer correctly as well as in the right format. The Claude
+confirmer was chosen from
+[probe run 52887542391](https://github.com/microsoft/waza/actions/runs/52887542391)
+([#1830](https://github.com/microsoft/waza/issues/1830)), which replayed recorded
+confirm inputs in Actions with the unchanged prompt:
+
+| Model | Valid JSON | Exactly one fence | Refuted a finding that was later fixed |
+|---|---|---|---|
+| `claude-sonnet-5.5` | 4 of 15 | 1 | 9 of 9 |
+| `claude-haiku-5.5` | 5 of 7 | 2 | 2 of 7 |
+| `claude-sonnet-5` | 4 of 7 | 1 | 4 of 6 |
+| `gpt-6.2-sol` | 7 of 7 | 0 | 2 of 7 |
+
+The last column counts every readable answer, including replies the contract
+rejects; `claude-sonnet-5.5` answered three such findings three times each.
+`claude-opus-5.5`, `claude-opus-5.6` and `claude-sonnet-5.6` were not available.
+The samples are small, a later fix does not prove a finding was real, and the
+probe had no known-false findings. A gpt author reviewed by `mai-code-2` has
+`claude-haiku-5.5` as its only confirmer: `claude-sonnet-5.5` is deliberately not
+a fallback, so an invalid reply leaves the findings `unverified` and blocking.
+Probe a model the same way before adding it.
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
