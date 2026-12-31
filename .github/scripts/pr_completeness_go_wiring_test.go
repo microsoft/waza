@@ -13,7 +13,7 @@ import (
 )
 
 var goReceiptSteps = map[string][]string{
-	"lint":                 {"checkout", "lint_controls", "workflow_controls", "deck", "lint"},
+	"lint":                 {"checkout", "deck", "lint_controls", "workflow_controls", "lint"},
 	"linux":                {"checkout", "verify_modules", "download", "node", "guard", "inventory", "shard_controls", "web_build", "format", "vet", "no_launch", "binary", "integration"},
 	"windows":              {"checkout", "verify_modules", "download", "node", "guard", "web_build", "vet", "shell_controls", "no_launch", "binary", "integration"},
 	"native":               {"checkout", "guard", "native_tests", "coverage"},
