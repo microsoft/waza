@@ -62,6 +62,8 @@ type Context struct {
 	// result files preserve arbitrary MCP/custom tool arguments here even when
 	// legacy SessionDigest.ToolCalls only has typed built-in fields.
 	ToolEvents []models.ToolEvent
+	// SavedToolArguments permits exact matching only after per-call evidence verification.
+	SavedToolArguments bool
 
 	// HostLifecycle holds model-turn and host shell evidence; nil means unavailable.
 	HostLifecycle *models.HostLifecycle

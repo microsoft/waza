@@ -1309,9 +1309,9 @@ A live call with null or omitted arguments also has no named keys; its empty
 recorded projection and matching event preserve that fact for regrading.
 Historical results can use typed fields and unambiguous string extras; missing
 event evidence or numeric extras without a saved projection cannot produce a
-verdict when the constraint needs those extras. Saved tool events, including
-Harbor imports, retain number tokens for stringified matching;
-exact large-integer `equals` comparison is tracked separately in #1241.
+verdict when the constraint needs those extras. When `waza grade` verifies a
+saved tool event against its recorded argument projection, `equals` and `range`
+compare numbers exactly. Live and digest-only comparisons are unchanged.
 
 ---
 

@@ -274,6 +274,7 @@ labels, which link issues to error groups (#1256, #1543).
 
 ### Fixed
 
+- `tool_constraint` regrading compares `equals` and `range` numbers exactly against verified saved tool arguments (#1241).
 - Engine shutdown now cancels diagnostic Copilot startup and authentication
   without canceling the caller's context or abandoning a shared client's
   startup (#1402).

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -218,8 +219,12 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 		}
 		// Saved digests omit tool-specific argument keys. Prefer the canonical
 		// event for a call only when its identity can be established safely.
+		var matches constraintArgumentMatcher
 		if tc.usesArgumentConstraints() {
-			calls, err := resolveConstraintToolCalls(session.ToolCalls, gradingContext.ToolEvents, tc.argumentEvidenceForCall)
+			if gradingContext.SavedToolArguments {
+				matches.exact = make([]bool, len(session.ToolCalls))
+			}
+			calls, err := matches.resolveCalls(session.ToolCalls, gradingContext.ToolEvents, tc.argumentEvidenceForCall)
 			if err != nil {
 				return nil, fmt.Errorf("tool_constraint grader %q: %w", tc.name, err)
 			}
@@ -230,12 +235,15 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 
 		var failures []string
 
-		failures = append(failures, tc.checkExpectTools(session)...)
-		failures = append(failures, tc.checkRejectTools(session)...)
+		failures = append(failures, tc.checkExpectTools(session, &matches)...)
+		failures = append(failures, tc.checkRejectTools(session, &matches)...)
 
 		constraintFailures := len(failures)
-		allowFailures, allowChecks, allowFailedChecks := tc.checkAllowOnly(session)
+		allowFailures, allowChecks, allowFailedChecks := tc.checkAllowOnly(session, &matches)
 		failures = append(failures, allowFailures...)
+		if matches.err != nil {
+			return nil, fmt.Errorf("tool_constraint grader %q: %w", tc.name, matches.err)
+		}
 
 		totalChecks := tc.countTotalChecks() + allowChecks
 		passedChecks := totalChecks - constraintFailures - allowFailedChecks
@@ -259,7 +267,7 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 		if tc.allowOnly != nil {
 			details["allow_only"] = describeToolSpecs(*tc.compiledAllowOnly)
 			details["allow_only_declared"] = true
-			details["allow_only_violations"] = allowOnlyViolationNames(*tc.compiledAllowOnly, session.ToolCalls)
+			details["allow_only_violations"] = matches.allowOnlyViolationNames(*tc.compiledAllowOnly, session.ToolCalls)
 		}
 		if session.Usage != nil {
 			details["tokens_total"] = session.Usage.InputTokens + session.Usage.OutputTokens
@@ -276,78 +284,87 @@ func (tc *toolConstraintGrader) Grade(ctx context.Context, gradingContext *Conte
 	})
 }
 
-// matchesToolCall returns true if spec matches the given tool call constraints.
-// NOTE: this function assumes that the regexes have already been validated.
-func matchesToolCall(spec compiledToolSpec, call models.ToolCall) bool {
+type constraintArgumentMatcher struct {
+	exact []bool
+	err   error
+}
+
+func (m *constraintArgumentMatcher) matches(spec compiledToolSpec, call models.ToolCall, index int, allowOnly bool) bool {
 	checkPattern := func(pattern *regexp.Regexp, text string) bool {
 		return pattern == nil || pattern.MatchString(text)
 	}
-
-	if !checkPattern(spec.tool, call.Name) {
+	if allowOnly {
+		if !models.MatchesToolCallName(spec.raw.Tool, call.Name) {
+			return false
+		}
+	} else if !checkPattern(spec.tool, call.Name) {
 		return false
 	}
-
-	if !checkPattern(spec.commandPattern, call.Arguments.Command) {
+	if !checkPattern(spec.commandPattern, call.Arguments.Command) ||
+		!checkPattern(spec.pathPattern, call.Arguments.Path) ||
+		!checkPattern(spec.skillPattern, call.Arguments.Skill) {
 		return false
 	}
+	return m.matchesArgs(spec, call, index)
+}
 
-	if !checkPattern(spec.pathPattern, call.Arguments.Path) {
+func (m *constraintArgumentMatcher) matchesArgs(spec compiledToolSpec, call models.ToolCall, index int) bool {
+	if len(spec.raw.Args) == 0 {
+		return true
+	}
+	args, err := normalizeToolCallArgs(call)
+	if err != nil {
 		return false
 	}
-
-	if !checkPattern(spec.skillPattern, call.Arguments.Skill) {
-		return false
+	if m.exact == nil || !m.exact[index] {
+		return len(evaluateArgMatchers(spec.raw.Args, args)) == 0
 	}
-
-	if len(spec.raw.Args) > 0 {
-		args, err := normalizeToolCallArgs(call)
+	// An undecidable argument matters only when no other argument already rejects the call.
+	var undecided error
+	keys := slices.Sorted(maps.Keys(spec.raw.Args))
+	for _, key := range keys {
+		value, present := args[key]
+		if !present {
+			return false
+		}
+		matcher := spec.raw.Args[key]
+		if !hasNumericArgument(value) {
+			if ok, _ := matcher.Match(value); !ok {
+				return false
+			}
+			continue
+		}
+		passed, err := matcher.MatchExactNumber(value)
 		if err != nil {
-			return false
+			if undecided == nil {
+				undecided = fmt.Errorf("call %q argument %q: %w", call.ID, key, err)
+			}
+			continue
 		}
-		if failures := evaluateArgMatchers(spec.raw.Args, args); len(failures) > 0 {
+		if !passed {
 			return false
 		}
 	}
-
+	if undecided != nil {
+		if m.err == nil {
+			m.err = undecided
+		}
+		return false
+	}
 	return true
 }
 
-// matchesAllowSpec is like matchesToolCall but matches the Tool field exactly
-// (case-insensitive) rather than as a regex. This is the semantics used by
-// AllowOnly so that an .agent.md `tools: [bash]` entry cannot inadvertently
-// match `bash-experimental` or `bashful`. The other pattern fields
-// (CommandPattern etc.) still use regex, so callers can restrict which
-// invocations of an allowed tool are permitted.
-func matchesAllowSpec(spec compiledToolSpec, call models.ToolCall) bool {
-	if !models.MatchesToolCallName(spec.raw.Tool, call.Name) {
-		return false
-	}
-
-	checkPattern := func(pattern *regexp.Regexp, text string) bool {
-		return pattern == nil || pattern.MatchString(text)
-	}
-
-	if !checkPattern(spec.commandPattern, call.Arguments.Command) {
-		return false
-	}
-	if !checkPattern(spec.pathPattern, call.Arguments.Path) {
-		return false
-	}
-	if !checkPattern(spec.skillPattern, call.Arguments.Skill) {
-		return false
-	}
-
-	if len(spec.raw.Args) > 0 {
-		args, err := normalizeToolCallArgs(call)
-		if err != nil {
-			return false
-		}
-		if failures := evaluateArgMatchers(spec.raw.Args, args); len(failures) > 0 {
-			return false
+// anyMatch reports whether match accepts any index in [0, n). A definitive
+// match discards errors from alternatives tried during this search.
+func (m *constraintArgumentMatcher) anyMatch(n int, match func(int) bool) bool {
+	prior := m.err
+	for i := range n {
+		if match(i) {
+			m.err = prior
+			return true
 		}
 	}
-
-	return true
+	return false
 }
 
 // describeToolSpec returns a human-readable label for a ToolSpec.
@@ -388,21 +405,16 @@ func describeToolSpecs(specs []compiledToolSpec) []string {
 	return out
 }
 
-func (tc *toolConstraintGrader) checkExpectTools(session *models.SessionDigest) []string {
+func (tc *toolConstraintGrader) checkExpectTools(session *models.SessionDigest, matches *constraintArgumentMatcher) []string {
 	if len(tc.expectTools) == 0 {
 		return nil
 	}
 
 	var failures []string
 	for _, spec := range tc.compiledExpect {
-		found := false
-
-		for _, call := range session.ToolCalls {
-			if matchesToolCall(spec, call) {
-				found = true
-				break
-			}
-		}
+		found := matches.anyMatch(len(session.ToolCalls), func(i int) bool {
+			return matches.matches(spec, session.ToolCalls[i], i, false)
+		})
 
 		if !found {
 			failures = append(failures, fmt.Sprintf("Expected tool not used: %s", describeToolSpec(spec.raw)))
@@ -411,21 +423,16 @@ func (tc *toolConstraintGrader) checkExpectTools(session *models.SessionDigest) 
 	return failures
 }
 
-func (tc *toolConstraintGrader) checkRejectTools(session *models.SessionDigest) []string {
+func (tc *toolConstraintGrader) checkRejectTools(session *models.SessionDigest, matches *constraintArgumentMatcher) []string {
 	if len(tc.rejectTools) == 0 {
 		return nil
 	}
 
 	var failures []string
 	for _, spec := range tc.compiledReject {
-		found := false
-
-		for _, call := range session.ToolCalls {
-			if matchesToolCall(spec, call) {
-				found = true
-				break
-			}
-		}
+		found := matches.anyMatch(len(session.ToolCalls), func(i int) bool {
+			return matches.matches(spec, session.ToolCalls[i], i, false)
+		})
 
 		if found {
 			failures = append(failures, fmt.Sprintf("Rejected tool was used: %s", describeToolSpec(spec.raw)))
@@ -442,7 +449,7 @@ func (tc *toolConstraintGrader) checkRejectTools(session *models.SessionDigest) 
 // with a divide-by-zero score of 1.0 while other constraints could still be
 // failing. When AllowOnly is nil, no checks are added.
 func (tc *toolConstraintGrader) checkAllowOnly(
-	session *models.SessionDigest,
+	session *models.SessionDigest, matches *constraintArgumentMatcher,
 ) (failures []string, totalChecks, failedChecks int) {
 	if tc.allowOnly == nil {
 		return nil, 0, 0
@@ -459,8 +466,8 @@ func (tc *toolConstraintGrader) checkAllowOnly(
 
 	violationCounts := map[string]int{}
 	violationOrder := []string{}
-	for _, call := range calls {
-		if allowOnlyMatches(*tc.compiledAllowOnly, call) {
+	for i, call := range calls {
+		if matches.allowOnlyMatches(*tc.compiledAllowOnly, call, i) {
 			continue
 		}
 		name := call.Name
@@ -490,23 +497,20 @@ func (tc *toolConstraintGrader) checkAllowOnly(
 
 // allowOnlyMatches reports whether at least one allow-list entry matches
 // the observed call.
-func allowOnlyMatches(specs []compiledToolSpec, call models.ToolCall) bool {
-	for _, spec := range specs {
-		if matchesAllowSpec(spec, call) {
-			return true
-		}
-	}
-	return false
+func (m *constraintArgumentMatcher) allowOnlyMatches(specs []compiledToolSpec, call models.ToolCall, index int) bool {
+	return m.anyMatch(len(specs), func(i int) bool {
+		return m.matches(specs[i], call, index, true)
+	})
 }
 
 // allowOnlyViolationNames returns the deduplicated list of tool names in the
 // session that failed the allow-only policy. Preserves observation order for
 // deterministic reporting.
-func allowOnlyViolationNames(specs []compiledToolSpec, calls []models.ToolCall) []string {
+func (m *constraintArgumentMatcher) allowOnlyViolationNames(specs []compiledToolSpec, calls []models.ToolCall) []string {
 	seen := map[string]struct{}{}
 	var out []string
-	for _, call := range calls {
-		if allowOnlyMatches(specs, call) {
+	for i, call := range calls {
+		if m.allowOnlyMatches(specs, call, i) {
 			continue
 		}
 		name := call.Name

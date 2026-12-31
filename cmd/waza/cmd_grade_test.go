@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -604,15 +605,23 @@ graders:
 
 func TestGradeCommand_ToolConstraintUsesCanonicalSavedArguments(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		field   string
-		query   string
-		passing bool
+		name, field, key, actual, matcher string
+		passing                           bool
 	}{
-		{"expect matching", "expect_tools", "auth", true},
-		{"reject matching", "reject_tools", "auth", false},
-		{"expect different", "expect_tools", "other", false},
-		{"reject different", "reject_tools", "other", true},
+		{"expect matching", "expect_tools", "query", `"auth"`, "equals: auth", true},
+		{"reject matching", "reject_tools", "query", `"auth"`, "equals: auth", false},
+		{"expect different", "expect_tools", "query", `"other"`, "equals: auth", false},
+		{"reject different", "reject_tools", "query", `"other"`, "equals: auth", true},
+		{"same bound", "expect_tools", "count", "9007199254740992", "range: {gte: 9007199254740992}", true},
+		{"adjacent range", "expect_tools", "count", "9007199254740992", "range: {gte: 9007199254740993}", false},
+		{"adjacent equals", "expect_tools", "count", "9007199254740992", "equals: 9007199254740993", false},
+		{"reject adjacent", "reject_tools", "count", "9007199254740992", "equals: 9007199254740993", true},
+		{"allow adjacent", "allow_only", "count", "9007199254740992", "equals: 9007199254740993", false},
+		{"above uint64", "expect_tools", "count", "18446744073709551616", "range: {lt: 18446744073709551617}", true},
+		{"nested numeric equivalence", "expect_tools", "count", `{"values":[1,9007199254740993]}`, "equals: {values: [1.0, 9007199254740993]}", true},
+		{"nested near miss", "expect_tools", "count", `{"values":[1,9007199254740992]}`, "equals: {values: [1.0, 9007199254740993]}", false},
+		{"tagged number", "expect_tools", "count", "83", "equals: !!float 0123", true},
+		{"nonfinite bounds", "expect_tools", "count", "1", "range: {gte: .nan, lt: .inf}", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -626,20 +635,25 @@ graders:
     type: tool_constraint
     config:
       %s:
-        - tool: ^search$
+        - tool: search
           args:
-            query:
-              equals: auth
-`, tc.field))
+            %s: {%s}
+`, tc.field, tc.key, tc.matcher))
+			projection := fmt.Sprintf(`{%q:%s}`, tc.key, tc.actual)
+			var args map[string]any
+			decoder := json.NewDecoder(strings.NewReader(projection))
+			decoder.UseNumber()
+			require.NoError(t, decoder.Decode(&args))
+			args["command"] = []string{"invalid"}
 			results := gradeResultsFile(t, dir, outcomeWithTasks(models.TestOutcome{
 				TestID: "task-tool-constraint",
 				Runs: []models.RunResult{{
 					RunNumber: 1,
 					SessionDigest: models.SessionDigest{SessionID: "s-search", ToolCallCount: 1,
 						ToolsUsed: []string{"search"}, ToolCalls: []models.ToolCall{{ID: "call-1", Name: "search",
-							Arguments: models.ToolCallArgs{Extra: map[string]any{"query": tc.query}}, Success: true}}},
+							ArgumentProjection: json.RawMessage(projection), Success: true}}},
 					ToolEvents: []models.ToolEvent{{ToolCallID: "call-1", ToolName: "search",
-						Args: map[string]any{"query": tc.query, "command": []string{"invalid"}}, Success: true}},
+						Args: args, Success: true}},
 				}},
 			}))
 			output, err := executeGrade(t, specPath, "--task", "task-tool-constraint", "--results", results)
