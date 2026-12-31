@@ -17,12 +17,49 @@ function modelNames(models: string[] | null) {
   return models == null ? "unavailable" : models.length ? models.join(", ") : "none reported";
 }
 
+const observationAnchor = (requirement: number, observation: number) => `assurance-observation-${requirement}-${observation}`;
+
+function NotPassedRequirements({ report }: { report: AssuranceReport }) {
+  const notPassed = report.requirements.flatMap((requirement, index) => requirement.state === "passed" ? [] : [{ requirement, index }]);
+  return <section aria-label="Requirements not passed" className="space-y-2 rounded border border-zinc-700 p-4">
+    <h2 className="text-lg text-zinc-100">Requirements not passed</h2>
+    {!notPassed.length && <p className="text-zinc-400">Every supplied requirement claims passed.</p>}
+    {notPassed.map(({ requirement, index }) => <div key={index} className="text-sm text-zinc-300">
+      <p>{requirement.task_id}/{requirement.requirement_id}: {requirement.state}; {requirement.reason}</p>
+      <ul aria-label={`Evidence for ${requirement.task_id}/${requirement.requirement_id}`} className="ml-4 list-disc break-all">
+        {requirement.observations.flatMap((observation, caseIndex) =>
+          observation.agreement === true && observation.state === "observed" ? [] : [<li key={caseIndex}>
+            <a className="text-blue-400" href={`#${observationAnchor(index, caseIndex)}`} onClick={(event) => {
+              event.preventDefault();
+              const target = document.getElementById(observationAnchor(index, caseIndex));
+              if (target instanceof HTMLDetailsElement) target.open = true;
+              target?.scrollIntoView();
+              target?.querySelector("summary")?.focus();
+            }}>{observation.case_id}: {observation.state}; agreement {String(observation.agreement)}</a>
+            {" "}evidence (report-local text, not opened): {observation.evidence.map((reference) =>
+              `${reference.origin.eval_id}/${reference.origin.task_id}/run ${reference.origin.run_number}: ${reference.artifact_id}${reference.pointer || ""}`).join("; ") || "none supplied"}
+          </li>])}
+      </ul>
+    </div>)}
+  </section>;
+}
+
 export default function AssurancePage() {
   const [report, setReport] = useState<AssuranceReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [allowCalibrated, setAllowCalibrated] = useState(false);
+  const [allowPreserved, setAllowPreserved] = useState(false);
   const generation = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  function selectVersion(calibrated: boolean, preserved: boolean) {
+    ++generation.current;
+    setAllowCalibrated(calibrated);
+    setAllowPreserved(preserved);
+    setReport(null);
+    setError(null);
+    if (fileInput.current) fileInput.current.value = "";
+  }
 
   async function load(file: File | undefined) {
     const current = ++generation.current;
@@ -35,7 +72,7 @@ export default function AssurancePage() {
     }
     try {
       const bytes = await file.arrayBuffer();
-      const parsed = parseAssuranceReport(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), allowCalibrated);
+      const parsed = parseAssuranceReport(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), { allowCalibrated, allowPreserved });
       if (current === generation.current) setReport(parsed);
     } catch {
       if (current === generation.current) setError("Cannot inspect this report: invalid JSON, unsupported kind/version/shape, unreadable file, or display limit exceeded.");
@@ -50,14 +87,12 @@ export default function AssurancePage() {
       It does not rerun graders.
     </p>
     <label className="flex items-center gap-2 text-sm text-zinc-200">
-      <input type="checkbox" checked={allowCalibrated} onChange={(event) => {
-        ++generation.current;
-        setAllowCalibrated(event.currentTarget.checked);
-        setReport(null);
-        setError(null);
-        if (fileInput.current) fileInput.current.value = "";
-      }} />
+      <input type="checkbox" checked={allowCalibrated} onChange={(event) => selectVersion(event.currentTarget.checked, false)} />
       Explicitly inspect calibrated report 1.1 claims (does not run or authorize paid calibration)
+    </label>
+    <label className="flex items-center gap-2 text-sm text-zinc-200">
+      <input type="checkbox" checked={allowPreserved} onChange={(event) => selectVersion(false, event.currentTarget.checked)} />
+      Explicitly inspect preserved-native report 1.2 claims (does not rerun graders or open evidence paths)
     </label>
     <label className="block text-sm text-zinc-200">
       Supplied assurance report
@@ -71,9 +106,16 @@ export default function AssurancePage() {
         <h2 className="text-lg text-zinc-100">Supplied assessment: {report.state}</h2>
         <p className="text-zinc-300">{report.reason}</p>
         <p className="text-sm text-zinc-400">Report version: {report.schema_version};
-          {" "}operation: {report.schema_version === "1.1" ? report.assessment_mode : "offline verification"}.</p>
+          {" "}operation: {report.schema_version === "1.0" ? "offline verification" : report.assessment_mode}.</p>
         <p className="break-all text-sm text-zinc-400">Exact label bytes SHA-256: {report.labels_sha256}</p>
       </section>
+      {report.schema_version === "1.2" && <>
+        <NotPassedRequirements report={report} />
+        <section aria-label="Supplied limitations" className="rounded border border-zinc-700 p-4">
+          <h2 className="text-lg text-zinc-100">Supplied limitations</h2>
+          <ul className="ml-4 list-disc text-sm text-zinc-300">{report.limitations.map((limitation, index) => <li key={index}>{limitation}</li>)}</ul>
+        </section>
+      </>}
       {report.schema_version === "1.1" && <section aria-label="Supplied judge execution ledger" className="space-y-3">
         <h2 className="text-lg text-zinc-100">Supplied judge execution ledger</h2>
         <p className="text-sm text-zinc-400">Declared lifecycle and accounting, not reverified execution or server isolation.
@@ -134,7 +176,7 @@ export default function AssurancePage() {
         <p className="text-sm text-zinc-400">Observed good/alternative/bad/intended-negative:
           {" "}{requirement.observed_coverage.good}/{requirement.observed_coverage.alternative_valid}/{requirement.observed_coverage.critical_bad}/{requirement.observed_coverage.intended_negative}.
         </p>
-        {requirement.observations.map((observation, caseIndex) => <details key={caseIndex} className="rounded bg-zinc-800 p-3">
+        {requirement.observations.map((observation, caseIndex) => <details key={caseIndex} id={observationAnchor(index, caseIndex)} className="rounded bg-zinc-800 p-3">
           <summary className="cursor-pointer text-zinc-200">{observation.case_id} ({observation.classification}): {observation.state}; agreement {observation.agreement == null ? "unavailable" : String(observation.agreement)}</summary>
           <div className="mt-3 space-y-3 text-sm text-zinc-300">
             <p>Scope: {observation.source_scope}; scenario: {observation.scenario_id}; {observation.reason}</p>

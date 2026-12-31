@@ -77,6 +77,7 @@ jobs:
           echo "COPILOT_CLI_PATH=$guard" >> "$GITHUB_ENV"
           echo "WAZA_CALIBRATION_REPORT_DIR=$GITHUB_WORKSPACE/.cache/assurance-reports" >> "$GITHUB_ENV"
           echo "WAZA_PRESERVED_REPORT_DIR=$GITHUB_WORKSPACE/.cache/preserved-reports" >> "$GITHUB_ENV"
+          echo "WAZA_PRESERVED_CLI_REPORT_DIR=$GITHUB_WORKSPACE/.cache/preserved-cli-reports" >> "$GITHUB_ENV"
 
       - name: Verify private engine-free qualification controls
         id: qualification
@@ -88,7 +89,11 @@ jobs:
 
       - name: Export actual preserved-native mechanical reports
         id: preserved_export
-        run: go test ./internal/assurance -run '^TestVerifyPreservedActual(NativeResultsAndExport|CleanupFailureRetainsNativeResult)$' -count=1 -timeout=120s
+        run: |
+          go test ./internal/assurance -run '^TestVerifyPreservedActual(NativeResultsAndExport|CleanupFailureRetainsNativeResult)$' -count=1 -timeout=120s
+          go test ./cmd/waza -run '^TestAssurePreservedExportActualCLIReports$' -count=1 -timeout=120s
+          test -s "$WAZA_PRESERVED_CLI_REPORT_DIR/cli-positive.json"
+          test -s "$WAZA_PRESERVED_CLI_REPORT_DIR/cli-failed.json"
 
       - name: Verify injected CLI consent and native deny-all controls
         id: consent

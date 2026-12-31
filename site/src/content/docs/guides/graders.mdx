@@ -187,8 +187,9 @@ cross-platform source support is not evidence of actual Windows execution.
 
 The offline evaluator API `assurance.VerifyPreserved` selects report `1.2` and
 `preserved_native_mechanical_assurance`; `assurance.ParsePreservedReport` is its
-separate strict reader. Default CLI assurance, offline `Verify`, calibrated
-`1.1` reading and dashboard inspection do not select this profile.
+separate strict reader. Default CLI assurance, offline `Verify` and calibrated
+`1.1` reading do not select this profile; the dashboard reads it only after the
+explicit [1.2 selection](/waza/guides/dashboard/#grader-assurance).
 
 It challenges the current selected grader against preserved artifacts. The
 native-declaration binding identifies that current declaration, not the grader

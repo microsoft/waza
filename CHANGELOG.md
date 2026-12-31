@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard **Assurance** view can explicitly inspect preserved-native
+  report 1.2, listing requirements that did not pass with in-report links to
+  their cases; evidence paths are never opened (#661).
+
 ### Fixed
 
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
