@@ -375,10 +375,12 @@ title, body and notes lines in `p:sldIdLst` order, aligned by text so an
 inserted slide does not repeat every later one. A new or changed part must be
 a slide, notes or relationship part, `ppt/presentation.xml`,
 `[Content_Types].xml`, `docProps/app.xml` or `docProps/core.xml`, or a verified
-PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; a changed
-layout, master, theme or chart fails the job. Encryption, ZIP64, comments,
+PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; any other
+added, changed or removed part, such as a layout, master, theme or chart,
+fails the job. Encryption, ZIP64, comments,
 extra fields, unsafe or duplicate part names, inconsistent headers, more than
-16 MiB decompressed, and slide or notes XML with a DTD, comment, CDATA,
+16 MiB decompressed, missing or duplicate relationship Ids, and slide or notes
+XML with a DTD, comment, CDATA,
 rebound namespace or text outside a parsed paragraph also fail. A PR whose
 only changes are binary,
 including a deck, still

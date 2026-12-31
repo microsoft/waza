@@ -504,7 +504,7 @@ test('generated decks under .docs are reviewed through their slide text delta in
     return captureSnapshot({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base, target, run: '12', attempt: '3' }, git);
   };
   const slides = [[['Welcome', 'Matches v1'], 'Intro notes'], [['Run the test', 'waza run'], 'Run notes'], [['Graders'], 'Old notes']];
-  const before = pptx(slides, { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') });
+  const kept = { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') }, before = pptx(slides, kept);
   const link = ['rId2', 'hyperlink', 'https://example.invalid/'];
   const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes']],
     { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b'),
@@ -530,10 +530,13 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/payload.pptx', pptx(slides, { 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not slide, notes or relationship XML/],
     ['.docs/layout.pptx', pptx(slides, { 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
     ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
+    ['.docs/twice.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /has a missing or duplicate relationship Id/],
     ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
   }
+  const layout = commit({ '.docs/deck.pptx': pptx(slides, { ...kept, 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }) }, base);
+  assert.throws(() => capture(layout, { 'build_deck.py': 'v3\n', '.docs/deck.pptx': before }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/);
 });
 
 test('failure annotations cannot start another workflow command', () => {

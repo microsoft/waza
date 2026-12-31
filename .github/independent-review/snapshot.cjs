@@ -241,17 +241,20 @@ function partRecords(old, now) {
     const [a, b] = [old.get(name), now.get(name)];
     if (a && b && a.equals(b)) return [];
     const raster = media.test(name) && rasters.find(([extension]) => extension.test(name))?.[1];
-    const kind = !b ? null : raster ? raster(b) && raster.name : modeled.test(name) && strict(b) !== undefined && 'xml';
+    const kind = !raster && !modeled.test(name) ? false : !b ? null : raster ? raster(b) && raster.name : strict(b) !== undefined && 'xml';
     if (kind === false) reject(`changed part ${JSON.stringify(name)} is not slide, notes or relationship XML or a verified raster image`);
-    const [was, is] = [a, b].map(bytes => new Set(bytes && name.endsWith('.rels') ? relationTags(strict(bytes)) : []));
+    const [was, is] = [a, b].map(bytes => new Set(bytes && name.endsWith('.rels') ? relationTags(strict(bytes), name) : []));
     return [JSON.stringify(['part', !a ? '+' : !b ? '-' : '~', name, a?.length ?? null, b?.length ?? null, kind]),
       ...[...was].filter(tag => !is.has(tag)).map(tag => JSON.stringify(['rel', '-', name, tag])),
       ...[...is].filter(tag => !was.has(tag)).map(tag => JSON.stringify(['rel', '+', name, tag]))];
   });
 }
-function relationTags(text) {
-  const tags = [...text.matchAll(/<Relationship\s[^>]*>/g)].map(([tag]) => tag);
-  return tags.length === count(text, /<Relationship[\s/>]/g) ? tags : reject('a relationship part has an unparsed relationship');
+const attribute = (tag, key) => new RegExp(`\\s${key}="([^"]*)"`).exec(tag)?.[1];
+// Unique Ids make each tag distinct, so the set difference lists every added and removed relationship.
+function relationTags(text, name) {
+  const tags = [...text.matchAll(/<Relationship\s[^>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attribute(tag, 'Id'));
+  if (ids.includes(undefined) || new Set(ids).size !== ids.length) reject(`${name} has a missing or duplicate relationship Id`);
+  return tags.length === count(text, /<Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
 }
 // DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes.
 function xmlPart(parts, name) {
@@ -265,12 +268,9 @@ function xmlPart(parts, name) {
 }
 function relationships(parts, owner) {
   const name = owner.replace(/[^/]+$/, '_rels/$&.rels'), map = new Map();
-  for (const tag of relationTags(xmlPart(parts, name))) {
-    const attribute = key => new RegExp(`\\s${key}="([^"]*)"`).exec(tag)?.[1];
-    const id = attribute('Id');
-    if (id === undefined || map.has(id)) reject(`${name} has a missing or duplicate relationship Id`);
-    map.set(id, { type: attribute('Type') ?? '',
-      target: attribute('TargetMode') === 'External' ? '' : posix.join(posix.dirname(owner), attribute('Target') ?? '') });
+  for (const tag of relationTags(xmlPart(parts, name), name)) {
+    map.set(attribute(tag, 'Id'), { type: attribute(tag, 'Type') ?? '', target: attribute(tag, 'TargetMode') === 'External' ? '' :
+      posix.join(posix.dirname(owner), attribute(tag, 'Target') ?? '') });
   }
   return map;
 }
