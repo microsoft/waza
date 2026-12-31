@@ -391,9 +391,9 @@ this as untrusted data and answers `confirmed` or `refuted` for each finding.
 Its runtime model must equal the
 requested model. Unavailable and unconfirmed confirmers are recorded, and the next
 one is tried. A confirm reply must be the contracted JSON object, or exactly one
-code fence holding it with nothing before or after. Any other reply, including
-prose, text around the JSON, a repeated key and a fenced review reply, is recorded as `invalid`,
-and the next confirmer is tried. Reviewer
+code fence, untagged or tagged `json`, holding it with nothing before or after.
+Any other reply, including prose, text around the JSON, a repeated key and a
+fenced review reply, is recorded as `invalid`, and the next confirmer is tried. Reviewer
 candidates fall back the same way. If no candidate replies validly, the job fails
 with an explicit error and writes no verdict. Each invalid reply logs one
 fixed-format reason to stderr. For a reply that is not JSON it names the shape:
