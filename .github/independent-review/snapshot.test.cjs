@@ -554,18 +554,18 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
   assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'a:blip r:embed image ppt/slides/ppt/media/image1.png'],
     ['+', 1, 'ref', 'a:blip r:embed image ppt/media/image1.png']].map(record => JSON.stringify(record)));
-  // A reference inside a paragraph carries its offset and alternative text is listed, so moving either is reported.
-  const anchored = (word, alt, role = 'hlinkClick') => pptx([[[['Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${each}`)
+  // A reference inside a paragraph carries its offset in code points and alternative text is listed, so moving either is reported.
+  const anchored = (word, alt, role = 'hlinkClick') => pptx([[[['😀Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${each}`)
     .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
     ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
-  const moved = capture(commit({ '.docs/anchor.pptx': anchored('Before', 'Old alt') }, base), { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored('After', 'New alt') });
+  const moved = capture(commit({ '.docs/anchor.pptx': anchored('😀Before', 'Old alt') }, base), { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored('After', 'New alt') });
   const ref = `r:id ${link[1]} external ${link[2]} at`, changes = diff => diff.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line));
   assert.deepEqual(changes(moved), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 0`],
-    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 6`]].map(record => JSON.stringify(record)));
+    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 7`]].map(record => JSON.stringify(record)));
   // The hyperlink's element and a literal tab versus a tab reference both change what a reader shows, so both are reported.
   const hover = capture(commit({ '.docs/anchor.pptx': anchored('After', 'a\tb') }, base), { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored('After', 'a&#x9;b', 'hlinkMouseOver') });
-  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 6`],
-    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 6`]].map(record => JSON.stringify(record)));
+  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 7`],
+    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 7`]].map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {

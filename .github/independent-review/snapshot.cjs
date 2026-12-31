@@ -309,7 +309,7 @@ function contentLines(parts, name, rels) {
     if (!close && (/\sr:/.test(token) || /^(?:p:cSld|p:cNvPr|a:hlink\w+)$/.test(tag))) for (const [key, value] of attributes(token, name)) {
       if (!key.startsWith('r:')) { if (key !== 'id') lines.push(['attr', `${tag} ${key}=${JSON.stringify(value)}`]); continue; }
       const { type, target } = (rels ??= relationships(parts, name)).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
-      lines.push(['ref', `${tag} ${key} ${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${paragraph.length}`}`]);
+      lines.push(['ref', `${tag} ${key} ${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${[...paragraph].length}`}`]);
     }
     if (tag === 'a:p' && !single) {
       if (!close === (paragraph !== null)) reject(`${name} has a nested or unmatched paragraph`);
