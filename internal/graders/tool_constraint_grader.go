@@ -319,6 +319,8 @@ func (m *constraintArgumentMatcher) matchesArgs(spec compiledToolSpec, call mode
 	if m.exact == nil || !m.exact[index] {
 		return len(evaluateArgMatchers(spec.raw.Args, args)) == 0
 	}
+	// An undecidable argument matters only when no other argument already rejects the call.
+	var undecided error
 	keys := slices.Sorted(maps.Keys(spec.raw.Args))
 	for _, key := range keys {
 		value, present := args[key]
@@ -333,14 +335,36 @@ func (m *constraintArgumentMatcher) matchesArgs(spec compiledToolSpec, call mode
 			continue
 		}
 		passed, err := matcher.MatchExactNumber(value)
-		if err != nil && m.err == nil {
-			m.err = fmt.Errorf("call %q argument %q: %w", call.ID, key, err)
+		if err != nil {
+			if undecided == nil {
+				undecided = fmt.Errorf("call %q argument %q: %w", call.ID, key, err)
+			}
+			continue
 		}
 		if !passed {
 			return false
 		}
 	}
+	if undecided != nil {
+		if m.err == nil {
+			m.err = undecided
+		}
+		return false
+	}
 	return true
+}
+
+// anyMatch reports whether match accepts any index in [0, n). A definitive
+// match discards errors from alternatives tried during this search.
+func (m *constraintArgumentMatcher) anyMatch(n int, match func(int) bool) bool {
+	prior := m.err
+	for i := range n {
+		if match(i) {
+			m.err = prior
+			return true
+		}
+	}
+	return false
 }
 
 // describeToolSpec returns a human-readable label for a ToolSpec.
@@ -388,14 +412,9 @@ func (tc *toolConstraintGrader) checkExpectTools(session *models.SessionDigest, 
 
 	var failures []string
 	for _, spec := range tc.compiledExpect {
-		found := false
-
-		for i, call := range session.ToolCalls {
-			if matches.matches(spec, call, i, false) {
-				found = true
-				break
-			}
-		}
+		found := matches.anyMatch(len(session.ToolCalls), func(i int) bool {
+			return matches.matches(spec, session.ToolCalls[i], i, false)
+		})
 
 		if !found {
 			failures = append(failures, fmt.Sprintf("Expected tool not used: %s", describeToolSpec(spec.raw)))
@@ -411,14 +430,9 @@ func (tc *toolConstraintGrader) checkRejectTools(session *models.SessionDigest, 
 
 	var failures []string
 	for _, spec := range tc.compiledReject {
-		found := false
-
-		for i, call := range session.ToolCalls {
-			if matches.matches(spec, call, i, false) {
-				found = true
-				break
-			}
-		}
+		found := matches.anyMatch(len(session.ToolCalls), func(i int) bool {
+			return matches.matches(spec, session.ToolCalls[i], i, false)
+		})
 
 		if found {
 			failures = append(failures, fmt.Sprintf("Rejected tool was used: %s", describeToolSpec(spec.raw)))
@@ -484,12 +498,9 @@ func (tc *toolConstraintGrader) checkAllowOnly(
 // allowOnlyMatches reports whether at least one allow-list entry matches
 // the observed call.
 func (m *constraintArgumentMatcher) allowOnlyMatches(specs []compiledToolSpec, call models.ToolCall, index int) bool {
-	for _, spec := range specs {
-		if m.matches(spec, call, index, true) {
-			return true
-		}
-	}
-	return false
+	return m.anyMatch(len(specs), func(i int) bool {
+		return m.matches(specs[i], call, index, true)
+	})
 }
 
 // allowOnlyViolationNames returns the deduplicated list of tool names in the
