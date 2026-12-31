@@ -1,7 +1,10 @@
 'use strict';
 
-const DECLARATION = /^(?: {0,3}|[ \t]*(?:>[ \t]*)*[-*][ \t]+)Fixes[ \t]+#([0-9]+)[ \t]*$/i;
+const DECLARATION = /^(?: {0,3}|[ \t]*(?:>[ \t]*)*[-*+][ \t]+)Fixes[ \t]+#([0-9]+)[ \t]*$/i;
 const VERB = '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)';
+// GitHub's pull request commits endpoint returns at most this many commits.
+const MAX_LISTED_COMMITS = 250;
+const INDENTED_CODE = /^(?: {4}|[ ]{0,3}\t)/;
 
 function fenceDelimiter(line) {
   const unquoted = line.replace(/^(?:[ \t]*>[ \t]?)+/, '');
@@ -9,17 +12,38 @@ function fenceDelimiter(line) {
 }
 
 function scanBody(body) {
+  const literalOpeners = new Set();
+  for (;;) {
+    const scanned = scanOnce(body, literalOpeners);
+    if (!scanned.unclosed) return scanned;
+    // An unclosed <!-- is treated as literal text so it cannot hide the rest of the body.
+    literalOpeners.add(scanned.unclosed);
+  }
+}
+
+function scanOnce(body, literalOpeners) {
   const declared = new Set();
   let fence;
   let inlineCode;
   let comment = false;
+  let openedAt;
+  let previousBlank = true;
+  let indentedCode = false;
   const lines = (body ?? '').replace(/\r\n?/g, '\n').split('\n').map((line, index, input) => {
+    const afterBlank = previousBlank;
+    const blank = !line.trim();
+    previousBlank = blank;
     const delimiter = fenceDelimiter(line);
     if (fence) {
       if (delimiter && delimiter[1][0] === fence[0] &&
           delimiter[1].length >= fence.length && !delimiter[2].trim()) fence = undefined;
       return line;
     }
+    if (!comment && !inlineCode && !blank && INDENTED_CODE.test(line) && (afterBlank || indentedCode)) {
+      indentedCode = true;
+      return line;
+    }
+    if (!blank) indentedCode = false;
     if (!comment && !inlineCode && delimiter && !(delimiter[1][0] === '`' && delimiter[2].includes('`'))) {
       fence = delimiter[1];
       return line;
@@ -37,8 +61,14 @@ function scanBody(body) {
         visible += token[0];
         if (token[0] === inlineCode) inlineCode = undefined;
       } else if (token[0] === '<!--') {
-        visible += ' ';
-        comment = true;
+        const key = `${index}:${token.index}`;
+        if (literalOpeners.has(key)) {
+          visible += token[0];
+        } else {
+          visible += ' ';
+          comment = true;
+          openedAt = key;
+        }
       } else {
         if (token[0][0] === '`') {
           const closer = new RegExp('(?<!`)' + token[0] + '(?!`)');
@@ -61,7 +91,7 @@ function scanBody(body) {
     if (declaration) declared.add(issueNumber(declaration[1]));
     return visible;
   });
-  return { text: lines.join('\n'), declared };
+  return { text: lines.join('\n'), declared, unclosed: comment ? openedAt : undefined };
 }
 
 function undeclaredClosures({ body, commits, repository }) {
@@ -96,6 +126,10 @@ async function check({ github, context, core }) {
   if (!number) throw new Error('Closing-keyword check requires a pull_request event.');
   const params = { owner, repo, pull_number: number };
   const live = await readPR(github, params);
+  if (live.commits > MAX_LISTED_COMMITS) {
+    throw new Error(`PR #${number} has ${live.commits} commits; GitHub lists at most ${MAX_LISTED_COMMITS}, ` +
+      'so commit messages cannot be fully checked. Squash or split the branch.');
+  }
   const commits = await github.paginate(github.rest.pulls.listCommits, { ...params, per_page: 100 });
   if (commits.length !== live.commits ||
       commits.some(({ sha, commit }) => !sha || typeof commit?.message !== 'string') ||

@@ -41,6 +41,24 @@ test('literal HTML comment markers in code do not hide closing references', () =
   assert.deepEqual(scan(body).map(({ issue }) => issue), ['12', '13', '15', '15']);
 });
 
+test('an indented-code comment opener does not hide later prose', () => {
+  assert.deepEqual(scan('Example:\n\n    <!--\n\nThe next layer closes #661.'),
+    [{ issue: '661', source: 'PR body', match: 'closes #661' }]);
+  assert.deepEqual(scan('Intro\n\n\t<!-- closes #7 -->\n\n<!-- closes #8 -->'), [
+    { issue: '7', source: 'PR body', match: 'closes #7' },
+  ]);
+});
+
+test('indented code cannot supply a declaration, but a + bullet can', () => {
+  assert.equal(scan('Intro\n\n    - Fixes #12\n\nCloses #12')[0]?.issue, '12');
+  assert.deepEqual(scan('+ Fixes #12\nThe final layer closes #12.'), []);
+});
+
+test('an unclosed comment opener does not swallow the rest of the body', () => {
+  assert.deepEqual(scan('<!-- a closed note --> ok\n<!-- forgot to close\n\nThe next layer closes #661.')
+    .map(({ issue }) => issue), ['661']);
+});
+
 test('exclude actual template comments and inline/multiline comments, not code spans or commit text', () => {
   const template = fs.readFileSync(path.join(__dirname, '..', 'PULL_REQUEST_TEMPLATE.md'), 'utf8');
   assert.match(template, /Fixes #123/);
@@ -110,4 +128,14 @@ test('fail closed on unavailable or incomplete evidence and changed snapshots', 
   ]) {
     await assert.rejects(check(fixture(options).args), message);
   }
+});
+
+test('fail closed with a clear reason above the commit listing cap', async () => {
+  const { args } = fixture();
+  const get = args.github.rest.pulls.get;
+  args.github.rest.pulls.get = async params => {
+    const { data } = await get(params);
+    return { data: { ...data, commits: 251 } };
+  };
+  await assert.rejects(check(args), /251 commits; GitHub lists at most 250/);
 });
