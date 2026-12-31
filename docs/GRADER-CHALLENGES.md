@@ -92,9 +92,12 @@ agreement with a reviewed bad label.
 `assurance.VerifyPreserved(ctx, VerifyRequest)` is a separate offline operation
 for selected native tool-event and captured-workspace artifacts.
 `assurance.ParsePreservedReport` admits only its version-`1.2` profile,
-`preserved_native_mechanical_assurance`. Default `Verify`, CLI assurance,
-calibrated version-`1.1` admission and dashboard readers do not select this
-profile automatically.
+`preserved_native_mechanical_assurance`. Only the explicit
+`waza assure preserved` command selects it from the CLI; default `Verify`,
+`waza assure`, calibrated version-`1.1` admission and default dashboard reading
+do not. The dashboard inspector admits it only after its explicit preserved-native
+1.2 selection, listing requirements that did not pass with in-report links to
+each disagreeing or unobserved case; evidence references are never opened.
 
 This operation challenges the **current selected grader** against preserved
 artifacts. Its `native_grader_declaration_json_v1` binding identifies that

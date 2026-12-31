@@ -79,7 +79,7 @@ func startObserved(ctx context.Context, plan Report, sampler func() sample, now 
 		deadline = time.Now().Add(time.Duration(limit) * time.Millisecond)
 	}
 	m.ctx, m.start, m.before = newAttemptContext(ctx, deadline), now(), sampler()
-	if walled {
+	if walled && m.wallOwnsDeadline() {
 		m.wall = time.AfterFunc(time.Until(deadline), m.wallExpired)
 	}
 	return m.ctx, m
@@ -88,7 +88,7 @@ func startObserved(ctx context.Context, plan Report, sampler func() sample, now 
 func (m *Meter) wallExpired() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if limit, ok := m.limit(WallTime); ok && !m.finished && !m.preempted {
+	if limit, ok := m.limit(WallTime); ok && !m.finished && !m.preempted && m.wallOwnsDeadline() {
 		m.stopLocked(&ExceededError{Termination: Termination{Resource: WallTime, Limit: limit, Observed: limit}})
 	}
 }
@@ -134,7 +134,10 @@ func (m *Meter) count(resource Resource, counter *int64) {
 	// it is the first cancellation; a later event after a wall deadline or
 	// caller cancellation must not claim the termination.
 	if limited && observed > limit && m.ctx.Err() == nil && !m.preempted {
-		m.stopLocked(&ExceededError{Termination: Termination{Resource: resource, Limit: limit, Observed: observed}})
+		m.expireWallLocked(m.now().Sub(m.start))
+		if deadline, ok := m.parent.Deadline(); !ok || time.Now().Before(deadline) {
+			m.stopLocked(&ExceededError{Termination: Termination{Resource: resource, Limit: limit, Observed: observed}})
+		}
 	}
 	m.mu.Unlock()
 }
@@ -172,6 +175,11 @@ func (m *Meter) errLocked() error {
 	return m.stopped
 }
 
+func (m *Meter) wallOwnsDeadline() bool {
+	enclosing, ok := m.parent.Deadline()
+	return !ok || enclosing.After(m.ctx.deadline)
+}
+
 // expireWallLocked ends the attempt on a wall deadline that has passed but
 // whose timer has not fired yet. An earlier cancellation, or an enclosing
 // deadline no later than the wall deadline, keeps its own cause.
@@ -180,7 +188,7 @@ func (m *Meter) expireWallLocked(elapsed time.Duration) {
 	if !ok || m.preempted || m.ctx.Err() != nil || elapsed < time.Duration(limit)*time.Millisecond {
 		return
 	}
-	if enclosing, has := m.parent.Deadline(); has && !enclosing.After(m.ctx.deadline) {
+	if !m.wallOwnsDeadline() {
 		return
 	}
 	m.stopLocked(&ExceededError{Termination: Termination{Resource: WallTime, Limit: limit, Observed: limit}})
