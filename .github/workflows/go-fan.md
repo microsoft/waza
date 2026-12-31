@@ -34,7 +34,7 @@ tools:
     mode: local
     allowed-repos: public
     min-integrity: approved
-    allowed: [search_issues, search_pull_requests, get_tag, get_release_by_tag, get_file_contents]
+    allowed: [search_issues, search_pull_requests, get_file_contents]
 
 steps:
   - name: Collect Go Fan dependency metadata
@@ -43,6 +43,13 @@ steps:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GO_FAN_PROXY_API_URL: https://localhost:18443/api/v3
     run: node .github/scripts/go-fan-evidence.cjs
+  - name: Upload Go Fan dependency evidence
+    uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+    with:
+      name: go-fan-evidence
+      path: /tmp/gh-aw/agent/go-fan-evidence.json
+      if-no-files-found: error
+      retention-days: 3
 
 description: "Weekday evidence-first review of one direct Go dependency used by Waza"
 emoji: 🐹
@@ -108,21 +115,27 @@ For the selected module:
 2. Find every production import and material call site under `cmd/waza/` and
    `internal/`. Cite each one as `path:line`; count observed sites rather than
    estimating.
-3. Use `get_tag` and `get_release_by_tag` for exact module versions, not the
-   repository's latest release. The snapshot's `version` is the module pin;
-   `current_tag` identifies the upstream tag to check. Neither `latest_tag`
-   nor a commit lookup can replace required exact-tag evidence. Cite immutable
-   tags or SHAs. Read a specific
-   manifest, source file or changelog only if needed to verify a concrete
-   finding; do not enumerate upstream directories.
+3. The snapshot's `version` is the module pin; `current_tag` identifies the
+   exact upstream tag and `current_tag_commit` is its immutable commit evidence.
+   If `current_tag_commit` is null, call `report_incomplete` with the repository,
+   missing tag, and matching-refs endpoint. Neither `latest_tag` nor a commit
+   lookup can replace required exact-tag evidence. Use `current_release` as the
+   sole release evidence. If `current_release` is null, upstream published no
+   release for that tag. Do not call `get_release_by_tag` for any candidate,
+   even when `current_release` is present, and do not substitute another
+   release. Cite the tag commit, and read a specific
+   manifest, source file or changelog at that commit only if needed to verify
+   a concrete finding; do not enumerate upstream directories.
 4. Compare the exact version Waza uses with version-specific upstream API,
-   release, migration, Go-version, peer-dependency, and changelog evidence.
+   migration, Go-version, peer-dependency, and changelog evidence as relevant.
+   Use the snapshot alone for release metadata.
 5. A filtered, missing, or unusable required response is not evidence. If the
-   integrity policy filtered it, the evidence is unavailable: emit `noop` naming
-   the module, tool, and filtered item, and write no issue. For a denied tool,
+   integrity policy filtered it, the evidence is unavailable: emit `noop`
+   naming the module, tool, and filtered item, stop immediately, and write no
+   issue. For a denied tool,
    failed call, or missing or unusable response, stop and call
    `report_incomplete` with the attempted tool or endpoint, repository, and
-   observed error. If exact tag/release and Waza
+   observed error. If exact-tag evidence and Waza
    usage evidence show no concrete finding, emit `noop` without requesting
    unrelated evidence.
 
@@ -137,7 +150,7 @@ Create exactly one issue only when the evidence supports a focused follow-up.
 Use the stable title `Go dependency review: <module-path>` and include:
 
 - A version table with exact Waza version, latest verified version, Go
-  directive, release date, and supported upgrade path.
+  directive, release date if available, and supported upgrade path.
 - A call-site table with `path:line`, API used, and observed purpose.
 - Immutable upstream links, access date, and a copyable read-only reproducer.
 - The affected area (for example `go`, `ci-cd`, or `area:cli`).

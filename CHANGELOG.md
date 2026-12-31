@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The PR size job now flags undeclared issue-closing keywords in PR bodies and commit messages (#1825).
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
 - Typist's weekly review now runs a deterministic evidence step for the TypeScript inventory and pattern search, so the agent traces only one candidate within its invocation budget (#1837).
+- Go Fan accepts verified Go module tags without a matching GitHub release (#1836).
 
 ## [0.43.0] - 2026-12-30
 
