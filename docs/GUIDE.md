@@ -1324,9 +1324,11 @@ for the matrix, runnable command and evidence limitations.
 
 ### Strict preserved-file assurance
 
-For native selected tool-event and workspace evidence, the separate internal
-`assurance.VerifyPreserved` API and `assurance.ParsePreservedReport` select
-report `1.2`; default CLI/report/dashboard flows do not. Native origin,
+For native selected tool-event and workspace evidence, the explicit
+`waza assure preserved eval.yaml --references labels.json` command (API
+`assurance.VerifyPreserved`) emits report `1.2`; default report readers do not
+admit it, and the dashboard reads it only after explicit 1.2 selection. Review counts only with `--review` and a matching
+`--accept-review-source`; invalid or operational reports exit 2. Native origin,
 artifact completeness, raw argument presence and actual grader agreement are
 required. File subsets cannot prove absence, unknown historical capture remains
 unknown, and calibration is always not selected with null billing. See the

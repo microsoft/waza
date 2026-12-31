@@ -397,8 +397,8 @@ waza assure eval.yaml --references labels.json
 # running RAM or authenticity; unavailable provenance cannot pass.
 # A separate `assure calibrate` command requires reviewed inputs and explicit
 # --accept-paid-calls; it can incur provider usage and is never enabled by default.
-# Internal preserved-native mechanical assurance has a separately selected 1.2
-# API/profile; default CLI and dashboard readers do not admit it automatically.
+# `waza assure preserved` replays current native graders over preserved
+# snapshots offline (report 1.2); default dashboard readers do not admit 1.2.
 
 # Note: 'generate' is available as an alias for 'new' (see below for new command)
 # Note: Custom agents (.agent.md) are supported — see https://microsoft.github.io/waza/guides/custom-agents/
@@ -2571,7 +2571,7 @@ Shutdown-usage fallback is excluded for session IDs with an in-progress disconne
 
 Outcome publication applies permissions through the owned temporary-file handle, so replacement of its pathname cannot redirect that permission change to another file. Existing regular-file permissions and the creation umask remain respected. Use output directories and ancestors that untrusted users cannot modify: publication and temporary-path cleanup still use pathnames and do not provide an attacker-writable-namespace confinement guarantee.
 
-Completed startup keeps its lifetime context alive through graceful SDK cleanup. Authentication failure immediately cleans up an owned client and retains any cleanup error; later engine shutdown still performs final SDK cleanup. Shared clients remain the top-level owner's responsibility. Partial-startup cleanup remains once-only.
+Completed startup keeps its lifetime context alive through graceful SDK cleanup. Engine shutdown cancels an owned client's in-flight diagnostic startup and authentication; with a shared client it stops waiting without abandoning the startup other engines share. Authentication failure immediately cleans up an owned client and retains any cleanup error; later engine shutdown still performs final SDK cleanup. Shared clients remain the top-level owner's responsibility. Partial-startup cleanup remains once-only.
 
 ```yaml
 # tasks/publish.yaml

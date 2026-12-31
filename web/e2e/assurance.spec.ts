@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import path from "node:path";
 import { mockAllAPIs } from "./helpers/api-mock";
 import { parseStrictJSON } from "../src/lib/strictJson";
@@ -285,8 +285,9 @@ test("selected calibrated claims reject incomplete ledgers and do not reinterpre
 
 test("actual offline producer outputs retain version boundaries and operational failures", async ({ page }) => {
   const directory = process.env.WAZA_CALIBRATION_REPORT_DIR;
-  test.skip(!directory, "Requires actual deterministic Calibrate and Verify export gate.");
-  if (!directory) return;
+  const cliDirectory = process.env.WAZA_PRESERVED_CLI_REPORT_DIR;
+  test.skip(!directory || !cliDirectory, "Requires actual deterministic Calibrate, Verify and assure preserved export gate.");
+  if (!directory || !cliDirectory) return;
   await page.goto("/#/assurance");
   const input = page.getByLabel("Supplied assurance report");
   await input.setInputFiles(path.join(directory, "verify-control-1.0.json"));
@@ -303,4 +304,46 @@ test("actual offline producer outputs retain version boundaries and operational 
   await expect(page.getByRole("heading", { name: "Supplied assessment: operational_error", exact: true })).toBeVisible();
   await expect(page.getByText(/Supplied observed credits: 2.50/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Supplied judge execution ledger" })).toBeVisible();
+  await inspectActualPreservedCLIReports(page, cliDirectory);
 });
+
+async function inspectActualPreservedCLIReports(page: Page, directory: string) {
+  await page.goto("/#/assurance");
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(`${request.method()} ${request.url()}`));
+  const input = page.getByLabel("Supplied assurance report");
+  const preserved = page.getByRole("checkbox", { name: /Explicitly inspect preserved-native report 1.2/ });
+  await input.setInputFiles(path.join(directory, "cli-failed.json"));
+  await expect(page.getByRole("alert")).toContainText("Cannot inspect");
+  await page.getByRole("checkbox", { name: /Explicitly inspect calibrated report 1.1/ }).check();
+  await input.setInputFiles(path.join(directory, "cli-failed.json"));
+  await expect(page.getByRole("alert")).toContainText("Cannot inspect");
+  await preserved.check();
+  await expect(page.getByRole("checkbox", { name: /Explicitly inspect calibrated report 1.1/ })).not.toBeChecked();
+  await expect(input).toHaveValue("");
+  await input.setInputFiles(path.join(directory, "cli-positive.json"));
+  await expect(page.getByRole("heading", { name: "Supplied assessment: passed", exact: true })).toBeVisible();
+  await expect(page.getByText("Every supplied requirement claims passed.")).toBeVisible();
+  await input.setInputFiles(path.join(directory, "cli-failed.json"));
+  await expect(page.getByRole("heading", { name: "Supplied assessment: failed", exact: true })).toBeVisible();
+  await expect(page.getByText(/operation: preserved_native_mechanical_assurance/)).toBeVisible();
+  const summary = page.getByRole("region", { name: "Requirements not passed" });
+  await expect(summary).toContainText("task/tools: failed; critical_false_acceptance");
+  await expect(summary).toContainText("preserved-cli/task/run 1: tool-events");
+  const links = summary.getByRole("link");
+  await expect(links).toHaveCount(1);
+  await expect(links.first()).toHaveAttribute("href", "#assurance-observation-0-0");
+  const observation = page.locator("#assurance-observation-0-0");
+  await expect(observation).not.toHaveAttribute("open", "");
+  await links.first().click();
+  await expect(observation).toHaveAttribute("open", "");
+  await expect(observation.locator("summary")).toBeFocused();
+  await expect(page).toHaveURL(/#\/assurance$/);
+  await expect(observation.getByText(/actual native pass: true/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Supplied limitations" })).toContainText("No task agent, judge, paid execution");
+  await preserved.uncheck();
+  await expect(page.getByRole("heading", { name: /Supplied assessment/ })).toHaveCount(0);
+  expect(requests).toEqual([]);
+}
