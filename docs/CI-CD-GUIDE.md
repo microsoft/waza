@@ -17,7 +17,12 @@ Running waza evaluations in CI/CD allows you to:
 Changes larger than the 400-line default PR size ship as stacked layers; see
 [PR size and stacking](../AGENTS.md#pr-size-and-stacking). The non-required
 `pr-size.yml` workflow reports each PR's counted size and any `stack: N/M` or
-`size:large` marker it finds.
+`size:large` marker it finds. Its **Reject undeclared issue-closing keywords**
+step checks the live PR body and commit messages for same-repository closing
+references without a standalone `Fixes #N` declaration in the body (a bullet
+containing only that declaration also counts). Body HTML comments are ignored;
+backticks do not exempt references. The job is not a required status check;
+merge-time enforcement remains in the coordinator's merge gates.
 
 Waza's single `go-ci.yml` workflow runs on pull requests targeting any base
 branch, including feature branches used by stacked PRs. It retains the

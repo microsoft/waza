@@ -33,12 +33,21 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Test size rules
-        run: node --test .github/scripts/pr-size.test.cjs
+      - name: Test PR metadata rules
+        id: test-rules
+        run: node --test .github/scripts/pr-size.test.cjs .github/scripts/pr-closing-keywords.test.cjs
 
       - name: Check changed lines
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { check } = require('./.github/scripts/pr-size.cjs');
+            await check({ github, context, core });
+
+      - name: Reject undeclared issue-closing keywords
+        if: ${{ !cancelled() && steps.test-rules.outcome == 'success' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { check } = require('./.github/scripts/pr-closing-keywords.cjs');
             await check({ github, context, core });
