@@ -249,21 +249,27 @@ function partRecords(old, now) {
       ...[...is].filter(tag => !was.has(tag)).map(tag => JSON.stringify(['rel', '+', name, tag]))];
   });
 }
-// Attributes are read in sequence and must cover the whole tag, so no value can hide or forge another attribute.
+// Attributes are read in sequence and must cover the whole tag, so no value can hide or forge another attribute. Literal
+// line breaks and tabs become spaces before references are decoded, as XML attribute normalization requires.
 function attributes(tag, name) {
   const map = new Map(), pattern = /\s([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (const [, key, double, single] of tag.matchAll(pattern)) map.set(key, map.has(key) ? reject(`${name} repeats ${key}`) : decode(double ?? single));
+  for (const [, key, double, single] of tag.matchAll(pattern))
+    map.set(key, map.has(key) ? reject(`${name} repeats ${key}`) : decode((double ?? single).replace(/\r\n?|[\t\n]/g, ' ')));
   return /^<[^\s/>]+\s*\/?>$/.test(tag.replace(pattern, '')) ? map : reject(`${name} has an unparsed attribute`);
 }
-// Unique Ids make each tag distinct, so the set difference lists every added and removed relationship.
+// Unique Ids make each tag distinct, so the set difference lists every added and removed relationship. The root must be the
+// only namespace declaration and bind the package relationships namespace, or an OPC reader would ignore every tag.
 function relationTags(text, name) {
+  if (text.match(/<[^?][^<>]*>/)?.[0] !== '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' ||
+    count(text, /\sxmlns[\s:=]/g) !== 1) reject(`${name} is not in the package relationships namespace`);
   const tags = [...text.matchAll(/<Relationship\s[^<>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attributes(tag, name).get('Id'));
   if (ids.includes(undefined) || new Set(ids).size !== ids.length) reject(`${name} has a missing or duplicate relationship Id`);
   return tags.length === count(text, /<(?:[^\s<>/:]+:)?Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
 }
-// DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes.
+// DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes. Line endings are
+// normalized as an XML parser would, so a literal line break and a character reference stay distinct.
 function xmlPart(parts, name) {
-  const text = strict(parts.get(name) ?? reject(`missing part ${JSON.stringify(name)}`));
+  const text = strict(parts.get(name) ?? reject(`missing part ${JSON.stringify(name)}`)).replace(/\r\n?/g, '\n');
   if (text.includes('<!')) reject(`${name} has a DTD, comment or CDATA section`);
   for (const [, prefix = '', , uri] of text.matchAll(/\sxmlns(?::([^\s=]+))?\s*=\s*(["'])(.*?)\2/g)) {
     const bound = [...namespaces].find(([, known]) => known === uri)?.[0];
@@ -303,7 +309,7 @@ function contentLines(parts, name, rels) {
     if (!close && (/\sr:/.test(token) || /^(?:p:cSld|p:cNvPr|a:hlink\w+)$/.test(tag))) for (const [key, value] of attributes(token, name)) {
       if (!key.startsWith('r:')) { if (key !== 'id') lines.push(['attr', `${tag} ${key}=${JSON.stringify(value)}`]); continue; }
       const { type, target } = (rels ??= relationships(parts, name)).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
-      lines.push(['ref', `${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${paragraph.length}`}`]);
+      lines.push(['ref', `${tag} ${key} ${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${paragraph.length}`}`]);
     }
     if (tag === 'a:p' && !single) {
       if (!close === (paragraph !== null)) reject(`${name} has a nested or unmatched paragraph`);
@@ -360,7 +366,8 @@ function deckSummary(git, decks) {
     'Records are JSON: ["blob", old id, new id, old size, new size]; ["part", op, name, old size, new size, kind] per changed part, ' +
     'kind "xml" or a verified raster type, followed for a relationship part by ["rel", "-" or "+", part, tag] per removed or added relationship; ' +
     'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "title", "body", ' +
-    '"ref", "attr", "notes", "notes ref" or "notes attr"; a ref inside a paragraph ends with "at" and its character offset.'];
+    '"ref", "attr", "notes", "notes ref" or "notes attr"; a ref names its element, attribute, relationship type and target and, ' +
+    'inside a paragraph, ends with "at" and its character offset.'];
   for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
     const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?
       git('cat-file', 'blob', oid) : reject(`Binary change to ${JSON.stringify(path)} is not a regular deck file`));

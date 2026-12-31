@@ -520,7 +520,7 @@ test('generated decks under .docs are reviewed through their slide text delta in
   assert.deepEqual(lines.filter(line => line.startsWith('["rel"')),
     [JSON.stringify(['rel', '+', 'ppt/slides/_rels/slide1.xml.rels', relationships(link).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')])]);
   assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
-    ['+', 3, 'attr', 'p:cNvPr name="x"'], ['+', 3, 'ref', 'hyperlink external https://example.invalid/'], ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']]
+    ['+', 3, 'attr', 'p:cNvPr name="x"'], ['+', 3, 'ref', 'a:hlinkClick r:id hyperlink external https://example.invalid/'], ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']]
     .map(record => JSON.stringify(record)));
   assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
   const rejected = [['deck.pptx', after, /is not an allowlisted raster image/], ['.docs/cut.pptx', after.subarray(0, -1), /not a single-disk zip/],
@@ -538,7 +538,9 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/open.pptx', pptx([[['x'], '', '<a:p>'.repeat(1 << 18)]]), /has a nested or unmatched paragraph/],
     ['.docs/hidden.pptx', pptx([[['shown'], '', `<p:nvSpPr><p:cNvPr id="2" name="x" hidden = '1'/></p:nvSpPr>`]]), /has a hidden shape or slide/],
     ['.docs/prefixed.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link)
-      .replace(/<Relationship /, '<pr:Relationship xmlns:pr="http://schemas.openxmlformats.org/package/2006/relationships" ') }), /has an unparsed relationship/],
+      .replace(/<Relationship /, '<pr:Relationship ') }), /has an unparsed relationship/],
+    ['.docs/foreign.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link).replace('package/2006', 'other') }),
+      /is not in the package relationships namespace/],
     ['.docs/forged.pptx', pptx(slides, { 'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml" Type="x']) }), /repeats Type/],
     ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/]];
   for (const [path, bytes, error] of rejected) {
@@ -550,16 +552,20 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const pictured = ref => pptx([[['Pic'], '', `<a:blip r:embed="${ref}"/>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
     ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], ['rId2', 'image', 'ppt/media/image1.png'], ['rId3', 'image', '/ppt/media/image1.png']) });
   const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
-  assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'image ppt/slides/ppt/media/image1.png'],
-    ['+', 1, 'ref', 'image ppt/media/image1.png']].map(record => JSON.stringify(record)));
+  assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'a:blip r:embed image ppt/slides/ppt/media/image1.png'],
+    ['+', 1, 'ref', 'a:blip r:embed image ppt/media/image1.png']].map(record => JSON.stringify(record)));
   // A reference inside a paragraph carries its offset and alternative text is listed, so moving either is reported.
-  const anchored = (word, alt) => pptx([[[['Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? '<a:rPr><a:hlinkClick r:id="rId2"/></a:rPr>' : ''}<a:t>${each}`)
+  const anchored = (word, alt, role = 'hlinkClick') => pptx([[[['Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${each}`)
     .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
     ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
   const moved = capture(commit({ '.docs/anchor.pptx': anchored('Before', 'Old alt') }, base), { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored('After', 'New alt') });
-  assert.deepEqual(moved.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line)), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'],
-    ['-', 1, 'ref', `${link[1]} external ${link[2]} at 0`], ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `${link[1]} external ${link[2]} at 6`]]
-    .map(record => JSON.stringify(record)));
+  const ref = `r:id ${link[1]} external ${link[2]} at`, changes = diff => diff.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line));
+  assert.deepEqual(changes(moved), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 0`],
+    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 6`]].map(record => JSON.stringify(record)));
+  // The hyperlink's element and a literal tab versus a tab reference both change what a reader shows, so both are reported.
+  const hover = capture(commit({ '.docs/anchor.pptx': anchored('After', 'a\tb') }, base), { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored('After', 'a&#x9;b', 'hlinkMouseOver') });
+  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 6`],
+    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 6`]].map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {

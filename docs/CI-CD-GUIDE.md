@@ -374,12 +374,14 @@ relationships of each changed relationship part, and the removed and added
 title, body and notes lines in `p:sldIdLst` order, aligned by text so an
 inserted slide does not repeat every later one. Each slide or notes
 relationship reference (`r:id`, `r:embed` and similar) is a `ref` line naming
-its resolved type and target, with its character offset when it sits inside a
-paragraph, and every attribute except `id` of `p:cSld`, `p:cNvPr` and
-hyperlink elements (shape names, alternative text, tooltips) is an `attr`
-line. These lines keep document order, so pointing a slide at another existing
-part or moving a link or alternative text is reported; purely visual
-formatting is not. A
+its element, attribute, resolved type and target, with its character offset
+when it sits inside a paragraph, and every attribute except `id` of `p:cSld`,
+`p:cNvPr` and hyperlink elements (shape names, alternative text, tooltips) is
+an `attr` line, normalized as an XML parser would. These lines keep document
+order, so pointing a slide at another existing part or changing a link's
+trigger, position or alternative text is reported; purely visual formatting is
+not. Every relationship part must declare only the package relationships
+namespace on its root. A
 new or changed part must be
 a slide, notes or relationship part, `ppt/presentation.xml`,
 `[Content_Types].xml`, `docProps/app.xml` or `docProps/core.xml`, or a verified
