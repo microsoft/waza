@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The site and README direct users to the published v0.43.0 standalone release and keep v0.42.9 downloads in the release history (#1827).
+- The PR size job now flags undeclared issue-closing keywords in PR bodies and commit messages (#1825).
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
 
 ## [0.43.0] - 2026-12-30
@@ -275,6 +276,7 @@ labels, which link issues to error groups (#1256, #1543).
 
 ### Fixed
 
+- `tool_constraint` regrading compares `equals` and `range` numbers exactly against verified saved tool arguments (#1241).
 - Engine shutdown now cancels diagnostic Copilot startup and authentication
   without canceling the caller's context or abandoning a shared client's
   startup (#1402).

@@ -89,6 +89,66 @@ func TestToolConstraintSavedNumberKeepsOriginalToken(t *testing.T) {
 	require.Equal(t, json.Number("9007199254740993"), resolved[0].Arguments.Extra["limit"])
 }
 
+func TestToolConstraintKeepsLegacyNumberComparisonWithoutVerifiedSavedSource(t *testing.T) {
+	const count = "9007199254740992"
+	grader, err := NewToolConstraintGrader("count", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: map[string]argmatcher.Matcher{
+			"count": {Kind: argmatcher.KindEquals, Equals: int64(9007199254740993)},
+		}}},
+	})
+	require.NoError(t, err)
+	call := models.ToolCall{ID: "x", Name: "search", ArgumentProjection: json.RawMessage(`{"count":` + count + `}`),
+		Arguments: models.ToolCallArgs{Extra: map[string]any{"count": json.Number(count)}}}
+	ctx := &Context{Session: &models.SessionDigest{ToolCalls: []models.ToolCall{call}},
+		ToolEvents: []models.ToolEvent{{ToolCallID: "x", ToolName: "search", Args: call.Arguments.Extra}}}
+	result, err := grader.Grade(t.Context(), ctx)
+	require.NoError(t, err)
+	require.True(t, result.Passed, "live evidence with json.Number")
+	ctx.SavedToolArguments, ctx.ToolEvents = true, nil
+	result, err = grader.Grade(t.Context(), ctx)
+	require.NoError(t, err)
+	require.True(t, result.Passed, "digest-only fallback with no verified canonical event")
+}
+
+func TestToolConstraintExactErrorsDoNotOverrideDefinitiveMatches(t *testing.T) {
+	one := map[string]argmatcher.Matcher{"count": {Kind: argmatcher.KindEquals, Equals: int64(1)}}
+	call := func(id, count string) models.ToolCall {
+		return models.ToolCall{ID: id, Name: "search", Arguments: models.ToolCallArgs{Extra: map[string]any{"count": json.Number(count)}}}
+	}
+	undecidable, matching := call("u", "1e5000"), call("m", "1")
+	exact := func() *constraintArgumentMatcher { return &constraintArgumentMatcher{exact: []bool{true, true}} }
+
+	grader, err := NewToolConstraintGrader("order", models.ToolConstraintGraderParameters{
+		ExpectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: one}},
+		RejectTools: []models.ToolSpecParameters{{Tool: "^search$", Args: one}},
+		AllowOnly:   &[]models.ToolSpecParameters{{Tool: "search", Args: one}, {Tool: "search"}},
+	})
+	require.NoError(t, err)
+	session := &models.SessionDigest{ToolCalls: []models.ToolCall{undecidable, matching}}
+
+	m := exact()
+	require.Empty(t, grader.checkExpectTools(session, m))
+	require.NoError(t, m.err, "expect found a later definitive match")
+	m = exact()
+	require.Len(t, grader.checkRejectTools(session, m), 1)
+	require.NoError(t, m.err, "reject found a later definitive match")
+	m = exact()
+	require.True(t, m.allowOnlyMatches(*grader.compiledAllowOnly, undecidable, 0))
+	require.NoError(t, m.err, "a later allow_only entry matched")
+
+	m = exact()
+	require.Len(t, grader.checkExpectTools(&models.SessionDigest{ToolCalls: []models.ToolCall{undecidable}}, m), 1)
+	require.ErrorContains(t, m.err, `call "u" argument "count"`, "no definitive match leaves the error")
+
+	both := models.ToolSpecParameters{Args: map[string]argmatcher.Matcher{
+		"a": {Kind: argmatcher.KindEquals, Equals: int64(1)}, "b": {Kind: argmatcher.KindEquals, Equals: int64(2)},
+	}}
+	m = exact()
+	mixed := models.ToolCall{ID: "x", Arguments: models.ToolCallArgs{Extra: map[string]any{"a": json.Number("1e5000"), "b": json.Number("3")}}}
+	require.False(t, m.matchesArgs(compiledToolSpec{raw: both}, mixed, 0))
+	require.NoError(t, m.err, "another argument definitively rejects the call")
+}
+
 func TestToolConstraintTypedPatternIgnoresUnverifiedNumericExtra(t *testing.T) {
 	grader, err := NewToolConstraintGrader("command", models.ToolConstraintGraderParameters{
 		ExpectTools: []models.ToolSpecParameters{{Tool: "^bash$", CommandPattern: "^safe$"}},

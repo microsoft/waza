@@ -84,6 +84,10 @@ func isTypedArgumentKey(key string) bool {
 // have retained. The typed digest is checked independently before event data
 // can affect a verdict. Ambiguous evidence is an error rather than a guess.
 func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEvent, classify ...func(models.ToolCall) argumentEvidence) ([]models.ToolCall, error) {
+	return (&constraintArgumentMatcher{}).resolveCalls(calls, events, classify...)
+}
+
+func (m *constraintArgumentMatcher) resolveCalls(calls []models.ToolCall, events []models.ToolEvent, classify ...func(models.ToolCall) argumentEvidence) ([]models.ToolCall, error) {
 	index := newConstraintEventIndex(calls, events)
 	resolved := make([]models.ToolCall, len(calls))
 	copy(resolved, calls)
@@ -112,6 +116,9 @@ func resolveConstraintToolCalls(calls []models.ToolCall, events []models.ToolEve
 		}
 		if extra != nil {
 			resolved[i].Arguments.Extra = extra
+			if m.exact != nil {
+				m.exact[i] = len(call.ArgumentProjection) > 0
+			}
 		}
 	}
 	return resolved, nil
