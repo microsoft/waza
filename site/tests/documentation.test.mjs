@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { assertRegistryGuidance, latestExtensionVersion } from './registry-guidance-assertions.mjs';
+import { assertRegistryGuidance, compareVersions, latestExtensionVersion } from './registry-guidance-assertions.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(resolve(root, path), 'utf8');
@@ -1923,6 +1923,12 @@ test('release entry points agree on published versions and the current runner re
   const sourceVersion = read('version.txt').trim();
   assert.match(sourceVersion, /^\d+\.\d+\.\d+$/);
   assert.equal(read('extension.yaml').match(/^version: (\S+)\s*$/m)?.[1], sourceVersion);
+  const registryVersion = latestExtensionVersion(JSON.parse(read('registry.json')));
+  // Standalone docs can catch up after tagging but before the registry sync merges.
+  const expectedPublished = published === sourceVersion && compareVersions(sourceVersion, registryVersion) > 0
+    ? sourceVersion
+    : registryVersion;
+  assert.equal(published, expectedPublished, 'the current standalone release must match or be ahead of the registry');
   const readme = read('README.md').replace(/\s+/g, ' ');
   assert.equal(readme.match(/published standalone CLI is `v([^`]+)`/)?.[1], published);
   assert.equal(
