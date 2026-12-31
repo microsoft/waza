@@ -44,11 +44,110 @@ func (e *CopilotEngine) admitRequest(ctx context.Context) (context.Context, func
 func (e *CopilotEngine) releaseRequest(admitted *actorRequestContext) {
 	e.workspacesMu.Lock()
 	delete(e.requestCancels, admitted)
-	if len(e.requestCancels) == 0 && e.requestsDrained != nil {
+	e.signalRequestsDrained()
+	e.workspacesMu.Unlock()
+}
+
+func (e *CopilotEngine) signalRequestsDrained() {
+	if len(e.requestCancels) == 0 && e.cleanupLeases == 0 && e.requestsDrained != nil {
 		close(e.requestsDrained)
 		e.requestsDrained = nil
 	}
+}
+
+// deferEphemeralCleanup joins an abandoned SDK call, then runs release (if any)
+// and deletes the session while the client is live; release reports disconnect
+// and may return a join for a disconnect that outlived ctx. The lease is held
+// until that join returns, so teardown never races the disconnect.
+func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client CopilotClient, id string, join func() error, release func(context.Context, error) (func() error, error)) {
+	if !ownedEphemeral || e.ownsClient {
+		return
+	}
+	// Called while Execute is still admitted, even if shutdown has closed admission.
+	e.workspacesMu.Lock()
+	e.cleanupLeases++
 	e.workspacesMu.Unlock()
+	go func() {
+		joinErr := join()
+		ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
+		defer cancel()
+		disconnectErr, deleteErr := joinErr, error(nil)
+		var joinDisconnect func() error
+		// Stopping the client cancels this work and waits for it, so deletion cannot reconnect it.
+		liveErr := whileClientLive(ctx, client, func(ctx context.Context) {
+			if release != nil {
+				joinDisconnect, disconnectErr = release(ctx, joinErr)
+			}
+			if deleteErr = context.Cause(ctx); deleteErr == nil {
+				deleteErr = client.DeleteSession(ctx, id)
+			}
+		})
+		if joinDisconnect != nil { // a session RPC cannot reconnect, so join outside the live fence
+			disconnectErr = errors.Join(disconnectErr, joinDisconnect())
+		}
+		err := e.ephemeralCleanupError(id, disconnectErr, errors.Join(liveErr, deleteErr))
+		e.workspacesMu.Lock()
+		if err != nil {
+			e.deferredCleanupErr = errors.Join(e.deferredCleanupErr, err)
+		}
+		e.cleanupLeases--
+		e.signalRequestsDrained()
+		e.workspacesMu.Unlock()
+	}()
+}
+
+func (e *CopilotEngine) ephemeralCleanupError(id string, disconnectErr, deleteErr error) error {
+	if e.diagnostics != nil {
+		op := &diagnosticOperation{state: e.diagnostics}
+		if disconnectErr != nil {
+			op.report(StageDisconnect, CodeCleanup, id)
+		}
+		if deleteErr != nil {
+			op.report(StageEphemeralDelete, CodeCleanup, id)
+		}
+		return op.err()
+	}
+	if err := errors.Join(disconnectErr, deleteErr); err != nil {
+		return fmt.Errorf("deferred ephemeral session cleanup failed: %w", err)
+	}
+	return nil
+}
+
+// releaseJoinedSend collects usage from an abandoned send that finished on a
+// live client, so its billed usage is kept, then disconnects the session.
+// Disconnect takes no context: it is skipped once ctx ends, and one that
+// outlives ctx is reported and returned for the caller to join.
+func (e *CopilotEngine) releaseJoinedSend(sessionID string, session CopilotSession) func(context.Context, error) (func() error, error) {
+	return func(ctx context.Context, sendErr error) (func() error, error) {
+		if sendErr == nil {
+			e.usageCollectorsMu.RLock()
+			collector := e.usageCollectors[sessionID]
+			e.usageCollectorsMu.RUnlock()
+			e.captureUsage(ctx, sessionID, session, collector, false)
+		}
+		if err := context.Cause(ctx); err != nil {
+			return nil, fmt.Errorf("deferred disconnect skipped: %w", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- session.Disconnect() }()
+		select {
+		case err := <-done:
+			return nil, err
+		case <-ctx.Done():
+			return func() error { return <-done }, fmt.Errorf("deferred disconnect exceeded its cleanup budget: %w", context.Cause(ctx))
+		}
+	}
+}
+
+func (e *CopilotEngine) captureExecutionUsage(ctx context.Context, sessionID string, session CopilotSession, collector *SessionUsageCollector, ownedEphemeral, abandoned bool) {
+	if abandoned && ownedEphemeral && !e.ownsClient {
+		// Don't start another SDK operation on the abandoned shared session.
+		if op := operationFrom(ctx); op != nil {
+			op.report(StageUsageMetrics, CodeUsageMissingOrPartial, sessionID)
+		}
+		return
+	}
+	e.captureUsage(ctx, sessionID, session, collector, ownedEphemeral)
 }
 
 type actorRequestContext struct {
@@ -72,7 +171,7 @@ func (e *CopilotEngine) drainRequests(ctx context.Context) (context.Context, fun
 		cancel(errEngineShuttingDown)
 	}
 	var drained chan struct{}
-	if len(e.requestCancels) != 0 {
+	if len(e.requestCancels) != 0 || e.cleanupLeases != 0 {
 		drained = make(chan struct{})
 		e.requestsDrained = drained
 	}
@@ -109,8 +208,7 @@ func teardownContext(ctx context.Context) (context.Context, context.CancelFunc, 
 
 // lateTeardown force-stops the client, bounded, before cleaning up once the
 // remaining requests release.
-func (e *CopilotEngine) lateTeardown(drained <-chan struct{}, finished func()) {
-	defer finished()
+func (e *CopilotEngine) lateTeardown(drained <-chan struct{}, finished func(error)) {
 	forced := make(chan struct{})
 	go func() { defer close(forced); e.ForceStop() }()
 	select {
@@ -120,9 +218,11 @@ func (e *CopilotEngine) lateTeardown(drained <-chan struct{}, finished func()) {
 	<-drained
 	ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
 	defer cancel()
-	if err := e.teardown(ctx); err != nil {
+	err := e.teardown(ctx)
+	if err != nil {
 		slog.Warn("deferred Copilot shutdown cleanup failed", "error", err)
 	}
+	finished(err)
 }
 
 // stopClientBounded stops the client, returning when ctx ends even if a stuck
@@ -136,10 +236,11 @@ func stopClientBounded(ctx context.Context, client CopilotClient) error {
 
 var lateTeardowns struct {
 	sync.Mutex
-	pending map[chan struct{}]struct{}
+	pending   map[chan struct{}]struct{}
+	completed error
 }
 
-func trackLateTeardown() func() {
+func trackLateTeardown() func(error) {
 	done := make(chan struct{})
 	lateTeardowns.Lock()
 	if lateTeardowns.pending == nil {
@@ -147,17 +248,26 @@ func trackLateTeardown() func() {
 	}
 	lateTeardowns.pending[done] = struct{}{}
 	lateTeardowns.Unlock()
-	return func() {
+	return func(err error) {
 		lateTeardowns.Lock()
+		if err != nil {
+			lateTeardowns.completed = errors.Join(lateTeardowns.completed, err)
+		}
 		delete(lateTeardowns.pending, done)
-		lateTeardowns.Unlock()
 		close(done)
+		lateTeardowns.Unlock()
 	}
 }
 
 // awaitLateTeardowns joins deferred engine teardowns so the process does not
 // exit before their workspace and git cleanup runs.
-func awaitLateTeardowns(ctx context.Context, timeout time.Duration) error {
+func awaitLateTeardowns(ctx context.Context, timeout time.Duration) (result error) {
+	defer func() {
+		lateTeardowns.Lock()
+		result = errors.Join(result, lateTeardowns.completed)
+		lateTeardowns.completed = nil
+		lateTeardowns.Unlock()
+	}()
 	lateTeardowns.Lock()
 	pending := make([]chan struct{}, 0, len(lateTeardowns.pending))
 	for done := range lateTeardowns.pending {
@@ -180,9 +290,9 @@ func awaitLateTeardowns(ctx context.Context, timeout time.Duration) error {
 
 func (e *CopilotEngine) teardown(ctx context.Context) error {
 	if e.diagnostics != nil {
-		return e.shutdownDiagnostic(ctx)
+		return errors.Join(e.deferredCleanupErr, e.shutdownDiagnostic(ctx))
 	}
-	return e.doShutdown(ctx)
+	return errors.Join(e.deferredCleanupErr, e.doShutdown(ctx))
 }
 
 func (e *CopilotEngine) checkActorAdmission(ctx context.Context, req *ExecutionRequest, workspace string, resources []GitResource) error {

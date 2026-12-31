@@ -280,6 +280,9 @@ labels, which link issues to error groups (#1256, #1543).
 - Engine shutdown now cancels diagnostic Copilot startup and authentication
   without canceling the caller's context or abandoning a shared client's
   startup (#1402).
+- Engine shutdown keeps ephemeral shared-client workspaces until abandoned SDK
+  calls return, collects usage from late successful sends, never reconnects a
+  stopped client for cleanup, and reports failed deferred cleanup (#1402).
 - The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800, #1814).
 - Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803, #1808).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798, #1801).
