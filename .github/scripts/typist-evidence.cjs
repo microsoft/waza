@@ -18,12 +18,12 @@ const maxHits = 25;
 const maxLocations = 10;
 const maxCandidates = 3;
 const patterns = {
-  any: /(?:[:<,|&(]|\bas|=>)\s*any(?=\s*(?:[,>)\]|;=&{]|\[\]|$))/,
+  any: /(?:[:<,|&([?]|\b(?:as|extends|satisfies)|=>)\s*any(?=\s*(?:[,>)\]|;=&{?:]|\[\]|$))/,
   'double-assertion': /\bas\s+(?:unknown|any)\s+as\b/,
 };
 const assertionTarget = /\bas\s+([A-Z][\w$.]*(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?(?:\[[^\]]*\])?)/g;
 // Asserting to an unknown-valued container such as Record<string, unknown> is the usual first narrowing step.
-const narrowingTarget = /\bunknown\s*>$/;
+const narrowingTarget = /\bunknown\s*>+(?:\[\])?$/;
 const exportedType = /^\s*export\s+(?:declare\s+)?(?:type|interface)\s+([A-Za-z_$][\w$]*)/;
 
 function authoredFiles(root, tree) {

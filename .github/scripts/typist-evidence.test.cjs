@@ -65,24 +65,31 @@ test('reports each pattern class and ignores comments, as const, and below-thres
       'const m1 = g as Map<string, number>;',
       'const m2 = h as Map<string, number>;',
       'type T = Triple<string, any, number>;',
+      'type U = [any?]; type V<X> = X extends any ? 1 : 0; const s = {} satisfies any;',
       'const label = "pick any, then any of them";',
       'const n1 = a as Record<string, unknown>;',
     ].join('\n'),
     'site/src/b.ts': 'export type Run = { id: number };\r\nconst items: any[] = [];\r\n',
   });
   const evidence = collectEvidence(root);
-  assert.deepEqual(evidence.counts, { 'duplicate-export': 1, 'double-assertion': 1, any: 3, 'repeated-assertion': 1 });
+  assert.deepEqual(evidence.counts, { 'duplicate-export': 1, 'double-assertion': 1, any: 4, 'repeated-assertion': 1 });
   assert.deepEqual(evidence.hits, {
     'duplicate-export': ['site/src/b.ts:1', 'web/src/a.ts:1'],
     'double-assertion': ['web/src/a.ts:4'],
-    any: ['site/src/b.ts:2', 'web/src/a.ts:2', 'web/src/a.ts:11'],
+    any: ['site/src/b.ts:2', 'web/src/a.ts:2', 'web/src/a.ts:11', 'web/src/a.ts:12'],
     'repeated-assertion': ['web/src/a.ts:6', 'web/src/a.ts:7', 'web/src/a.ts:8'],
   });
 });
 
 test('does not group narrowing to unknown-valued containers as repeated assertions', t => {
   const root = fixture(t, {
-    'web/src/guard.ts': ['a', 'b', 'c'].map(name => `const ${name}1 = ${name} as Record<string, unknown>;`).join('\n'),
+    'web/src/guard.ts': [
+      'const a1 = a as Record<string, unknown>;',
+      'const b1 = b as Readonly<Record<string, unknown>>;',
+      'const c1 = c as Record<string, unknown>[];',
+      'const d1 = d as Readonly<Record<string, unknown>>;',
+      'const e1 = e as Readonly<Record<string, unknown>>;',
+    ].join('\n'),
   });
   assert.deepEqual(collectEvidence(root).candidates, []);
 });
