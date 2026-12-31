@@ -61,15 +61,15 @@ build() {
 verify() {
   local source="$work/source" file mode committed first second
   mkdir -- "$source"
-  for file in build_deck.py requirements.txt; do
+  for file in build_deck.py requirements.txt waza-explained-simply.pptx; do
     mode="$(git ls-tree HEAD -- ".docs/$file" | cut -d' ' -f1)"
-    if [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; then
-      echo "::error::.docs/$file must be a regular file in HEAD, not mode '$mode'."
+    if [ "$mode" != 100644 ]; then
+      echo "::error::.docs/$file must be a regular non-executable file in HEAD, not mode '$mode'."
       exit 1
     fi
     git cat-file blob "HEAD:.docs/$file" > "$source/$file"
   done
-  committed="$(git cat-file blob "HEAD:$deck" | sha256sum | cut -d' ' -f1)"
+  committed="$(sha256sum < "$source/waza-explained-simply.pptx" | cut -d' ' -f1)"
   build "$source" "$work/deck-1.pptx"
   build "$source" "$work/deck-2.pptx"
   first="$(sha256sum < "$work/deck-1.pptx" | cut -d' ' -f1)"

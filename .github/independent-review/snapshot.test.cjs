@@ -436,7 +436,9 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
     /Empty or binary diff/);
   // The deck is a declared generated file, so its record names the generator and the required check instead of verified bytes.
   const deck = file(Buffer.from('PK\x03\x04\0deck')), declared = '.docs/waza-explained-simply.pptx';
-  const generated = captureSnapshot(review(head, tree({ '.docs/build_deck.py': file('v2\n'), [declared]: deck }, head)), git);
+  const withDeck = tree({ '.docs/build_deck.py': file('v2\n'), [declared]: deck }, head), generated = captureSnapshot(review(head, withDeck), git);
+  assert.throws(() => captureSnapshot(review(withDeck, tree({ [declared]: ['100755', deck[1]] }, withDeck)), git),
+    /must stay a regular non-executable file/, 'mode-only change');
   assert.deepEqual(generated.split(/^(?=waza-binary-summary-v1: )/m)[1].split('\n').slice(1),
     [JSON.stringify({ path: declared, blob: id(deck[1]), generator: '.docs/build_deck.py', check: 'Lint' }), '']);
   for (const [path, entry, error] of [['.docs/other.pptx', deck, /is not an allowlisted raster image/],

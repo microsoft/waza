@@ -177,13 +177,14 @@ const generated = new Map([['.docs/waza-explained-simply.pptx', { generator: '.d
 // The tool-free reviewer cannot judge binary bytes, so only declared generated files and verified raster images under image roots
 // may change beside text.
 function binaryManifest(git, changes, binaries) {
+  // A mode-only change is not binary, so every change to a declared path is checked here.
+  for (const { path, oldMode, newMode } of changes) {
+    if (generated.has(path) && (newMode !== '100644' || !['000000', '100644'].includes(oldMode)))
+      throw new Error(`Generated file ${JSON.stringify(path)} must stay a regular non-executable file`);
+  }
   const records = changes.filter(({ path }) => binaries.has(path)).map(({ path, oldMode, newMode, oldOid, newOid }) => {
     const declared = generated.get(path);
-    if (declared) {
-      if (newMode !== '100644' || !['000000', '100644'].includes(oldMode))
-        throw new Error(`Generated file ${JSON.stringify(path)} must stay a regular non-executable file`);
-      return JSON.stringify({ path, blob: newOid, ...declared });
-    }
+    if (declared) return JSON.stringify({ path, blob: newOid, ...declared });
     const parse = imageRoots.some(root => path.startsWith(root)) && rasters.find(([extension]) => extension.test(path))?.[1];
     const side = (mode, oid) => {
       if (mode === '000000') return [null, null];

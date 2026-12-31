@@ -52,19 +52,22 @@ func TestLintVerifiesTheDeckBeforeOtherPRCode(t *testing.T) {
 }
 
 func TestDeckProvenanceVerify(t *testing.T) {
-	for _, test := range []struct{ name, generatorMode, first, second, diagnostic string }{
-		{"matching", "100644", "deck", "deck", ""},
-		{"stale", "100644", "other", "other", "::error::Stale deck"},
-		{"nondeterministic", "100644", "deck", "other", "::error::Nondeterministic deck"},
-		{"directory-output", "100644", "@dir", "deck", "must write waza-explained-simply.pptx as a regular file"},
-		{"symlink-output", "100644", "@link", "deck", "must write waza-explained-simply.pptx as a regular file"},
-		{"symlinked-generator", "120000", "deck", "deck", "::error::.docs/build_deck.py must be a regular file in HEAD, not mode '120000'"},
+	for _, test := range []struct{ name, path, mode, first, second, diagnostic string }{
+		{"matching", "", "", "deck", "deck", ""},
+		{"stale", "", "", "other", "other", "::error::Stale deck"},
+		{"nondeterministic", "", "", "deck", "other", "::error::Nondeterministic deck"},
+		{"directory-output", "", "", "@dir", "deck", "must write waza-explained-simply.pptx as a regular file"},
+		{"symlink-output", "", "", "@link", "deck", "must write waza-explained-simply.pptx as a regular file"},
+		{"symlinked-generator", ".docs/build_deck.py", "120000", "deck", "deck",
+			"::error::.docs/build_deck.py must be a regular non-executable file in HEAD, not mode '120000'"},
+		{"executable-deck", ".docs/waza-explained-simply.pptx", "100755", "deck", "deck",
+			"::error::.docs/waza-explained-simply.pptx must be a regular non-executable file in HEAD, not mode '100755'"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if test.first == "@link" && runtime.GOOS == "windows" {
 				t.Skip("Git Bash ln -s copies rather than links; Linux CI runs this case")
 			}
-			repo, state := deckFixture(t, test.generatorMode), t.TempDir()
+			repo, state := deckFixture(t, test.path, test.mode), t.TempDir()
 			writeDeckFiles(t, map[string]string{filepath.Join(state, "build-1"): test.first, filepath.Join(state, "build-2"): test.second})
 			cmd := exec.CommandContext(t.Context(), "bash", ".github/scripts/deck_provenance.sh", "verify")
 			cmd.Dir = repo
@@ -130,15 +133,19 @@ func checkDeckSandbox(t *testing.T, state string) {
 	}
 }
 
-// deckFixture commits the deck inputs and puts the real script, a forged worktree generator and the fake docker beside them.
-func deckFixture(t *testing.T, generatorMode string) string {
+// deckFixture commits the deck inputs, with mode for path, and puts the real script, forged worktree inputs and the fake
+// docker beside them.
+func deckFixture(t *testing.T, path, mode string) string {
 	t.Helper()
 	repo := t.TempDir()
 	fixtureGit(t, repo, "", "init", "-q")
-	for _, entry := range [][3]string{{generatorMode, ".docs/build_deck.py", deckGenerator},
-		{"100644", ".docs/requirements.txt", "pin\n"}, {"100644", ".docs/waza-explained-simply.pptx", "deck"}} {
-		oid := fixtureGit(t, repo, entry[2], "hash-object", "-w", "--stdin")
-		fixtureGit(t, repo, "", "update-index", "--add", "--cacheinfo", entry[0]+","+oid+","+entry[1])
+	for _, entry := range [][2]string{{".docs/build_deck.py", deckGenerator}, {".docs/requirements.txt", "pin\n"},
+		{".docs/waza-explained-simply.pptx", "deck"}} {
+		oid, entryMode := fixtureGit(t, repo, entry[1], "hash-object", "-w", "--stdin"), "100644"
+		if entry[0] == path {
+			entryMode = mode
+		}
+		fixtureGit(t, repo, "", "update-index", "--add", "--cacheinfo", entryMode+","+oid+","+entry[0])
 	}
 	fixtureGit(t, repo, "", "commit", "-q", "-m", "fixture")
 	script, err := os.ReadFile("deck_provenance.sh")
