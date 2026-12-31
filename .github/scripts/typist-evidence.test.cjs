@@ -59,22 +59,32 @@ test('reports each pattern class and ignores comments, as const, and below-thres
       '// const y: any = 1;',
       'const z = w as unknown as Run;',
       'const v = [1] as const;',
-      'const r1 = d as Record<string, unknown>;',
-      'const r2 = e as Record<string, unknown>;',
-      'const r3 = f as Record<string, unknown>;',
+      'const r1 = d as RunRecord;',
+      'const r2 = e as RunRecord;',
+      'const r3 = f as RunRecord;',
       'const m1 = g as Map<string, number>;',
       'const m2 = h as Map<string, number>;',
+      'type T = Triple<string, any, number>;',
+      'const label = "pick any, then any of them";',
+      'const n1 = a as Record<string, unknown>;',
     ].join('\n'),
     'site/src/b.ts': 'export type Run = { id: number };\r\nconst items: any[] = [];\r\n',
   });
   const evidence = collectEvidence(root);
-  assert.deepEqual(evidence.counts, { 'duplicate-export': 1, 'double-assertion': 1, any: 2, 'repeated-assertion': 1 });
+  assert.deepEqual(evidence.counts, { 'duplicate-export': 1, 'double-assertion': 1, any: 3, 'repeated-assertion': 1 });
   assert.deepEqual(evidence.hits, {
     'duplicate-export': ['site/src/b.ts:1', 'web/src/a.ts:1'],
     'double-assertion': ['web/src/a.ts:4'],
-    any: ['site/src/b.ts:2', 'web/src/a.ts:2'],
+    any: ['site/src/b.ts:2', 'web/src/a.ts:2', 'web/src/a.ts:11'],
     'repeated-assertion': ['web/src/a.ts:6', 'web/src/a.ts:7', 'web/src/a.ts:8'],
   });
+});
+
+test('does not group narrowing to unknown-valued containers as repeated assertions', t => {
+  const root = fixture(t, {
+    'web/src/guard.ts': ['a', 'b', 'c'].map(name => `const ${name}1 = ${name} as Record<string, unknown>;`).join('\n'),
+  });
+  assert.deepEqual(collectEvidence(root).candidates, []);
 });
 
 test('caps candidates at three in a deterministic production-first order', t => {

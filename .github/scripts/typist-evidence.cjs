@@ -18,10 +18,12 @@ const maxHits = 25;
 const maxLocations = 10;
 const maxCandidates = 3;
 const patterns = {
-  any: /:\s*any\b|\bas\s+any\b|<any\s*[,>]|\bany\[\]|\bArray<any>|,\s*any>/,
+  any: /(?:[:<,|&(]|\bas|=>)\s*any(?=\s*(?:[,>)\]|;=&{]|\[\]|$))/,
   'double-assertion': /\bas\s+(?:unknown|any)\s+as\b/,
 };
 const assertionTarget = /\bas\s+([A-Z][\w$.]*(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?(?:\[[^\]]*\])?)/g;
+// Asserting to an unknown-valued container such as Record<string, unknown> is the usual first narrowing step.
+const narrowingTarget = /\bunknown\s*>$/;
 const exportedType = /^\s*export\s+(?:declare\s+)?(?:type|interface)\s+([A-Za-z_$][\w$]*)/;
 
 function authoredFiles(root, tree) {
@@ -52,6 +54,12 @@ function projectConfigs(root, project) {
 }
 
 const scopeOf = file => (/\/e2e\/|\.(test|spec)\.tsx?$/.test(file) ? 'test' : 'production');
+
+function compareLocations(a, b) {
+  const [, fileA, lineA] = a.match(/^(.*):(\d+)$/);
+  const [, fileB, lineB] = b.match(/^(.*):(\d+)$/);
+  return fileA < fileB ? -1 : fileA > fileB ? 1 : Number(lineA) - Number(lineB);
+}
 
 function addGroup(groups, kind, key, location) {
   const id = `${kind}\0${key}`;
@@ -99,7 +107,9 @@ function collectEvidence(root) {
       for (const [kind, pattern] of Object.entries(patterns)) {
         if (pattern.test(line)) addGroup(groups, kind, file, location);
       }
-      for (const [, target] of line.matchAll(assertionTarget)) addGroup(groups, 'assertion', `${file} as ${target}`, location);
+      for (const [, target] of line.matchAll(assertionTarget)) {
+        if (!narrowingTarget.test(target)) addGroup(groups, 'assertion', `${file} as ${target}`, location);
+      }
       const exported = line.match(exportedType)?.[1];
       if (exported) {
         if (!exports.has(exported)) exports.set(exported, []);
@@ -121,7 +131,7 @@ function collectEvidence(root) {
   const hits = {};
   for (const kind of kindOrder) {
     const ofKind = findings.filter(group => group.kind === kind);
-    const locations = ofKind.flatMap(group => group.locations).sort();
+    const locations = ofKind.flatMap(group => group.locations).sort(compareLocations);
     counts[kind] = kind === 'any' || kind === 'double-assertion' ? locations.length : ofKind.length;
     hits[kind] = locations.slice(0, maxHits);
   }
