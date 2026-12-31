@@ -399,7 +399,8 @@ a slide, notes or relationship part, `ppt/presentation.xml`,
 PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; any other
 added, changed or removed part, such as a layout, master, theme or chart,
 fails the job, as does a changed slide or notes part that `p:sldIdLst` does
-not reach on each side that has it. Encryption, ZIP64, comments, extra fields,
+not reach on each side that has it, or a slide ID outside the presentation's one
+`p:sldIdLst`. Encryption, ZIP64, comments, extra fields,
 unsafe or duplicate part names (a byte-order mark stays part of a name),
 inconsistent headers, more than 16 MiB decompressed, and XML with a DTD,
 comment, CDATA, stray angle bracket, `hidden` or `show` attribute, dangling

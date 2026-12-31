@@ -371,9 +371,10 @@ function contentLines(parts, name, rels) {
         else lines.push(['element', paragraph === null ? line : `${line} at ${points}`]);
       }
     }
-    if (single) {
-      if (tag === 'a:br' && paragraph !== null) [paragraph, points] = [`${paragraph}\n`, points + 1];
-    } else if (tag === 'a:p') {
+    if (tag === 'a:br') {
+      if (!close && paragraph !== null) [paragraph, points] = [`${paragraph}\n`, points + 1];
+    } else if (single) return;
+    else if (tag === 'a:p') {
       if (!close && paragraph !== null) reject(`${name} has a nested or unmatched paragraph`);
       if (close && (paragraph || marks.length)) lines.push(['text', paragraph, ...(marks.length ? [marks.join(' ')] : [])]);
       [paragraph, points, marks] = [close ? null : '', 0, []];
@@ -392,11 +393,19 @@ function contentLines(parts, name, rels) {
   });
   return lines;
 }
-// Slides follow p:sldIdLst through internal relationships, each followed by its notes; a slide's first paragraph is its title.
+// Slides follow the presentation's one p:sldIdLst through internal relationships, each followed by its notes; a slide's first
+// paragraph is its title. A slide ID anywhere else fails, so it cannot make an unlisted slide look read.
 function deckText(parts) {
-  const reached = new Set(), slides = [], ids = [], presentation = 'ppt/presentation.xml';
+  const reached = new Set(), slides = [], ids = [], presentation = 'ppt/presentation.xml', path = [];
   if (!parts) return { slides, reached };
-  walk(xmlPart(parts, presentation), presentation, ({ tag, values }) => tag === 'p:sldId' && values && ids.push(values.get('r:id')), () => {});
+  let lists = 0;
+  walk(xmlPart(parts, presentation), presentation, ({ tag, values, close, single }) => {
+    if (close) return void path.pop();
+    const at = path.join();
+    if (tag === 'p:sldIdLst' && (at !== 'p:presentation' || lists++)) reject(`${presentation} has a misplaced or repeated p:sldIdLst`);
+    if (tag === 'p:sldId') ids.push(at === 'p:presentation,p:sldIdLst' ? values.get('r:id') : reject(`${presentation} has a slide outside p:sldIdLst`));
+    if (!single) path.push(tag);
+  }, () => {});
   const targets = relationships(parts, relsOf(presentation));
   for (const id of ids) {
     const slide = targets.get(id)?.target;

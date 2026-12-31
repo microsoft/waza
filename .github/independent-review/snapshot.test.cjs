@@ -570,7 +570,9 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/foreign.pptx', override({ 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link).replace('package/2006', 'other') }),
       /is not a package relationships part/],
     ['.docs/forged.pptx', override({ 'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml" Type="x']) }), /repeats Type/],
-    ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/]];
+    ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/],
+    ['.docs/ghost.pptx', override({ 'ppt/presentation.xml': files['ppt/presentation.xml'].replace('</p:presentation>', '<p:extLst><p:sldId id="300" r:id="rId0"/></p:extLst></p:presentation>') }),
+      /has a slide outside p:sldIdLst/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
   }
@@ -615,6 +617,9 @@ test('generated decks under .docs are reviewed through their slide text delta in
   assert.deepEqual(delta(split(['A', 'B'], ['C']), split(['A'], ['B', 'C'])), jsonLines([['slide', 1, 1], ['-', 1, 'body', 'B'], ['slide', 2, 2], ['+', 2, 'body', 'B']]));
   assert.deepEqual(delta(split(['A', 'B', 'C'], ['D']), split([], ['A', 'B', 'C', 'D'])), jsonLines([['slide', 1, 1], ['-', 1, 'body', 'A'], ['-', 1, 'body', 'B'],
     ['-', 1, 'body', 'C'], ['slide', 2, 2], ['+', 2, 'body', 'A'], ['+', 2, 'body', 'B'], ['+', 2, 'body', 'C']]));
+  // A line break is the same element whether or not it closes itself.
+  assert.deepEqual(delta(pptx([[['T', 'A</a:t></a:r><a:br></a:br><a:r><a:t>B'], '']]), pptx([[['T', 'AB'], '']])),
+    jsonLines([['slide', 1, 1], ['-', 1, 'body', 'A\nB'], ['+', 1, 'body', 'AB']]));
   // An inserted slide is listed whole while the slides around it stay paired.
   assert.deepEqual(delta(split(['A'], ['B']), pptx([[['One', 'A'], ''], [['New', 'X'], ''], [['Two', 'B'], '']])),
     jsonLines([['slide', null, 2], ['+', 2, 'title', 'New'], ['+', 2, 'body', 'X']]));
