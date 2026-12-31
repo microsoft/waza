@@ -4,23 +4,30 @@
 |---|---|
 | `waza-explained-simply.pptx` | Beginner deck that explains Waza and every major feature in plain words, with speaker notes and a glossary. |
 | `build_deck.py` | Generator for the deck. All slide text and notes live here. |
-| `requirements.txt` | Pinned Python dependency for the generator. |
+| `requirements.txt` | Hash-pinned Python dependencies for the generator. |
+| `build-deck.sh` | Builds the deck with `.github/scripts/deck_provenance.sh`, the sealed build `Lint` verifies. |
 
 ## Regenerate the deck
 
-Edit `build_deck.py`, never the `.pptx` directly, then run from the repository root:
+Edit `build_deck.py`, never the `.pptx` directly, then run from the repository
+root with Bash and Docker (on Windows, Git Bash with Docker Desktop):
 
 ```bash
-python -m venv .docs/.venv
-# Windows: .docs\.venv\Scripts\activate    macOS/Linux: source .docs/.venv/bin/activate
-pip install -r .docs/requirements.txt
-python .docs/build_deck.py
+bash .docs/build-deck.sh
 ```
 
-The script writes `waza-explained-simply.pptx` next to itself. Install packages
-through your configured package index; pip honors its `index-url` setting, so
-networks that allow only an approved proxy feed need no extra flags. Do not
-commit the virtual environment.
+The script installs `requirements.txt` with `--require-hashes` from a
+digest-pinned Python 3.12 image, then runs a copy of `build_deck.py` with no
+network, a read-only root, and no checkout, and writes
+`waza-explained-simply.pptx` here. Set `PIP_INDEX_URL` to install through an
+approved proxy feed. The generator writes fixed zip metadata, so every build of
+the same source yields the same bytes. To upgrade a dependency or the image,
+change its pin and hash together.
+
+The required `Lint` check builds the deck twice and fails if the builds differ
+or the committed `.pptx` is not their output, so commit the generator and the
+deck together. Independent review judges the generator's diff, not the deck's
+bytes.
 
 ## Keep it aligned
 
@@ -34,11 +41,5 @@ added, renamed, or removed:
 3. Regenerate the deck, open it to check layout, and commit the generator and
    `.pptx` together.
 
-When generator work and presentation regeneration are delegated separately,
-an authorized linked-PR handoff remains nonblocking and may land them in that
-order. The source PR must link the deck task or PR. After the source PR merges,
-record its actual full merge SHA in the linked handoff, PR, or task before the
-separately delegated deck owner regenerates. The deck owner then starts from
-that exact source, regenerates and visually checks the presentation, and links
-the resulting artifact PR back to the source PR. Never describe a
-generator-only PR as regenerated deck output.
+A generator-only PR cannot merge: `Lint` fails until the regenerated deck is
+committed with it.

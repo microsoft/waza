@@ -947,10 +947,9 @@ review-ready drafts, not an announcement or permission to publish.
 Also perform the every-release beginner-deck check in
 [`.docs/README.md`](../.docs/README.md). This is a separately owned,
 nonblocking learning-material handoff, not a release qualification or
-publication gate. If generator source and `.pptx` regeneration land in
-authorized linked PRs, record the exact generator merge SHA and say explicitly
-that the source-only PR did not regenerate the presentation; the deck owner
-must link the later regenerated and visually checked artifact PR back.
+publication gate. The generator change and the regenerated, visually checked
+`.pptx` land in one PR, because the required `Lint` check fails a committed
+deck that is not the generator's output.
 
 ## Production Integration Assurance (v0.42.0)
 

@@ -28,6 +28,7 @@ func TestCodeOwnersScopeCIPrivilegedPaths(t *testing.T) {
 		paths = append(paths, fields[0])
 	}
 	want := []string{
+		"/.docs/requirements.txt",
 		"/.github/CODEOWNERS",
 		"/.github/actions/",
 		"/.github/independent-review/",

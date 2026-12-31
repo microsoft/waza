@@ -43,8 +43,9 @@ function candidates(authors) {
 // A finding blocks only when a family independent of both the author and the deciding reviewer confirms it.
 function confirmers(authors, reviewerFamily) {
   const excluded = new Set([modelFamily(authors[0].model), reviewerFamily]);
-  // Pinned to models a 2026-12-24 Actions probe proved callable; claude-opus-5.5 was not available there.
-  return ['gpt-6.1-sol', 'claude-sonnet-5.5', 'mai-code-2'].filter(model => !excluded.has(modelFamily(model)));
+  // Pinned to models Actions probe runs 51604402263 and 52887542391 (#1830) proved callable. claude-sonnet-5.5 is left out:
+  // it refuted findings that were later fixed, and a wrong refutation passes the PR while no valid reply blocks it.
+  return ['gpt-6.1-sol', 'claude-haiku-5.5', 'mai-code-2'].filter(model => !excluded.has(modelFamily(model)));
 }
 const oneLine = (text, max) => typeof text === 'string' && text.trim().length > 0 &&
   text.length <= max && !/[\u0000-\u001f\u007f]/u.test(text);

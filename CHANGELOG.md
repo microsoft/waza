@@ -15,9 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Independent review accepts the regenerated beginner deck as a declared generated file, judged through `.docs/build_deck.py`'s diff, and the required `Lint` check now fails unless the committed deck equals a sealed, reproducible build of its generator (#1847).
 - The site and README direct users to the published v0.43.0 standalone release and keep v0.42.9 downloads in the release history (#1827).
 - The PR size job now flags undeclared issue-closing keywords in PR bodies and commit messages (#1825).
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
+- Typist's weekly review now runs a deterministic evidence step for the TypeScript inventory and pattern search, so the agent traces only one candidate within its invocation budget (#1837).
+- Go Fan accepts verified Go module tags without a matching GitHub release (#1836).
 
 ## [0.43.0] - 2026-12-30
 

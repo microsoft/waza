@@ -357,7 +357,17 @@ regular non-executable path under `docs/images/`, `site/public/images/` or
 `web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
 whose structure parses with nonempty image data and nothing after its end
 marker; any other binary,
-including SVG, symlinks and appended payloads, fails the job. The check does
+including SVG, symlinks and appended payloads, fails the job. The one
+generated binary is `.docs/waza-explained-simply.pptx`
+([#1847](https://github.com/microsoft/waza/issues/1847)). Its record names the
+new blob, the generator `.docs/build_deck.py` and the required `Lint` status,
+and the reviewer judges the generator's text diff. Before any other PR code,
+`Lint` runs `.github/scripts/deck_provenance.sh verify`. It hashes the committed
+deck, exports the generator and its requirements from `HEAD` as regular files,
+and builds the deck twice: a digest-pinned Python 3.12 container installs the
+hash-pinned requirements, then runs a copy of the generator with no network,
+checkout or `.git`. It fails on a non-regular output, if the builds differ, or
+if they differ from the committed bytes. The check does
 not decode pixels: the guarantee is a well-formed raster with nothing
 appended, and valid images can carry arbitrary bytes in ancillary chunks
 anyway, so decoding would add parser surface without strengthening it.
@@ -378,7 +388,7 @@ of one API request ending in its final answer. See the
 **Second-family confirmation ([#1694](https://github.com/microsoft/waza/issues/1694)).**
 A MEDIUM or HIGH finding from one model family blocks only after a second
 family confirms it. When the deciding reviewer returns findings, the first
-available model in `gpt-6.1-sol`, `claude-sonnet-5.5`, `mai-code-2`, skipping the
+available model in `gpt-6.1-sol`, `claude-haiku-5.5`, `mai-code-2`, skipping the
 author's and the reviewer's families, receives the findings, the same diff,
 and the regular UTF-8 files they cite from the exact test-merge commit
 used for the diff. The reviewer gets no extra files. Context is limited
@@ -390,17 +400,44 @@ are labeled rather than silently truncated. The confirmer treats all of
 this as untrusted data and answers `confirmed` or `refuted` for each finding.
 Its runtime model must equal the
 requested model. Unavailable and unconfirmed confirmers are recorded, and the next
-one is tried. A reply that is not the contracted JSON object, including prose or
-fenced JSON, is recorded as `invalid`, and the next confirmer is tried. Reviewer
+one is tried. A confirm reply must be the contracted JSON object, or exactly one
+code fence, untagged or tagged `json`, holding it with nothing before or after.
+Any other reply, including prose, text around the JSON, a repeated key and a
+fenced review reply, is recorded as `invalid`, and the next confirmer is tried. Reviewer
 candidates fall back the same way. If no candidate replies validly, the job fails
 with an explicit error and writes no verdict. Each invalid reply logs one
-fixed-format reason to stderr, and the reply text itself is never logged.
+fixed-format reason to stderr. For a reply that is not JSON it names the shape:
+`empty`, `fenced block`, `text around JSON`, `truncated or malformed JSON` or
+`prose`. The reply text itself is never logged.
 verdict.json then keeps
 `findings`, each with a `disposition`, and a `confirmer` chain recording the
 second model. The verdict is `pass` only when every finding is `refuted`; the
 publisher reports those findings as advisory in the check output. Any
 `confirmed` finding, or no available confirmer (every finding `unverified`),
 keeps the verdict `findings`, so the gate never weakens silently.
+
+A wrong `refuted` passes a PR, while a missing answer only blocks it, so a
+confirmer must answer correctly as well as in the right format. The Claude
+confirmer was chosen from
+[probe run 52887542391](https://github.com/microsoft/waza/actions/runs/52887542391)
+([#1830](https://github.com/microsoft/waza/issues/1830)), which replayed recorded
+confirm inputs in Actions with the unchanged prompt:
+
+| Model | Valid JSON | Exactly one fence | Refuted a finding that was later fixed |
+|---|---|---|---|
+| `claude-sonnet-5.5` | 4 of 15 | 1 | 9 of 9 |
+| `claude-haiku-5.5` | 5 of 7 | 2 | 2 of 7 |
+| `claude-sonnet-5` | 4 of 7 | 1 | 4 of 6 |
+| `gpt-6.2-sol` | 7 of 7 | 0 | 2 of 7 |
+
+The last column counts every readable answer, including replies the contract
+rejects; `claude-sonnet-5.5` answered three such findings three times each.
+`claude-opus-5.5`, `claude-opus-5.6` and `claude-sonnet-5.6` were not available.
+The samples are small, a later fix does not prove a finding was real, and the
+probe had no known-false findings. A gpt author reviewed by `mai-code-2` has
+`claude-haiku-5.5` as its only confirmer: `claude-sonnet-5.5` is deliberately not
+a fallback, so an invalid reply leaves the findings `unverified` and blocking.
+Probe a model the same way before adding it.
 
 **Two commits, one required context.** Publish the PR result on its head SHA.
 A December 17, 2026 probe found GitHub rejected test-merge-only checks and
@@ -440,7 +477,8 @@ the App token only writes the check. The `queue` job in
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
-JSON parser and triage helper. Keep review helpers, rubric inputs and new
+JSON parser and triage helper, and the deck's pinned requirements, which
+decide the output `Lint` verifies. Keep review helpers, rubric inputs and new
 transitive CI policy dependencies owned. Keep `require_code_owner_review=true`
 when general approvals become zero. GitHub's [ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)
 describes mandatory approval for owned paths. The controlled
@@ -567,7 +605,8 @@ workflow budgets. The external `license/cla` check has no job budget here.
 
 | Workflow job IDs | Minutes |
 |---|---:|
-| `go-ci.yml`: `lint-platform` (each matrix worker), `lint`, `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint-platform` (each matrix worker), `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint` (includes the two sealed deck builds) | 15 |
 | `go-ci.yml`: `metadata-validation-wait` (includes waiting for validation) | 110 |
 | `pr-completeness-admission.yml`: `admission` | 10 |
 
@@ -1180,6 +1219,18 @@ gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ### Typist issue publication
 
+Before the agent starts, `.github/scripts/typist-evidence.cjs` inventories
+authored `.ts` and `.tsx` files under `web/src`, `web/e2e`, `site/src` and
+`site/e2e` (pruning `node_modules`, `dist`, generated and vendored files),
+records the web and site configurations and versions, and runs fixed searches
+for unguarded `any`, double assertions, repeated assertions to one type in a
+file, and exported type names declared in more than one file. It writes
+`/tmp/gh-aw/agent/typist-evidence.json` with counts, capped `path:line` hits
+and at most three candidates, production code first, or `{error}` when it
+fails. The agent reports an error as `report_incomplete`; otherwise it traces
+only the first candidate in source and emits `noop` if that candidate does not
+hold. The candidates are leads, not findings.
+
 Typist proposes at most one TypeScript finding and does not search GitHub
 history itself. After threat detection, the publisher checks both issue and
 pull request history (open and closed) for the finding's surface and
@@ -1264,6 +1315,8 @@ pseudo-versions separately without looking up a tag or release for them.
 If all supported direct modules are pseudo-version pins, the workflow reports
 that nothing was reviewed. Tagged candidates still require complete review
 history and exact-version upstream evidence.
+If a verified exact module tag has no GitHub release, Go Fan records a null
+release and cites the tag's commit instead.
 
 ### Living standup
 

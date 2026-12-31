@@ -4,6 +4,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 import os
+import zipfile
 
 WAZA_VERSION = "v0.43.0"
 
@@ -711,6 +712,24 @@ glossary("Glossary (G to Z)", [
     ("Trial", "One try at a task"),
 ], "Quick definitions for words used in this deck, G to Z.")
 
+
+def canonicalize(path):
+    """Rewrite the zip with fixed metadata, so the same generator always yields the same bytes."""
+    with zipfile.ZipFile(path) as source:
+        entries = [(info.filename, source.read(info)) for info in source.infolist()]
+    with zipfile.ZipFile(path, "w") as target:
+        for name, data in entries:
+            if not name.isascii():
+                raise ValueError(f"non-ASCII part name {name!r}")
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            info.internal_attr = 0
+            target.writestr(info, data)
+
+
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "waza-explained-simply.pptx")
 prs.save(out)
+canonicalize(out)
 print(out, len(prs.slides))

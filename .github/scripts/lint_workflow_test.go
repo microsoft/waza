@@ -63,7 +63,7 @@ func TestRequiredJobTimeoutBudgets(t *testing.T) {
 	// Review changes against Actions timings per docs/CI-CD-GUIDE.md.
 	for workflow, budgets := range map[string]map[string]int{
 		"go-ci.yml": {
-			"lint-platform": 10, "lint": 10, "linux-gate": 10, "windows-gate": 10,
+			"lint-platform": 10, "lint": 15, "linux-gate": 10, "windows-gate": 10,
 			"metadata-validation-wait": 110, "metadata-carry-forward": 10,
 		},
 		"pr-completeness-admission.yml": {"admission": 10},
