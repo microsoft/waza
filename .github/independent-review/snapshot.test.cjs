@@ -468,15 +468,15 @@ const zip = (files, flags = 0) => {
 };
 const namespaces = ['a="http://schemas.openxmlformats.org/drawingml/2006/main"', 'p="http://schemas.openxmlformats.org/presentationml/2006/main"',
   'r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'].map(binding => `xmlns:${binding}`).join(' ');
-const relationships = (...targets) => '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + targets.map(([id, type, target]) =>
-  `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('') + '</Relationships>';
+const relationships = (...targets) => '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + targets.map(([id, type, target, mode]) =>
+  `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`).join('') + '</Relationships>';
 const text = lines => lines.map(line => `<a:p><a:pPr/><a:r><a:t>${line}</a:t></a:r></a:p>`).join('');
 // Presentation slide i is stored as slide(n - i), so file-name order is the reverse of presentation order.
 const pptx = (slides, extra = {}) => zip({
   'ppt/presentation.xml': `<p:presentation ${namespaces}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i}"/>`).join('')}</p:sldIdLst></p:presentation>`,
   'ppt/_rels/presentation.xml.rels': relationships(...slides.map((_, i) => [`rId${i}`, 'slide', `slides/slide${slides.length - i}.xml`])),
-  ...Object.fromEntries(slides.flatMap(([lines, notes], i) => [
-    [`ppt/slides/slide${slides.length - i}.xml`, `<p:sld ${namespaces}><p:cSld><p:spTree><p:sp><p:txBody>${text(lines)}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`],
+  ...Object.fromEntries(slides.flatMap(([lines, notes, shape = ''], i) => [
+    [`ppt/slides/slide${slides.length - i}.xml`, `<p:sld ${namespaces}><p:cSld><p:spTree><p:sp>${shape}<p:txBody>${text(lines)}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`],
     [`ppt/slides/_rels/slide${slides.length - i}.xml.rels`, relationships(['rId1', 'notesSlide', `../notesSlides/notesSlide${slides.length - i}.xml`])],
     [`ppt/notesSlides/notesSlide${slides.length - i}.xml`, `<p:notes ${namespaces}>${text([notes])}</p:notes>`]])),
   ...extra,
@@ -505,8 +505,8 @@ test('generated decks under .docs are reviewed through their slide text delta in
   };
   const slides = [[['Welcome', 'Matches v1'], 'Intro notes'], [['Run the test', 'waza run'], 'Run notes'], [['Graders'], 'Old notes']];
   const kept = { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') }, before = pptx(slides, kept);
-  const link = ['rId2', 'hyperlink', 'https://example.invalid/'];
-  const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes']],
+  const link = ['rId2', 'hyperlink', 'https://example.invalid/', 'External'], linked = '<p:nvSpPr><p:cNvPr id="2" name="x"><a:hlinkClick r:id="rId2"/></p:cNvPr></p:nvSpPr>';
+  const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes', linked]],
     { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b'),
       'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
   const base = commit({ 'build_deck.py': 'v1\n', '.docs/deck.pptx': before });
@@ -516,11 +516,12 @@ test('generated decks under .docs are reviewed through their slide text delta in
   assert.deepEqual(lines.slice(1, 3), ['== ".docs/deck.pptx"', JSON.stringify(['blob', id(before), id(after), before.length, after.length])]);
   assert.deepEqual(lines.filter(line => line.startsWith('["part"')).map(line => JSON.parse(line)).map(([, op, name, , , kind]) => [op, name, kind]),
     [['~', 'ppt/media/image1.png', 'png'], ['~', 'ppt/notesSlides/notesSlide1.xml', 'xml'], ['~', 'ppt/slides/_rels/slide1.xml.rels', 'xml'],
-      ['~', 'ppt/slides/slide2.xml', 'xml']]);
+      ['~', 'ppt/slides/slide1.xml', 'xml'], ['~', 'ppt/slides/slide2.xml', 'xml']]);
   assert.deepEqual(lines.filter(line => line.startsWith('["rel"')),
     [JSON.stringify(['rel', '+', 'ppt/slides/_rels/slide1.xml.rels', relationships(link).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')])]);
   assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
-    ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']].map(record => JSON.stringify(record)));
+    ['-', 3, 'notes', 'Old notes'], ['+', 3, 'ref', 'hyperlink external https://example.invalid/'], ['+', 3, 'notes', 'New notes']]
+    .map(record => JSON.stringify(record)));
   assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
   const rejected = [['deck.pptx', after, /is not an allowlisted raster image/], ['.docs/cut.pptx', after.subarray(0, -1), /not a single-disk zip/],
     ['.docs/slip.pptx', zip({ '../slip.xml': '<x/>' }), /unsafe or duplicate part name "\.\.\/slip\.xml"/],
@@ -531,7 +532,9 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/layout.pptx', pptx(slides, { 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
     ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
     ['.docs/twice.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /has a missing or duplicate relationship Id/],
-    ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/]];
+    ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/],
+    ['.docs/hidden.pptx', pptx([[['shown'], '', '<p:nvSpPr><p:cNvPr id="2" name="x" hidden="1"/></p:nvSpPr>']]), /has a hidden shape or slide/],
+    ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
   }
