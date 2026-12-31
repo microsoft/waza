@@ -119,16 +119,20 @@ For the selected module:
    exact upstream tag and `current_tag_commit` is its immutable commit evidence.
    If `current_tag_commit` is null, call `report_incomplete` with the repository,
    missing tag, and matching-refs endpoint. Neither `latest_tag` nor a commit
-   lookup can replace required exact-tag evidence. If `current_release` is null,
-   upstream published no release for that tag. Do not call `get_release_by_tag`
-   or substitute another release. Cite the tag commit, and read a specific
+   lookup can replace required exact-tag evidence. Use `current_release` as the
+   sole release evidence. If `current_release` is null, upstream published no
+   release for that tag. Do not call `get_release_by_tag` for any candidate,
+   even when `current_release` is present, and do not substitute another
+   release. Cite the tag commit, and read a specific
    manifest, source file or changelog at that commit only if needed to verify
    a concrete finding; do not enumerate upstream directories.
 4. Compare the exact version Waza uses with version-specific upstream API,
-   release, migration, Go-version, peer-dependency, and changelog evidence.
+   migration, Go-version, peer-dependency, and changelog evidence as relevant.
+   Use the snapshot alone for release metadata.
 5. A filtered, missing, or unusable required response is not evidence. If the
-   integrity policy filtered it, the evidence is unavailable: emit `noop` naming
-   the module, tool, and filtered item, and write no issue. For a denied tool,
+   integrity policy filtered it, the evidence is unavailable: emit `noop`
+   naming the module, tool, and filtered item, stop immediately, and write no
+   issue. For a denied tool,
    failed call, or missing or unusable response, stop and call
    `report_incomplete` with the attempted tool or endpoint, repository, and
    observed error. If exact-tag evidence and Waza

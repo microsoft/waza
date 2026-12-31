@@ -319,7 +319,8 @@ func TestGoFanShellFreeEvidence(t *testing.T) {
 	require.Contains(t, prompt, "Otherwise, consider only `candidates`, ordered by repository freshness, then module path. 2. Find prior reports with one `search_issues` call")
 	require.Contains(t, prompt, "Neither `latest_tag` nor a commit lookup can replace required exact-tag evidence.")
 	require.Contains(t, prompt, "If `current_tag_commit` is null, call `report_incomplete`")
-	require.Contains(t, prompt, "If `current_release` is null, upstream published no release for that tag. Do not call `get_release_by_tag`")
+	require.Contains(t, prompt, "If `current_release` is null, upstream published no release for that tag.")
+	require.Contains(t, prompt, "Do not call `get_release_by_tag` for any candidate, even when `current_release` is present")
 
 	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")
 	require.NotContains(t, compiled, "--allow-tool shell(")
