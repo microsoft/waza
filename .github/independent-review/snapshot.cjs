@@ -340,12 +340,14 @@ function deckText(parts) {
     const rels = relationships(parts, slide), notes = [...rels.values()].filter(({ type }) => type.endsWith('/notesSlide'));
     if (notes.length > 1 || notes.some(({ target }) => !/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(target))) reject(`${slide} has invalid notes`);
     let titled = false;
+    lines.push([index + 1, 'slide', '']);
     for (const [kind, text] of contentLines(parts, slide, rels)) lines.push([index + 1, kind !== 'text' ? kind : titled ? 'body' : (titled = true, 'title'), text]);
     for (const { target } of notes) for (const [kind, text] of contentLines(parts, target)) lines.push([index + 1, kind === 'text' ? 'notes' : `notes ${kind}`, text]);
   });
   return lines;
 }
-// Lines align by kind and text, not slide number, so an inserted slide does not report every later slide as rewritten.
+// Lines align by kind and text, not slide number, so an inserted slide does not report every later slide as rewritten. Each slide
+// opens with a "slide" line, so a line can only match across a slide boundary when that boundary is itself reported.
 function textDelta(before, after) {
   const key = ([, kind, text]) => `${kind}\0${text}`;
   let head = 0, tail = 0;
@@ -370,8 +372,9 @@ function deckSummary(git, decks) {
     'Records are JSON: ["blob", old id, new id, old size, new size]; ["part", op, name, old size, new size, kind] per changed part, ' +
     'kind "xml" or a verified raster type, followed for a relationship part by ["rel", "-" or "+", part, tag] per removed or added relationship ' +
     'and for [Content_Types].xml, ppt/presentation.xml or a docProps part by ["-" or "+", part, "xml", tag and the text after it]; ' +
-    'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "title", "body", ' +
-    '"ref", "attr", "notes", "notes ref" or "notes attr"; a ref names its element, attribute, relationship type and target and, ' +
+    'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "slide" (empty text, ' +
+    'opening each slide), "title", "body", "ref", "attr", "notes", "notes ref" or "notes attr"; a ref names its element, attribute, ' +
+    'relationship type and target and, ' +
     'inside a paragraph, ends with "at" and its character offset.'];
   for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
     const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?

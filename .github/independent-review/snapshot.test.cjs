@@ -571,6 +571,10 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const meta = capture(commit({ '.docs/meta.pptx': titled('Alpha') }, base), { 'build_deck.py': 'v7\n', '.docs/meta.pptx': titled('Omega') });
   assert.deepEqual(meta.split('\n').filter(line => /^\["[-+]","docProps/.test(line)), [['-', 'docProps/core.xml', 'xml', '<dc:title>Alpha'],
     ['+', 'docProps/core.xml', 'xml', '<dc:title>Omega']].map(record => JSON.stringify(record)));
+  // Slide boundaries take part in the alignment, so a line moving to the next slide is reported on both slides.
+  const split = (first, second) => pptx([[['One', ...first], ''], [['Two', ...second], '']]);
+  const shifted = capture(commit({ '.docs/split.pptx': split(['A', 'B'], ['C']) }, base), { 'build_deck.py': 'v8\n', '.docs/split.pptx': split(['A'], ['B', 'C']) });
+  assert.deepEqual(shifted.split('\n').filter(line => /^\["[-+]",\d/.test(line)), [['-', 1, 'body', 'B'], ['+', 2, 'body', 'B']].map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {

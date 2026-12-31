@@ -374,7 +374,8 @@ relationships of each changed relationship part, the removed and added tags
 (each with the text that follows it) of a changed `[Content_Types].xml`,
 `ppt/presentation.xml` or `docProps` part, and the removed and added
 title, body and notes lines in `p:sldIdLst` order, aligned by text so an
-inserted slide does not repeat every later one. Each slide or notes
+inserted slide does not repeat every later one. Each slide opens with an
+empty `slide` line, so a line moved to another slide is reported on both. Each slide or notes
 relationship reference (`r:id`, `r:embed` and similar) is a `ref` line naming
 its element, attribute, resolved type and target, with its character offset
 when it sits inside a paragraph, and every attribute except `id` of `p:cSld`,
