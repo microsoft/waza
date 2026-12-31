@@ -24,10 +24,11 @@ function finalMessage(messages) {
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const reviewContract = result => plainObject(result) && (['pass', 'incomplete'].includes(result.verdict) ?
   result.findings === undefined : result.verdict === 'findings' && validFindings(result.findings));
-// The compact round trip rejects duplicate keys, which JSON.parse would resolve silently to the last value.
+// JSON.parse silently keeps the last duplicate key, so the text must hold exactly one member with one array.
+const singleArrayMember = /^\s*\{\s*"[^"]*"\s*:\s*\[[^\]]*\]\s*\}\s*$/;
 const confirmContract = count => (result, text) => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
   Array.isArray(result.dispositions) && result.dispositions.length === count &&
-  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item)) && JSON.stringify(result) === text.replace(/\s/g, '');
+  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item)) && singleArrayMember.test(text);
 const parsed = text => { try { return { result: JSON.parse(text) }; } catch { return undefined; } };
 // Names why a reply is not JSON with a fixed label, never any of its text.
 function replyShape(text) {

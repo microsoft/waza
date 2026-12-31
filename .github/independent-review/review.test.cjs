@@ -114,12 +114,16 @@ test('every other non-JSON confirm reply stays unverified and logs only its shap
 
 test('a confirm reply that repeats its key is invalid even when the last value refutes', () => {
   const repeated = `{"dispositions":["confirmed","confirmed"],${refutedAll.slice(1)}`;
-  for (const content of [repeated, `\`\`\`json\n${repeated}\n\`\`\``]) {
+  const escaped = repeated.replace('"dispositions"', '"\\u0064ispositions"');
+  assert.deepEqual(JSON.parse(escaped), JSON.parse(refutedAll));
+  for (const content of [repeated, escaped, `\`\`\`json\n${repeated}\n\`\`\``]) {
     const { verdict, log } = confirmWith(content);
     assert.deepEqual(verdict.findings.map(finding => finding.disposition), ['unverified', 'unverified']);
     assert.match(log.join(''), /not the contracted object\n$/);
   }
-  assert.equal(confirmWith(JSON.stringify(JSON.parse(refutedAll), null, 2)).verdict.verdict, 'pass');
+  for (const content of [JSON.stringify(JSON.parse(refutedAll), null, 2), refutedAll.replace('refuted', 'ref\\u0075ted'),
+    refutedAll.replace('dispositions', '\\u0064ispositions')])
+    assert.equal(confirmWith(content).verdict.verdict, 'pass', content);
 });
 
 test('a fenced review reply stays invalid', () => {
