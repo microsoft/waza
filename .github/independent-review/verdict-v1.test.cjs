@@ -64,12 +64,12 @@ test('a finding blocks only when an independent second family confirms it', () =
     assert.ok(text.startsWith(`waza-findings-v1\n${JSON.stringify(findings)}\nwaza-cited-context-v1\n${context}\n\n`) && text.endsWith(diff));
     return confirmer(model);
   }, () => context);
-  const dispositions = list => model => model === 'claude-sonnet-5.5' ? success(model, { dispositions: list }) : unavailableFor(model);
+  const dispositions = list => model => model === 'claude-haiku-5.5' ? success(model, { dispositions: list }) : unavailableFor(model);
   const requested = [];
   const refuted = validatePassingVerdict(scenario(dispositions(['refuted', 'refuted']), requested), reviewed, authors);
-  assert.deepEqual(requested, ['review:hydrafusion', 'review:mai-code-2', 'confirm:claude-sonnet-5.5']);
+  assert.deepEqual(requested, ['review:hydrafusion', 'review:mai-code-2', 'confirm:claude-haiku-5.5']);
   assert.deepEqual(refuted.findings.map(finding => finding.disposition), ['refuted', 'refuted']);
-  assert.deepEqual(refuted.confirmer, [{ requested: 'claude-sonnet-5.5', model: 'claude-sonnet-5.5', family: 'claude', responseId: 'native-response' }]);
+  assert.deepEqual(refuted.confirmer, [{ requested: 'claude-haiku-5.5', model: 'claude-haiku-5.5', family: 'claude', responseId: 'native-response' }]);
   for (const [list, expected] of [[['confirmed', 'refuted'], ['confirmed', 'refuted']], [['confirmed', 'confirmed'], ['confirmed', 'confirmed']]]) {
     const bytes = scenario(dispositions(list));
     assert.deepEqual(validateVerdict(bytes, reviewed, authors).findings.map(finding => finding.disposition), expected);
@@ -85,7 +85,7 @@ test('a finding blocks only when an independent second family confirms it', () =
   for (const list of [['refuted'], ['refuted', 'maybe'], undefined]) {
     const verdict = validateVerdict(scenario(dispositions(list)), reviewed, authors);
     assert.deepEqual(verdict.findings.map(finding => finding.disposition), ['unverified', 'unverified']);
-    assert.deepEqual(verdict.confirmer, [{ requested: 'claude-sonnet-5.5', outcome: 'invalid' }]);
+    assert.deepEqual(verdict.confirmer, [{ requested: 'claude-haiku-5.5', outcome: 'invalid' }]);
   }
   assert.equal(validateVerdict(scenario(model => success(model, { dispositions: ['refuted', 'refuted'], note: 'x' })),
     reviewed, authors).verdict, 'findings');
@@ -96,7 +96,7 @@ test('a finding blocks only when an independent second family confirms it', () =
     [value => { value.confirmer[0].model = 'mai-code-2'; }, /confirmer attempts/],
     [value => { value.findings[1].disposition = 'unverified'; }, /dispositions/]])
     assert.throws(() => validateVerdict(forged(edit), reviewed, authors), error);
-  assert.deepEqual(confirmers(authors, 'mai'), ['claude-sonnet-5.5']);
+  assert.deepEqual(confirmers(authors, 'mai'), ['claude-haiku-5.5']);
   assert.deepEqual(confirmers([{ ...authors[0], model: 'claude-opus-5.5' }], 'mai'), ['gpt-6.1-sol']);
 });
 

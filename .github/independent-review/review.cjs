@@ -24,9 +24,22 @@ function finalMessage(messages) {
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const reviewContract = result => plainObject(result) && (['pass', 'incomplete'].includes(result.verdict) ?
   result.findings === undefined : result.verdict === 'findings' && validFindings(result.findings));
-const confirmContract = count => result => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
+// JSON.parse silently keeps the last duplicate key, so the text must hold exactly one member with one array.
+const singleArrayMember = /^\s*\{\s*"[^"]*"\s*:\s*\[[^\]]*\]\s*\}\s*$/;
+const confirmContract = count => (result, text) => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
   Array.isArray(result.dispositions) && result.dispositions.length === count &&
-  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item));
+  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item)) && singleArrayMember.test(text);
+const parsed = text => { try { return { result: JSON.parse(text) }; } catch { return undefined; } };
+// Names why a reply is not JSON with a fixed label, never any of its text.
+function replyShape(text) {
+  if (!text.trim()) return 'empty';
+  if (/^\s*```[^`]*```\s*$/.test(text)) return 'fenced block';
+  const start = text.search(/\{\s*"(?:dispositions|verdict)"/);
+  if (start < 0) return /^\s*[{[]/.test(text) ? 'truncated or malformed JSON' : 'prose';
+  return parsed(text.slice(start, text.lastIndexOf('}') + 1)) ? 'text around JSON' : 'truncated or malformed JSON';
+}
+// A confirm reply may be exactly one code fence (#1830); anything before or after the fence keeps it invalid.
+const unfenced = text => /^```(?:json)?\r?\n([^`]*)\r?\n```$/.exec(text)?.[1] ?? text;
 // Reply text may carry injected workflow commands, so only fixed reasons and validated model names reach the log.
 function invalid(kind, requested, model, reason) {
   process.stderr.write(`independent-review: invalid ${kind} response from ${requested} (runtime ${model}): ${reason}\n`);
@@ -49,9 +62,11 @@ function outcome(run, requested, authorFamilies, kind, contract, exact = false) 
   if (!family || ['fusion', 'human', 'dependabot'].includes(family) || !responseId || messages.some(item => item.model !== model) ||
     events.some(event => event.type === 'assistant.usage' && event.data?.model != null && event.data.model !== model) ||
     (exact && model !== requested) || (requested === 'hydrafusion' && authorFamilies.has(family))) return { requested, outcome: 'unconfirmed' };
-  let result;
-  try { result = JSON.parse(message.content); } catch { return invalid(kind, requested, model, 'not JSON'); }
-  if (!contract(result)) return invalid(kind, requested, model, 'not the contracted object');
+  const text = typeof message.content === 'string' ? message.content : '';
+  const body = kind === 'confirm' ? unfenced(text) : text, json = parsed(body);
+  if (!json) return invalid(kind, requested, model, `not JSON (${replyShape(text)})`);
+  const { result } = json;
+  if (!contract(result, body)) return invalid(kind, requested, model, 'not the contracted object');
   return { attempt: { requested, model, family, responseId }, result };
 }
 const findingsHeader = 'waza-findings-v1';
