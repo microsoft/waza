@@ -1,0 +1,135 @@
+package scripts
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const deckGenerator = "print()\n"
+
+// The fake docker keeps the generator copy it ran and writes build-N from DECK_STUB_STATE as the deck. "@dir" and
+// "@link" leave a non-regular output instead.
+const fakeDeckDocker = `#!/usr/bin/env bash
+set -euo pipefail
+case " $* " in *" build_deck.py "*) ;; *) exit 0 ;; esac
+while [ $# -gt 0 ]; do
+  case "$1" in -v) case "$2" in *:/work) work="${2%:/work}" ;; esac; shift 2 ;; *) shift ;; esac
+done
+if command -v cygpath >/dev/null; then work="$(cygpath -u "$work")"; fi
+n=$(( $(cat "$DECK_STUB_STATE/count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$DECK_STUB_STATE/count"
+cp -- "$work/build_deck.py" "$DECK_STUB_STATE/generator-$n"
+out="$work/waza-explained-simply.pptx" build="$(cat "$DECK_STUB_STATE/build-$n")"
+case "$build" in
+  @dir) mkdir -- "$out" ;;
+  @link) ln -s -- "$DECK_STUB_STATE/build-$n" "$out" ;;
+  *) printf '%s' "$build" > "$out" ;;
+esac
+`
+
+func TestLintVerifiesTheDeckBeforeOtherPRCode(t *testing.T) {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(readReleaseWorkflow(t, "go-ci.yml"), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	steps := workflow.Jobs["lint"].Steps
+	if len(steps) < 3 || !strings.HasPrefix(steps[0].Uses, "actions/checkout@") || steps[1].ID != "checkout" || steps[2].ID != "deck" ||
+		steps[2].Run != "bash .github/scripts/deck_provenance.sh verify" || steps[2].If != "" || steps[2].ContinueOnError {
+		t.Fatal("Lint must run the owned deck verification right after checkout, before any other PR code")
+	}
+}
+
+func TestDeckProvenanceVerify(t *testing.T) {
+	for _, test := range []struct{ name, generatorMode, first, second, diagnostic string }{
+		{"matching", "100644", "deck", "deck", ""},
+		{"stale", "100644", "other", "other", "::error::Stale deck"},
+		{"nondeterministic", "100644", "deck", "other", "::error::Nondeterministic deck"},
+		{"directory-output", "100644", "@dir", "deck", "must write waza-explained-simply.pptx as a regular file"},
+		{"symlink-output", "100644", "@link", "deck", "must write waza-explained-simply.pptx as a regular file"},
+		{"symlinked-generator", "120000", "deck", "deck", "::error::.docs/build_deck.py must be a regular file in HEAD, not mode '120000'"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.first == "@link" && runtime.GOOS == "windows" {
+				t.Skip("Git Bash ln -s copies rather than links; Linux CI runs this case")
+			}
+			repo, state := deckFixture(t, test.generatorMode), t.TempDir()
+			writeDeckFiles(t, map[string]string{filepath.Join(state, "build-1"): test.first, filepath.Join(state, "build-2"): test.second})
+			cmd := exec.CommandContext(t.Context(), "bash", ".github/scripts/deck_provenance.sh", "verify")
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(repo, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"DECK_STUB_STATE="+filepath.ToSlash(state))
+			output, err := cmd.CombinedOutput()
+			checkDeckVerify(t, test.diagnostic, state, output, err)
+		})
+	}
+}
+
+func checkDeckVerify(t *testing.T, diagnostic, state string, output []byte, err error) {
+	t.Helper()
+	if (err == nil) != (diagnostic == "") || !strings.Contains(string(output), diagnostic) {
+		t.Fatalf("want diagnostic %q, got %v\n%s", diagnostic, err, output)
+	}
+	generator, readErr := os.ReadFile(filepath.Join(state, "generator-1"))
+	if strings.Contains(diagnostic, "in HEAD") {
+		if !errors.Is(readErr, fs.ErrNotExist) {
+			t.Fatalf("a non-regular input must fail before any build: %v", readErr)
+		}
+		return
+	}
+	// The worktree's generator is forged, so only a build from HEAD's blob sees the committed one.
+	if readErr != nil || string(generator) != deckGenerator {
+		t.Fatalf("the build must use HEAD's generator, got %q (%v)", generator, readErr)
+	}
+}
+
+// deckFixture commits the deck inputs and puts the real script, a forged worktree generator and the fake docker beside them.
+func deckFixture(t *testing.T, generatorMode string) string {
+	t.Helper()
+	repo := t.TempDir()
+	fixtureGit(t, repo, "", "init", "-q")
+	for _, entry := range [][3]string{{generatorMode, ".docs/build_deck.py", deckGenerator},
+		{"100644", ".docs/requirements.txt", "pin\n"}, {"100644", ".docs/waza-explained-simply.pptx", "deck"}} {
+		oid := fixtureGit(t, repo, entry[2], "hash-object", "-w", "--stdin")
+		fixtureGit(t, repo, "", "update-index", "--add", "--cacheinfo", entry[0]+","+oid+","+entry[1])
+	}
+	fixtureGit(t, repo, "", "commit", "-q", "-m", "fixture")
+	script, err := os.ReadFile("deck_provenance.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeckFiles(t, map[string]string{filepath.Join(repo, ".github", "scripts", "deck_provenance.sh"): string(script),
+		filepath.Join(repo, ".docs", "build_deck.py"): "forged\n", filepath.Join(repo, "bin", "docker"): fakeDeckDocker})
+	return repo
+}
+
+func fixtureGit(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "core.autocrlf=false", "-c", "core.safecrlf=false",
+		"-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %q: %v", args, err)
+	}
+	return strings.TrimSpace(string(output))
+}
+
+func writeDeckFiles(t *testing.T, files map[string]string) {
+	t.Helper()
+	for path, content := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -5,7 +5,7 @@
 | `waza-explained-simply.pptx` | Beginner deck that explains Waza and every major feature in plain words, with speaker notes and a glossary. |
 | `build_deck.py` | Generator for the deck. All slide text and notes live here. |
 | `requirements.txt` | Hash-pinned Python dependencies for the generator. |
-| `build-deck.sh` | Builds the deck in a sealed container; CI runs the same script. |
+| `build-deck.sh` | Builds the deck with `.github/scripts/deck_provenance.sh`, the sealed build `Lint` verifies. |
 
 ## Regenerate the deck
 
