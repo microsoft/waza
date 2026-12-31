@@ -6,7 +6,7 @@ from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 import os
 import zipfile
 
-WAZA_VERSION = "v0.42.5"
+WAZA_VERSION = "v0.43.0"
 
 BLUE = RGBColor(0x00, 0x70, 0xC0)
 NAVY = RGBColor(0x0E, 0x28, 0x41)
@@ -215,7 +215,9 @@ s = slide("Key words, part 1: who are we testing?", (
     "An agent is an AI helper that can do things, not just talk: read files, run commands, call tools. "
     "A skill is a set of instructions that teaches an agent a new trick. It lives in a file called SKILL.md. "
     "A custom agent is an agent with its own personality and rules, written in a file ending in .agent.md. "
-    "Waza can test both. A scenario is a test of a whole workflow that does not need a SKILL.md at all."), "Key words")
+    "For copilot-sdk runs, use config.agent_directories in the eval to tell Copilot where to find extra "
+    "agent files. A task can inherit that list, replace it with its own agent_directories, or clear it "
+    "with []. Relative paths start at the eval YAML folder. A scenario tests a whole workflow without SKILL.md."), "Key words")
 rows = [("Agent", "An AI helper that can do things (read files, run tools)"),
         ("Skill", "Instructions that teach an agent a new trick (SKILL.md)"),
         ("Custom agent", "An agent with its own rules (.agent.md file)"),
@@ -311,12 +313,13 @@ code(s, Inches(5.8), T, Inches(7), [
 # 11 Readiness
 s = slide("Stop 3: Is my skill ready?", (
     "Before testing, you can check the skill itself, like proofreading homework. "
-    "'waza check' says if a skill is ready to submit. 'waza dev' helps improve the skill's description "
+    "'waza check' says if a skill is ready to submit. Add --strict to fail if any checked skill breaks the "
+    "Agent Skills rules; Waza still reports on all the checked skills. 'waza dev' helps improve the skill's description "
     "(its frontmatter, the short header at the top of SKILL.md) step by step. 'waza quality' asks an AI judge "
     "to rate the writing. 'waza tokens' counts tokens: small word pieces AI reads. Fewer tokens means cheaper "
     "and faster. 'waza suggest' proposes test files (experimental). 'waza spec verify' and 'waza coverage' "
     "show which parts of the skill have tests."), "Feature tour")
-rows = [("waza check my-skill", "Ready to submit?"),
+rows = [("waza check my-skill --strict", "Fail if the skill breaks the rules"),
         ("waza dev my-skill", "Coach me to improve it"),
         ("waza quality skills/my-skill", "AI judge rates the writing"),
         ("waza tokens count", "How long is it for the AI?"),
@@ -329,25 +332,42 @@ for k, v in rows:
     y += Inches(0.85)
 
 # 12 Run
-s = slide("Stop 4: Run the test", (
+s = slide("Stop 4a: Run the test", (
     "'waza run' gives the test to the AI and grades it. You can point it at a skill name or an eval.yaml file. "
     "With executor: mock it is a quick, free rehearsal. With copilot-sdk it uses a real AI, which needs you to "
     "sign in and may cost usage. Run 'waza models' after signing in to list the model IDs that account can use, "
     "then pick one from that list. No particular model ID is guaranteed. --model can be repeated to compare "
     "the listed models. --trials sets how many tries. "
     "--parallel runs tasks at the same time. --cache reuses earlier answers when nothing changed. "
-    "--output saves the report card. --interpret prints a plain-language summary. "
-    "--baseline runs with and without the skill to see if the skill actually helps."), "Feature tour")
+    "--output saves the report card. --interpret prints a plain-language summary. Cached task progress shows "
+    "the saved pass or fail. 'waza run --discover --strict' fails if any discovered skill has no eval. This "
+    "is different from 'waza check --strict', which checks the skill itself. In a hand-written eval, set "
+    "config.trials_per_task and config.timeout_seconds; both are required."), "Feature tour")
 code(s, L, T, Inches(11.7), [
     "waza run my-skill",
     "waza run evals/my-skill/eval.yaml --output results.json",
     "waza models",
     "waza run eval.yaml --model <available-model-id>",
     "waza run eval.yaml --trials 3 --parallel --cache",
-    "waza run eval.yaml --baseline     # with vs. without the skill",
+    "waza run --discover --strict",
 ], size=17)
 callout(s, L, Inches(4.6), Inches(11.7), Inches(1.0),
         "Mock = dress rehearsal. It proves your test works, not that the AI is good.", size=20)
+
+# 12b Reliability
+s = slide("Stop 4b: What do more tries tell us?", (
+    "Look for Any-pass: in the console after a repeated-trial run. Pass@k asks whether at least one of "
+    "k tries passes. Pass^k asks whether all k tries pass. These are estimates from the recorded trials, "
+    "not guarantees about the next run. The dashboard's Recorded reliability card and Lab inspector show "
+    "both where they are available. Older results without pass@k show Not assessed for that metric. "
+    "The --baseline option pairs the same task and trial with and without the skill and shows changes in "
+    "quality and comparable measures like time or tokens. Measurements that are missing are unavailable, "
+    "not zero. None of these new summaries changes the pass/fail verdict."), "Feature tour")
+box(s, L, T, Inches(5.6), Inches(1.6), ["Pass@k: any pass", "Did at least one of k tries pass?"], size=24, bold=True)
+box(s, Inches(6.9), T, Inches(5.6), Inches(1.6), ["Pass^k: all pass", "Did all k tries pass?"], size=24, bold=True)
+code(s, L, Inches(3.5), Inches(11.7), ["waza run eval.yaml --trials 3 --baseline"], size=18)
+callout(s, L, Inches(4.7), Inches(11.7), Inches(1.0),
+        "Compare the same tries with and without the skill. Does it help?", size=20)
 
 # 13 Graders
 s = slide("Stop 5: Graders are the judges", (
@@ -357,8 +377,10 @@ s = slide("Stop 5: Graders are the judges", (
     "tokens. tool_calls, tool_constraint and action_sequence check which tools the AI used and in what order. "
     "skill_invocation checks which skills were called. trigger checks the skill wakes up for the right prompts. "
     "json_schema checks structured output. prompt uses another AI as a judge with a rubric (a scoring guide), "
-    "with built-ins like groundedness and helpfulness. 'waza grade' re-grades saved results without running "
-    "the AI again."), "Feature tour")
+    "with built-ins like groundedness and helpfulness. 'waza grade' re-grades saved results without rerunning "
+    "the agent, but an AI judge can still make model calls. An evidence judge can use "
+    "evidence_context.truncate_tool_results: true to shorten large tool results to fit the evidence bundle. "
+    "The saved bundle marks where a result was cut short. Leave it off if the judge needs the full result."), "Feature tour")
 groups = [("Words", "text"), ("Files", "file, diff"), ("Code checks", "code, program"),
           ("Behavior", "behavior"), ("Tools used", "tool_calls, tool_constraint, action_sequence"),
           ("Skills used", "skill_invocation, trigger"), ("Shape of answer", "json_schema"),
@@ -366,7 +388,8 @@ groups = [("Words", "text"), ("Files", "file, diff"), ("Code checks", "code, pro
 for i, (k, v) in enumerate(groups):
     r, c = divmod(i, 4)
     box(s, Inches(0.6 + c * 3.1), Inches(1.6 + r * 2.0), Inches(2.9), Inches(1.7), [k, v], size=22, bold=True)
-text(s, L, Inches(5.8), Inches(11.7), Inches(0.9), "13 kinds of judges. Re-grade old results anytime:  waza grade eval.yaml --results results.json", size=18)
+text(s, L, Inches(5.8), Inches(11.7), Inches(0.9),
+     "Re-grade saved results without rerunning the agent:  waza grade eval.yaml --results results.json", size=18)
 
 # 14 Mocks
 s = slide("Stop 6: Pretend helpers (mocks)", (
@@ -391,20 +414,29 @@ s = slide("Stop 7: Safety checks", (
     "--model, then the project defaults.model, then hosted Copilot's auto; an unconfigured custom provider stays "
     "model-unset. Fixture isolation means each task gets a "
     "fresh copy of the practice files. 'waza isolation preflight' checks what kind of sandbox your computer can "
-    "really promise. 'waza run --snapshot' plus 'waza replay' save and re-check a run offline."), "Feature tour")
+    "really promise. If your usual temp folder is not writable, choose a parent with --workspace-root "
+    "or WAZA_WORKSPACE_ROOT for run (including trigger suites), adversarial, or optimize run. "
+    "Custom roots are not supported by run with --engine harbor or --runner-compat. "
+    "'waza run eval.yaml --snapshot snapshots' saves snapshots for offline replay. Replay --bisect compares the "
+    "ordered tool names and arguments, not every part of the two snapshots. Preflight shows "
+    "Executor: unavailable if it cannot determine which engine would run the test."), "Feature tour")
 rows = [("waza preflight eval.yaml", "Check the test before running"),
         ("waza adversarial --skill my-skill", "Try trick questions"),
         ("waza isolation preflight", "What sandbox can I promise?"),
-        ("waza replay snapshot.json", "Re-check a saved run offline")]
+        ("waza replay snapshot.json", "Re-check a saved run offline"),
+        ("waza run eval.yaml --workspace-root scratch", "Choose where task folders go")]
 y = T
 for k, v in rows:
     code(s, L, y, Inches(6.5), [k], size=16)
     text(s, Inches(7.6), y + Inches(0.12), Inches(5.3), Inches(0.6), v, size=22)
-    y += Inches(1.0)
+    y += Inches(0.92)
 
 # 16 Results
 s = slide("Stop 8: See the results", (
-    "'waza serve' opens a dashboard in your web browser at localhost:3000 with charts of your results. "
+    "'waza serve' starts a dashboard at localhost:3000 and opens your browser. Reload to see new results "
+    "from the same folder without restarting the ordinary dashboard. If a rescan fails, Waza logs a "
+    "warning and keeps showing the last results it could read. Compare Runs matches tasks by ID so "
+    "two tasks with the same name can still be compared separately. "
     "--lab opens the experimental Lab view with real results, including a conversation viewer and a "
     "trajectory (step-by-step) view. 'waza results list' shows saved runs and 'waza results compare' compares two. "
     "'waza session list' and 'waza session view' show detailed session logs when you ran with --session-log. "
@@ -413,32 +445,38 @@ code(s, L, T, Inches(6.2), [
     "waza serve",
     "waza serve --lab",
     "waza results list",
-    "waza results compare <a> <b>",
+    "waza results compare <run-id-1> <run-id-2>",
     "waza session list",
 ], size=18)
 box(s, Inches(7.4), T, Inches(5.2), Inches(3.4), ["Dashboard", "Your report cards as charts in the browser", "http://localhost:3000"],
     fill=AMBER_BG, size=28, bold=True)
+callout(s, L, Inches(5.3), Inches(11.7), Inches(0.8),
+        "Reload the ordinary dashboard to see newly saved runs.", size=20)
 
 # 17 Comparing & CI
 s = slide("Stop 9: Compare and protect (CI)", (
     "CI stands for continuous integration: a robot that runs your tests every time someone changes code. "
-    "'waza gate' compares a test run's results with a saved baseline and fails if the score dropped too much, "
-    "like a goalie stopping bad changes. 'waza compare' puts several result files side by side. "
-    "'waza run --reporter junit:results.xml' writes a format most CI systems understand, and "
-    "--format github-comment writes a summary for a pull request comment. 'waza models' lists AI models you can pick."), "Feature tour")
+    "'waza gate' compares results with a saved baseline. A task that used to pass can slip even when the "
+    "overall score stays the same. --on-task-regression and --on-incomparable each take allow, warn, or fail. "
+    "Task regressions are reported by default without failing the gate; settings such as a different model "
+    "or trial count warn by default. --require-complete rejects operational errors, incomplete candidate "
+    "runs, or missing trial coverage separately from quality. 'waza compare' puts result files side by side. "
+    "'waza run --reporter junit:results.xml' saves a test suite for each finished eval and model outcome. "
+    "Upgrading changes JUnit testcase names once, so CI may start fresh test history. "
+    "'waza run eval.yaml --format github-comment' prints a pull request summary."), "Feature tour")
 code(s, L, T, Inches(11.7), [
-    "waza gate --baseline baseline.json --current results.json",
+    "waza gate --baseline baseline.json --current results.json --require-complete",
     "waza compare old.json new.json",
     "waza run eval.yaml --reporter junit:results.xml",
-    "waza models",
-], size=18)
+], size=16)
 callout(s, L, Inches(4.2), Inches(11.7), Inches(1.0),
-        "waza gate is a goalie: if the score drops too much, the change is stopped.", size=20)
+        "A task can stop passing even when the overall score stays the same.", size=20)
 
 # 18 Sharing
 s = slide("Stop 10a: Share and reuse", (
-    "A registry is a shared shelf of ready-made graders and test pieces. 'waza registry search' finds them and "
-    "'waza registry add' puts one in your eval. 'waza get' downloads remote grader references and pins them in "
+    "A registry is a shared shelf of ready-made graders and test pieces. In v0.43.0, 'waza registry search' "
+    "only shows built-in placeholder entries that are not published yet, so it is a preview of the idea. "
+    "'waza registry add' puts a reference in your eval. 'waza get' downloads remote grader references and pins them in "
     "waza.lock so everyone uses the same version. Harbor is an optional, container-based test runner for "
     "single-turn tasks. 'waza export harbor' packs an eval, 'waza run eval.yaml --engine harbor' automates a Harbor job "
     "and imports its results, and 'waza results import harbor' brings a saved Harbor job back into Waza. Harbor "
@@ -448,7 +486,7 @@ s = slide("Stop 10a: Share and reuse", (
     "Use this verifier on Linux too unless the host CLI is already static. Missing Harbor evidence is unsupported, "
     "not an invented pass. 'waza migrate' checks an old file against the supported schema and reports whether "
     "it needs a migration."), "Feature tour")
-rows = [("waza registry search <query>", "Find shared graders"),
+rows = [("waza registry search <query>", "Preview: placeholder entries"),
         ("waza registry add <ref>", "Add one to your test"),
         ("waza get", "Download and pin (waza.lock)"),
         ("waza export harbor eval.yaml --out <dataset> --verifier-binary waza-linux", "Pack; separate static Linux verifier"),
@@ -464,11 +502,12 @@ for k, v in rows:
 # 19 Trust judges
 s = slide("Stop 10b: Can we trust the judges?", (
     "Judges can make mistakes too. 'waza assure' tests the graders themselves with answer keys only the "
-    "evaluator can see, completely offline. Calibrating an AI judge ('waza assure calibrate') can cost money, so "
+    "evaluator can see, completely offline. You must pass those answer keys with --references, a JSON file "
+    "of reference labels. Calibrating an AI judge ('waza assure calibrate') can cost money, so "
     "it only runs when you add --accept-paid-calls. An important rule in Waza: if evidence is missing, the "
     "answer is 'unknown', never zero and never a pass. A mock pass is not a real-world pass."), "Feature tour")
 bullets(s, [
-    "waza assure eval.yaml  \u2192  tests the judges (offline)",
+    "waza assure eval.yaml --references refs.json  \u2192  tests the judges",
     "Paid AI calls only when you say so (--accept-paid-calls)",
     "Missing evidence = \u201cunknown\u201d, not zero, not pass",
     "Mock pass \u2260 real-world pass",
@@ -512,10 +551,15 @@ s = slide("Privacy and telemetry", (
     "an unrecognized or custom ID, or unknown when no ID is available; the role is actor, judge, responder, "
     "or other. Raw custom IDs, prompts, model outputs, source code, command values, paths and raw tool "
     "arguments or results are not sent. 'waza telemetry status' says whether collection is on and why. "
-    "'waza telemetry disable' persists the opt-out and deletes the install ID; 'waza telemetry enable' removes "
+    "Some known failures report a short error code rather than error text. Unsent events can be kept in "
+    "a small local queue for up to seven days and retried only by a run allowed to collect. "
+    "'waza telemetry disable' clears the queue and install ID and persists the opt-out; 'waza telemetry enable' removes "
     "only that persistent choice, so other opt-outs still win. --no-telemetry turns collection off for one "
     "command. Separately, 'waza run --otel-exporter' can send your own OpenTelemetry traces; prompts and tool "
-    "content remain hidden unless you explicitly add --otel-include-payloads."), "Feature tour")
+    "content remain hidden unless you explicitly add --otel-include-payloads. In v0.43.0, update existing "
+    "trace queries to use waza.prompt, waza.completion, waza.tool.arguments, waza.tool.result, and "
+    "gen_ai.usage.cache_read.input_tokens. Find turns by the waza.turn span name, not "
+    "gen_ai.operation.name=chat. See microsoft.github.io/waza/guides/otel/ for the migration table."), "Feature tour")
 code(s, L, T, Inches(11.7), [
     "waza telemetry status",
     "waza telemetry disable   # persistently opt out",
@@ -575,6 +619,24 @@ for i, r_ in enumerate(rules):
     text(s, Inches(1.9), Inches(1.6 + i * 1.0), Inches(10.5), Inches(0.7), r_, size=26, color=NAVY)
 
 # 26 Help
+s = slide("When a command fails", (
+    "Many failures now tell you where the problem is and give one short hint. A setup problem can be a "
+    "misspelled option or an invalid .waza.yaml. Fix an invalid config instead of expecting Waza to use "
+    "defaults. An outside service such as GitHub Copilot can also fail. Some failures may be Waza bugs. "
+    "A test that runs and fails its checks is different from a broken command. For scripts, "
+    "WAZA_ERROR_FORMAT=json asks for a JSON error on standard error with a code, fault, hint and exit code. "
+    "The exit codes have not changed for the new error format. Find the code and suggested action at "
+    "microsoft.github.io/waza/reference/errors/."), "Getting started")
+for i, (label, detail) in enumerate([
+    ("Your setup", "Check the command or settings"),
+    ("Outside service", "Check the service Waza names"),
+    ("Possible Waza bug", "Look up the hint or report it"),
+]):
+    box(s, Inches(0.8 + i * 4.0), Inches(1.8), Inches(3.7), Inches(2.1),
+        [label, detail], size=24, bold=True)
+callout(s, L, Inches(4.7), Inches(11.7), Inches(1.0),
+        "Read the hint first. A broken command is not a failing test.", size=20)
+
 s = slide("Where to get help", (
     "The documentation site is microsoft.github.io/waza. It has a concepts page, a quick start, guides and a full "
     "CLI reference, plus llms.txt and llms-full.txt for AI agents. In the repository, "
@@ -631,7 +693,7 @@ glossary("Glossary (A to G)", [
     ("Executor", "Engine that runs the AI: mock or copilot-sdk"),
     ("Fixture", "Practice file copied fresh for each task"),
     ("Frontmatter", "Short header at the top of SKILL.md"),
-    ("Gate", "CI check that fails if scores drop"),
+    ("Gate", "CI check for regressions or incomplete runs"),
 ], "Quick definitions for words used in this deck, A to G (Gate).")
 
 glossary("Glossary (G to Z)", [
