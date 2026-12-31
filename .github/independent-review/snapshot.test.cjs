@@ -554,18 +554,24 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
   assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'a:blip r:embed image ppt/slides/ppt/media/image1.png'],
     ['+', 1, 'ref', 'a:blip r:embed image ppt/media/image1.png']].map(record => JSON.stringify(record)));
-  // A reference inside a paragraph carries its offset in code points and alternative text is listed, so moving either is reported.
-  const anchored = (word, alt, role = 'hlinkClick') => pptx([[[['😀Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${each}`)
+  // A reference inside a paragraph carries its run's span in code points and alternative text is listed, so moving either is reported.
+  const anchored = (runs, alt, role = 'hlinkClick') => pptx([[[runs.map(([text, linked]) => `</a:t></a:r><a:r>${linked ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${text}`)
     .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
     ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
-  const moved = capture(commit({ '.docs/anchor.pptx': anchored('😀Before', 'Old alt') }, base), { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored('After', 'New alt') });
+  const moved = capture(commit({ '.docs/anchor.pptx': anchored([['😀Before', 1], ['After']], 'Old alt') }, base),
+    { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'New alt') });
   const ref = `r:id ${link[1]} external ${link[2]} at`, changes = diff => diff.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line));
-  assert.deepEqual(changes(moved), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 0`],
-    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 7`]].map(record => JSON.stringify(record)));
+  assert.deepEqual(changes(moved), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 0-7`],
+    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 7-12`]].map(record => JSON.stringify(record)));
   // The hyperlink's element and a literal tab versus a tab reference both change what a reader shows, so both are reported.
-  const hover = capture(commit({ '.docs/anchor.pptx': anchored('After', 'a\tb') }, base), { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored('After', 'a&#x9;b', 'hlinkMouseOver') });
-  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 7`],
-    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 7`]].map(record => JSON.stringify(record)));
+  const hover = capture(commit({ '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'a\tb') }, base),
+    { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'a&#x9;b', 'hlinkMouseOver') });
+  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 7-12`],
+    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 7-12`]].map(record => JSON.stringify(record)));
+  // Extending a hyperlink over the next text changes its span, so it is reported although the paragraph text is unchanged.
+  const extended = capture(commit({ '.docs/anchor.pptx': anchored([['A', 1], ['B']], 'x') }, base),
+    { 'build_deck.py': 'v9\n', '.docs/anchor.pptx': anchored([['AB', 1]], 'x') });
+  assert.deepEqual(changes(extended), [['-', 1, 'ref', `a:hlinkClick ${ref} 0-1`], ['+', 1, 'ref', `a:hlinkClick ${ref} 0-2`]].map(record => JSON.stringify(record)));
   // Package metadata is listed tag by tag, so an equal-length title change is not hidden behind unchanged part sizes.
   const titled = title => pptx(slides, { 'docProps/core.xml': `<cp:coreProperties><dc:title>${title}</dc:title></cp:coreProperties>` });
   const meta = capture(commit({ '.docs/meta.pptx': titled('Alpha') }, base), { 'build_deck.py': 'v7\n', '.docs/meta.pptx': titled('Omega') });

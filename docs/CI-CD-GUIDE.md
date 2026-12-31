@@ -378,7 +378,7 @@ inserted slide does not repeat every later one. Each slide opens with an
 empty `slide` line, so a line moved to another slide is reported on both. Each slide or notes
 relationship reference (`r:id`, `r:embed` and similar) is a `ref` line naming
 its element, attribute, resolved type and target, with its character offset
-when it sits inside a paragraph, and every attribute except `id` of `p:cSld`,
+(or its text run's start-end span) when it sits inside a paragraph, and every attribute except `id` of `p:cSld`,
 `p:cNvPr` and hyperlink elements (shape names, alternative text, tooltips) is
 an `attr` line, normalized as an XML parser would. These lines keep document
 order, so pointing a slide at another existing part or changing a link's

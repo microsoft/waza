@@ -300,11 +300,11 @@ function tokens(xml, name, pattern = /<[^<>]*>|[^<>]+/g) {
   return list.reduce((length, token) => length + token.length, 0) === xml.length ? list : reject(`${name} has a stray angle bracket`);
 }
 // One pass lists paragraphs, r: references and the attributes of slide names, shape properties and hyperlinks in document
-// order, and a reference inside a paragraph carries its offset, so none can move to other text unreported. Hidden shapes
-// and slides fail, so unhiding can never reveal text that no delta reported.
+// order. A reference inside a paragraph carries its code-point offset, or its run's start-end span once that run closes, so
+// none can move to or cover other text unreported. Hidden shapes and slides fail, so unhiding never reveals unreported text.
 function contentLines(parts, name, rels) {
   const xml = xmlPart(parts, name), lines = [];
-  let paragraph = null, run = null;
+  let paragraph = null, run = null, points = 0, span = null, held = [];
   if (/\s(?:hidden|show)\s*=/.test(xml)) reject(`${name} has a hidden shape or slide`);
   for (const token of tokens(xml, name)) {
     if (token[0] !== '<') { if (run !== null) run += decode(token); continue; }
@@ -313,17 +313,23 @@ function contentLines(parts, name, rels) {
     if (!close && (/\sr:/.test(token) || /^(?:p:cSld|p:cNvPr|a:hlink\w+)$/.test(tag))) for (const [key, value] of attributes(token, name)) {
       if (!key.startsWith('r:')) { if (key !== 'id') lines.push(['attr', `${tag} ${key}=${JSON.stringify(value)}`]); continue; }
       const { type, target } = (rels ??= relationships(parts, name)).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
-      lines.push(['ref', `${tag} ${key} ${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${[...paragraph].length}`}`]);
+      const ref = `${tag} ${key} ${type.split('/').at(-1)} ${target}`;
+      if (span !== null) held.push(ref);
+      else lines.push(['ref', paragraph === null ? ref : `${ref} at ${points}`]);
     }
     if (tag === 'a:p' && !single) {
-      if (!close === (paragraph !== null)) reject(`${name} has a nested or unmatched paragraph`);
+      if (!close === (paragraph !== null) || span !== null) reject(`${name} has a nested or unmatched paragraph`);
       if (close) lines.push(['text', paragraph]);
-      paragraph = close ? null : '';
+      [paragraph, points] = [close ? null : '', 0];
+    } else if (/^a:(?:r|fld)$/.test(tag) && !single && paragraph !== null) {
+      if (!close === (span !== null)) reject(`${name} has a nested or unmatched run`);
+      if (close) lines.push(...held.map(ref => ['ref', `${ref} at ${span}-${points}`]));
+      [span, held] = [close ? null : points, []];
     } else if (tag === 'a:t' && !single) {
       if (paragraph === null || !close === (run !== null)) reject(`${name} has text outside a paragraph run`);
-      if (close) paragraph += run;
+      if (close) [paragraph, points] = [paragraph + run, points + [...run].length];
       run = close ? null : '';
-    } else if (tag === 'a:br' && !close && paragraph !== null) paragraph += '\n';
+    } else if (tag === 'a:br' && !close && paragraph !== null) [paragraph, points] = [`${paragraph}\n`, points + 1];
   }
   return paragraph === null ? lines.filter(([kind, text]) => kind !== 'text' || text) : reject(`${name} has an unclosed paragraph`);
 }
@@ -375,7 +381,7 @@ function deckSummary(git, decks) {
     'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "slide" (empty text, ' +
     'opening each slide), "title", "body", "ref", "attr", "notes", "notes ref" or "notes attr"; a ref names its element, attribute, ' +
     'relationship type and target and, ' +
-    'inside a paragraph, ends with "at" and its character offset.'];
+    'inside a paragraph, ends with "at" and its code-point offset, or its text run\'s start-end span.'];
   for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
     const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?
       git('cat-file', 'blob', oid) : reject(`Binary change to ${JSON.stringify(path)} is not a regular deck file`));
