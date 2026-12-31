@@ -1219,6 +1219,18 @@ gh-aw v1.4.8, and keep the generated locks with their sources.
 
 ### Typist issue publication
 
+Before the agent starts, `.github/scripts/typist-evidence.cjs` inventories
+authored `.ts` and `.tsx` files under `web/src`, `web/e2e`, `site/src` and
+`site/e2e` (pruning `node_modules`, `dist`, generated and vendored files),
+records the web and site configurations and versions, and runs fixed searches
+for unguarded `any`, double assertions, repeated assertions to one type in a
+file, and exported type names declared in more than one file. It writes
+`/tmp/gh-aw/agent/typist-evidence.json` with counts, capped `path:line` hits
+and at most three candidates, production code first, or `{error}` when it
+fails. The agent reports an error as `report_incomplete`; otherwise it traces
+only the first candidate in source and emits `noop` if that candidate does not
+hold. The candidates are leads, not findings.
+
 Typist proposes at most one TypeScript finding and does not search GitHub
 history itself. After threat detection, the publisher checks both issue and
 pull request history (open and closed) for the finding's surface and
@@ -1303,6 +1315,8 @@ pseudo-versions separately without looking up a tag or release for them.
 If all supported direct modules are pseudo-version pins, the workflow reports
 that nothing was reviewed. Tagged candidates still require complete review
 history and exact-version upstream evidence.
+If a verified exact module tag has no GitHub release, Go Fan records a null
+release and cites the tag's commit instead.
 
 ### Living standup
 

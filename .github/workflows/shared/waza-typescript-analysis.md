@@ -6,8 +6,6 @@ tools:
     - cat web/tsconfig.app.json
     - cat site/package.json
     - cat site/tsconfig.json
-    - find web/src web/e2e site/src site/e2e -type f -name "*.ts"
-    - find web/src web/e2e site/src site/e2e -type f -name "*.tsx"
     - grep -R -n --include="*.ts" --include="*.tsx"
     - sed -n
 ---
