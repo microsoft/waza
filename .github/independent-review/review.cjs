@@ -24,9 +24,10 @@ function finalMessage(messages) {
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const reviewContract = result => plainObject(result) && (['pass', 'incomplete'].includes(result.verdict) ?
   result.findings === undefined : result.verdict === 'findings' && validFindings(result.findings));
-const confirmContract = count => result => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
+// The compact round trip rejects duplicate keys, which JSON.parse would resolve silently to the last value.
+const confirmContract = count => (result, text) => plainObject(result) && Object.keys(result).join() === 'dispositions' &&
   Array.isArray(result.dispositions) && result.dispositions.length === count &&
-  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item));
+  result.dispositions.every(item => ['confirmed', 'refuted'].includes(item)) && JSON.stringify(result) === text.replace(/\s/g, '');
 const parsed = text => { try { return { result: JSON.parse(text) }; } catch { return undefined; } };
 // Names why a reply is not JSON with a fixed label, never any of its text.
 function replyShape(text) {
@@ -61,10 +62,10 @@ function outcome(run, requested, authorFamilies, kind, contract, exact = false) 
     events.some(event => event.type === 'assistant.usage' && event.data?.model != null && event.data.model !== model) ||
     (exact && model !== requested) || (requested === 'hydrafusion' && authorFamilies.has(family))) return { requested, outcome: 'unconfirmed' };
   const text = typeof message.content === 'string' ? message.content : '';
-  const json = parsed(kind === 'confirm' ? unfenced(text) : text);
+  const body = kind === 'confirm' ? unfenced(text) : text, json = parsed(body);
   if (!json) return invalid(kind, requested, model, `not JSON (${replyShape(text)})`);
   const { result } = json;
-  if (!contract(result)) return invalid(kind, requested, model, 'not the contracted object');
+  if (!contract(result, body)) return invalid(kind, requested, model, 'not the contracted object');
   return { attempt: { requested, model, family, responseId }, result };
 }
 const findingsHeader = 'waza-findings-v1';
