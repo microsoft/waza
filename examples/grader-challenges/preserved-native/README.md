@@ -48,7 +48,8 @@ Only `assurance.ParsePreservedReport` admits this standalone report `1.2` with
 operation `preserved_native_mechanical_assurance`. Frozen offline `1.0` and
 calibrated `1.1` readers reject it. The explicit CLI equivalent is
 `waza assure preserved eval.yaml --references labels.json`, with `--review` and
-`--accept-review-source` for review; the dashboard does not import 1.2 reports.
+`--accept-review-source` for review. The dashboard imports 1.2 reports only after
+its explicit **preserved-native report 1.2** selection, and never opens evidence paths.
 
 The adapter validates original raw JSON, required field presence, native
 origin/manifest joins, whole artifact locators and selected content hashes.

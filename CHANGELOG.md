@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The dashboard **Assurance** view can explicitly inspect preserved-native
+  report 1.2, listing requirements that did not pass with in-report links to
+  their cases; evidence paths are never opened (#661).
+
 ### Fixed
 
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
@@ -269,6 +275,9 @@ labels, which link issues to error groups (#1256, #1543).
 ### Fixed
 
 - `tool_constraint` regrading compares `equals` and `range` numbers exactly against verified saved tool arguments (#1241).
+- Engine shutdown now cancels diagnostic Copilot startup and authentication
+  without canceling the caller's context or abandoning a shared client's
+  startup (#1402).
 - The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800, #1814).
 - Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803, #1808).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798, #1801).
