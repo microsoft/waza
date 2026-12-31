@@ -543,6 +543,12 @@ test('generated decks under .docs are reviewed through their slide text delta in
   }
   const layout = commit({ '.docs/deck.pptx': pptx(slides, { ...kept, 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }) }, base);
   assert.throws(() => capture(layout, { 'build_deck.py': 'v3\n', '.docs/deck.pptx': before }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/);
+  // A root-relative target resolves from the package root, so switching to it is a reported reference change.
+  const pictured = ref => pptx([[['Pic'], '', `<a:blip r:embed="${ref}"/>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
+    ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], ['rId2', 'image', 'ppt/media/image1.png'], ['rId3', 'image', '/ppt/media/image1.png']) });
+  const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
+  assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'image ppt/slides/ppt/media/image1.png'],
+    ['+', 1, 'ref', 'image ppt/media/image1.png']].map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {

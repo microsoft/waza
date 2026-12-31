@@ -276,7 +276,7 @@ function relationships(parts, owner) {
   for (const tag of relationTags(xmlPart(parts, name), name)) {
     const values = attributes(tag, name), target = values.get('Target') ?? '';
     map.set(values.get('Id'), { type: values.get('Type') ?? '',
-      target: values.get('TargetMode') === 'External' ? `external ${target}` : posix.join(posix.dirname(owner), target) });
+      target: values.get('TargetMode') === 'External' ? `external ${target}` : posix.resolve('/', posix.dirname(owner), target).slice(1) });
   }
   return map;
 }
