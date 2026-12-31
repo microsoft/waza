@@ -473,8 +473,9 @@ callout(s, L, Inches(4.2), Inches(11.7), Inches(1.0),
 
 # 18 Sharing
 s = slide("Stop 10a: Share and reuse", (
-    "A registry is a shared shelf of ready-made graders and test pieces. 'waza registry search' finds them and "
-    "'waza registry add' puts one in your eval. 'waza get' downloads remote grader references and pins them in "
+    "A registry is a shared shelf of ready-made graders and test pieces. In v0.43.0, 'waza registry search' "
+    "only shows built-in placeholder entries that are not published yet, so it is a preview of the idea. "
+    "'waza registry add' puts a reference in your eval. 'waza get' downloads remote grader references and pins them in "
     "waza.lock so everyone uses the same version. Harbor is an optional, container-based test runner for "
     "single-turn tasks. 'waza export harbor' packs an eval, 'waza run eval.yaml --engine harbor' automates a Harbor job "
     "and imports its results, and 'waza results import harbor' brings a saved Harbor job back into Waza. Harbor "
@@ -484,7 +485,7 @@ s = slide("Stop 10a: Share and reuse", (
     "Use this verifier on Linux too unless the host CLI is already static. Missing Harbor evidence is unsupported, "
     "not an invented pass. 'waza migrate' checks an old file against the supported schema and reports whether "
     "it needs a migration."), "Feature tour")
-rows = [("waza registry search <query>", "Find shared graders"),
+rows = [("waza registry search <query>", "Preview: placeholder entries"),
         ("waza registry add <ref>", "Add one to your test"),
         ("waza get", "Download and pin (waza.lock)"),
         ("waza export harbor eval.yaml --out <dataset> --verifier-binary waza-linux", "Pack; separate static Linux verifier"),
@@ -500,11 +501,12 @@ for k, v in rows:
 # 19 Trust judges
 s = slide("Stop 10b: Can we trust the judges?", (
     "Judges can make mistakes too. 'waza assure' tests the graders themselves with answer keys only the "
-    "evaluator can see, completely offline. Calibrating an AI judge ('waza assure calibrate') can cost money, so "
+    "evaluator can see, completely offline. You must pass those answer keys with --references, a JSON file "
+    "of reference labels. Calibrating an AI judge ('waza assure calibrate') can cost money, so "
     "it only runs when you add --accept-paid-calls. An important rule in Waza: if evidence is missing, the "
     "answer is 'unknown', never zero and never a pass. A mock pass is not a real-world pass."), "Feature tour")
 bullets(s, [
-    "waza assure eval.yaml  \u2192  tests the judges (offline)",
+    "waza assure eval.yaml --references refs.json  \u2192  tests the judges",
     "Paid AI calls only when you say so (--accept-paid-calls)",
     "Missing evidence = \u201cunknown\u201d, not zero, not pass",
     "Mock pass \u2260 real-world pass",
