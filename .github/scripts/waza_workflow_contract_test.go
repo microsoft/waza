@@ -365,9 +365,9 @@ func TestTypistBudgetMatchesMaxTurns(t *testing.T) {
 	turns := strconv.Itoa(frontmatter.MaxTurns)
 	require.Contains(t, prompt, "`max-turns: "+turns+"` caps this run at "+turns+" model invocations")
 	for _, rule := range []string{
-		"`python3`, `node`, `jq`, and `npm` are denied: never try or retry them",
+		"`python3`, `node`, `jq`, `npm`, `awk`, `find`, and `mkdir`, and redirects to files or `/dev/null`, are denied: never try or retry them",
 		"Batch independent reads into one invocation",
-		"at most three candidates and trace at most one in depth",
+		"Do not inventory files or search the whole repository; the evidence step already did. Trace only the top candidate.",
 		"Do not search issue or PR history yourself",
 		"emit exactly one terminal output",
 	} {
@@ -379,6 +379,50 @@ func TestTypistBudgetMatchesMaxTurns(t *testing.T) {
 	for _, denied := range []string{"python3", "node", "jq", "npm"} {
 		require.NotContains(t, compiled, "--allow-tool shell("+denied)
 	}
+}
+
+func TestTypistDeterministicEvidence(t *testing.T) {
+	t.Parallel()
+
+	source, err := os.ReadFile(filepath.Join("..", "workflows", "typist.md"))
+	require.NoError(t, err)
+	parts := strings.SplitN(strings.ReplaceAll(string(source), "\r\n", "\n"), "---\n", 3)
+	require.Len(t, parts, 3)
+	prompt := strings.Join(strings.Fields(parts[2]), " ")
+	require.Contains(t, prompt, "1. Read the prepared `/tmp/gh-aw/agent/typist-evidence.json` first. If it has an `error`, call `report_incomplete` with that error and stop.")
+	require.Contains(t, prompt, "The candidate is a lead, not a finding.")
+	require.Contains(t, prompt, "do not move on to another candidate")
+	require.NotRegexp(t, `(?i)\binventory authored\b|consider at most three candidates`, prompt)
+
+	lock, err := os.ReadFile(filepath.Join("..", "workflows", "typist.lock.yml"))
+	require.NoError(t, err)
+	compiled := strings.ReplaceAll(string(lock), "\r\n", "\n")
+	require.NotContains(t, compiled, "--allow-tool shell(find")
+	require.Contains(t, compiled, "--allow-tool shell(cat /tmp/gh-aw/agent/typist-evidence.json)")
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	require.NoError(t, yaml.Unmarshal(lock, &workflow))
+	evidence, agent := -1, -1
+	for index, step := range workflow.Jobs["agent"].Steps {
+		if strings.TrimSpace(step.Run) == "node .github/scripts/typist-evidence.cjs" {
+			evidence = index
+		}
+		if step.Name == "Execute GitHub Copilot CLI" {
+			agent = index
+		}
+	}
+	require.GreaterOrEqual(t, evidence, 0, "evidence step missing from the agent job")
+	require.Less(t, evidence, agent, "evidence step must run before the agent")
+
+	cmd := exec.CommandContext(t.Context(), "node", "--test", "typist-evidence.test.cjs")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
 }
 
 func TestTypistTrustedPublication(t *testing.T) {

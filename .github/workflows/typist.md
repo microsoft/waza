@@ -20,9 +20,16 @@ imports:
   - shared/waza-typescript-analysis.md
 
 tools:
+  bash:
+    - cat /tmp/gh-aw/agent/typist-evidence.json
   cli-proxy: false
   edit: false
   github: false
+
+steps:
+  - name: Collect Typist TypeScript evidence
+    timeout-minutes: 3
+    run: node .github/scripts/typist-evidence.cjs
 
 description: "Weekly read-only type-contract review of Waza's authored TypeScript"
 emoji: ✍️
@@ -141,11 +148,13 @@ unavailable, report that and do not attempt a workaround.
 `max-turns: 18` caps this run at 18 model invocations, including the
 terminal output. The cap is not extended.
 
-- Use `view` and the declared shell commands, such as `cat`, `find`, `grep`,
-  and `sed -n`. Undeclared commands such as `python3`, `node`, `jq`, and `npm`
-  are denied: never try or retry them.
+- Use `view` and the declared shell commands, such as `cat`, `grep`, and
+  `sed -n`. Undeclared commands such as `python3`, `node`, `jq`, `npm`, `awk`,
+  `find`, and `mkdir`, and redirects to files or `/dev/null`, are denied:
+  never try or retry them.
 - Batch independent reads into one invocation.
-- Consider at most three candidates and trace at most one in depth.
+- Do not inventory files or search the whole repository; the evidence step
+  already did. Trace only the top candidate.
 - Do not search issue or PR history yourself. The publisher checks it after
   you submit your finding.
 - By the 12th invocation, stop exploring and emit exactly one terminal output:
@@ -153,18 +162,24 @@ terminal output. The cap is not extended.
 
 ## Analysis
 
-1. Inventory authored `.ts` and `.tsx` files in the scoped trees and read their
-   nearest TypeScript/React/Astro/Playwright configuration.
-2. Search for duplicate or drifting wire shapes, unguarded `any`, repeated
-   assertions at a boundary, missing discriminants, and values represented
-   inconsistently across producer, consumer, and fixtures.
-3. For each candidate, trace the type to a concrete source of truth: Go DTO or
-   schema, JSON fixture, generated static data, API adapter, or explicit local
-   contract. Check all material occurrences and the nearest tests.
-4. Reject candidates where `unknown` is safely narrowed, a cast belongs to a
-   controlled fixture, the types are intentionally different views, or the
-   concern is configuration-only and already enforced.
-5. Rank only by concrete contract risk, fix scope, and existing test evidence.
+1. Read the prepared `/tmp/gh-aw/agent/typist-evidence.json` first. If it
+   has an `error`, call `report_incomplete` with that error and stop. If
+   `candidates` is empty, emit `noop` citing the evidence `counts`. Otherwise
+   take the first candidate. Its `files`, `configs`, `counts`, and `hits`
+   summarize the scoped trees; read a listed configuration only when the
+   finding depends on it.
+2. The candidate is a lead, not a finding. Open its `locations` and trace the
+   type to a concrete source of truth: Go DTO or schema, JSON fixture,
+   generated static data, API adapter, or explicit local contract. Use
+   targeted `grep` for that type's producers, consumers, and nearest tests
+   only.
+3. Reject the candidate where `unknown` is safely narrowed, a cast belongs to
+   a controlled fixture, the types are intentionally different views, or the
+   concern is configuration-only and already enforced. A rejected candidate
+   ends the run with `noop` naming it and the reason; do not move on to
+   another candidate.
+4. Publish only a finding backed by traced source and the nearest test
+   evidence.
 
 Do not run `tsc`, ESLint, Playwright, npm, a build, or any repository test.
 Read-only source analysis is the only validation performed here.
