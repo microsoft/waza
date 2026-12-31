@@ -16,9 +16,9 @@ are built from the same content as the website; see the
 → [CI regression gates](site/src/content/docs/guides/ci-cd.mdx).
 Mock success checks the harness, not agent quality or live service safety.
 
-**Version boundary (December 19, 2026):** the latest published standalone CLI is
-`v0.42.9` ([release](https://github.com/microsoft/waza/releases/tag/v0.42.9),
-tag `v0.42.9`). Scenario authoring, preflight, selected-file evidence,
+**Version boundary (December 30, 2026):** the latest published standalone CLI is
+`v0.43.0` ([release](https://github.com/microsoft/waza/releases/tag/v0.43.0)).
+Scenario authoring, preflight, selected-file evidence,
 assurance profiles, controlled release policies, recorded reliability, and the
 opt-in dashboard Lab were introduced in `v0.39.0` and remain included.
 Install the published binary or run `waza update`; a source build is optional.
@@ -147,26 +147,31 @@ Or browse the [GitHub Releases](https://github.com/microsoft/waza/releases) page
 
 ### Install from Source
 
-Prerequisites depend on the revision: current source/HEAD requires Go 1.27.5+, while the `v0.42.9` tag checked out below declares Go 1.27.4 and requires Go 1.27.4+. Both revisions require Git LFS, Make, Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+. This shared development baseline also supports the docs site; the dashboard alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine compatibility does not replace running the relevant checks. The source build generates the dashboard assets before embedding them in the binary.
+The `v0.43.0` tag and current source both require Go 1.27.5+, Git LFS, Make,
+Node.js 22.23.4+ on the 22.x line or Node.js 24+ (recommended), and npm 9.6.5+.
+This shared development baseline also supports the docs site; the dashboard
+alone supports Node.js 20.19+ on 20.x or 22.13+ on 22.x, or 24+. Engine
+compatibility does not replace running the relevant checks. The source build
+generates the dashboard assets before embedding them in the binary.
 
 Note: due to the use of LFS artifacts you cannot install waza using `go install`. To install waza outside of a normal release, clone the repository:
 
 ```bash
-git clone --branch v0.42.9 https://github.com/microsoft/waza.git
+git clone --branch v0.43.0 https://github.com/microsoft/waza.git
 cd waza
 
 # ensure git LFS-based artifacts are available (for embedded copilot binaries)
 git lfs install
 git lfs pull
 
-make build VERSION=0.42.9
+make build VERSION=0.43.0
 ./waza <waza command line>
 ```
 
-The `v0.42.9` tag carries `0.42.9` in `version.txt` and `extension.yaml`,
-unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
+The `v0.43.0` tag carries `0.43.0` in `version.txt` and `extension.yaml`,
+unlike the historical v0.40.1 tags. The historical `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.42.9` explicitly
+`make build` defaults to `VERSION=0.0.0-dev`, so pass `VERSION=0.43.0` explicitly
 when building this tag. Official release builds inject the version from the
 tag with linker flags. A locally stamped binary is not a verified release asset,
 and does not prove extension registry synchronization.
@@ -2566,6 +2571,8 @@ returned first. A blocked callback still retires the client at the same deadline
 a completed session is not marked abandoned.
 
 Waiting for a retired client's replacement honors each request's cancellation; retiring an old generation does not wait for replacement startup. Parent cancellation remains a failure even after a skill invocation ends the turn early, or when session/global cleanup finishes without an SDK error. This bounds caller waiting, not child-process lifetime: retired shared clients remain tracked until command-level shutdown so active sibling sessions are not force-stopped. Repeated unresponsive trials can therefore retain multiple client processes until finalization; there is no per-run process-count bound.
+
+If a newly created ephemeral session on a shared client outlives bounded send or disconnect, cleanup keeps the workspace until the SDK call returns and uses the original client for session deletion. If the send then finishes successfully, its final usage metrics are collected before deletion. Shutdown can time out while that work is pending; final shared-client shutdown reports any later teardown failure. Once the client begins stopping, cleanup skips disconnect and deletion rather than reconnecting the stopped client, and reports that the session was not deleted.
 
 Shutdown-usage fallback is excluded for session IDs with an in-progress disconnect. If a disconnect exceeds the cancellation grace and is abandoned, that engine retains the exclusion for its lifetime, even if the background disconnect later completes. This avoids fallback resuming or shutting down a session whose disconnect has not been joined. Already recorded RPC metrics and observed event usage remain available, but missing final usage is not invented. Skipped fallback emits a warning, or a `shutdown_usage/usage_missing_or_partial` diagnostic when lifecycle diagnostics are enabled. Fallback after joined disconnects and usage captured before ephemeral-session teardown keep their existing behavior.
 

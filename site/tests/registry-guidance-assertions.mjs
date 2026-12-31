@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 // SemVer 2.0.0 precedence; numeric collation would rank 1.0.0-rc.1 above 1.0.0.
-function compareVersions(left, right) {
+export function compareVersions(left, right) {
   const parse = (version) => {
     const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version);
     assert.ok(match, `invalid registry version ${version}`);

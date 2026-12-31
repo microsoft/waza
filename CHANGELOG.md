@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The site and README direct users to the published v0.43.0 standalone release and keep v0.42.9 downloads in the release history (#1827).
 - The PR size job now flags undeclared issue-closing keywords in PR bodies and commit messages (#1825).
 - Runner budget reports no longer attribute an earlier request timeout to a later wall-time limit when cancellation delivery is delayed (#1823).
 
@@ -279,6 +280,9 @@ labels, which link issues to error groups (#1256, #1543).
 - Engine shutdown now cancels diagnostic Copilot startup and authentication
   without canceling the caller's context or abandoning a shared client's
   startup (#1402).
+- Engine shutdown keeps ephemeral shared-client workspaces until abandoned SDK
+  calls return, collects usage from late successful sends, never reconnects a
+  stopped client for cleanup, and reports failed deferred cleanup (#1402).
 - The release planner can restore readiness on the next sweep when some members complete just as others leave the scope (#1800, #1814).
 - Go Fan skips Go pseudo-version pins instead of looking up nonexistent release tags (#1803, #1808).
 - The release planner can verify withheld issues placed and approved by maintainers without trusting agent claims (#1798, #1801).

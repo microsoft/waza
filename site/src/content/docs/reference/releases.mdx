@@ -81,7 +81,41 @@ is listed separately below.
 takes a closer look at `waza serve --lab`: finding failures, inspecting task
 evidence, comparing saved runs, and sharing reports.
 
-## Current published standalone release: v0.42.9
+## Current published standalone release: v0.43.0
+
+**Released:** December 30, 2026.
+
+The [standalone release](https://github.com/microsoft/waza/releases/tag/v0.43.0)
+was published from tag `v0.43.0` at `3f8091a4ce7ccffb81134ee085225c8b7b4cfb13`.
+The six platform binaries are listed below with
+[checksums.txt](https://github.com/microsoft/waza/releases/download/v0.43.0/checksums.txt).
+The release also provides per-file checksum and source-commit sidecars,
+assurance files and the qualification evidence archive.
+
+Install a published binary or run `waza update`; a source build is optional.
+See the [release article](../../releases/v0-43-0/) for the repeated-trial
+comparisons, CLI diagnostics and OpenTelemetry migration, and the
+[changelog](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0430---2026-12-30)
+for the full list of changes.
+
+[Release run 52857882563](https://github.com/microsoft/waza/actions/runs/52857882563)
+records successful native package smoke for all six standalone CLI platforms
+and for the separate azd extension on Linux AMD64, macOS ARM64 and Windows
+AMD64. Checksums establish artifact identity; smoke does not establish
+authenticated evaluation or coverage of other extension platforms.
+
+### v0.43.0 Download Binaries
+
+| Platform | Architecture | Download |
+|----------|-------------|----------|
+| macOS | Apple Silicon (ARM64) | [waza-darwin-arm64](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-darwin-arm64) |
+| macOS | Intel (AMD64) | [waza-darwin-amd64](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-darwin-amd64) |
+| Linux | x64 (AMD64) | [waza-linux-amd64](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-linux-amd64) |
+| Linux | ARM64 | [waza-linux-arm64](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-linux-arm64) |
+| Windows | x64 (AMD64) | [waza-windows-amd64.exe](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-windows-amd64.exe) |
+| Windows | ARM64 | [waza-windows-arm64.exe](https://github.com/microsoft/waza/releases/download/v0.43.0/waza-windows-arm64.exe) |
+
+## v0.42.9 publication record (historical)
 
 **Released:** December 19, 2026.
 
@@ -90,9 +124,7 @@ published from tag `v0.42.9`, which resolves to
 `1240a175e7caeefc20451eef396fbafc8f8172b6`. Its 22 assets are six platform
 binaries, per-file `.sha256` and `.source-sha.txt` sidecars,
 [checksums.txt](https://github.com/microsoft/waza/releases/download/v0.42.9/checksums.txt),
-assurance JSON/MDX and the release-qualification evidence archive. The
-installers select published standalone releases, not unreleased `main`. Run
-`waza update` to upgrade an existing standalone installation.
+assurance JSON/MDX and the release-qualification evidence archive.
 See the [full comparison](https://github.com/microsoft/waza/compare/v0.42.8...v0.42.9)
 and the [v0.42.9 changelog entry](https://github.com/microsoft/waza/blob/main/CHANGELOG.md#0429---2026-12-19).
 [Release run 50564258273](https://github.com/microsoft/waza/actions/runs/50564258273)
@@ -104,7 +136,7 @@ platforms that were not smoked. Checksums establish artifact identity, not
 execution. The published v0.42.9 binaries have no recorded authenticated
 evaluation.
 
-### v0.42.9 Download Binaries
+### v0.42.9 Download Binaries (Historical)
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -149,8 +181,7 @@ v0.42.5 entry via [release-sync PR #1280](https://github.com/microsoft/waza/pull
 
 ### v0.42.5 Download Binaries (Historical)
 
-These v0.42.5 binaries remain available for historical reference. Current
-v0.42.9 assets are linked from the published release above.
+These v0.42.5 binaries remain available for historical reference.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -177,8 +208,7 @@ results for v0.42.4.
 
 ### v0.42.4 Download Binaries (Historical)
 
-These v0.42.4 binaries remain available for historical reference. Current
-v0.42.9 assets are linked from the published release above.
+These v0.42.4 binaries remain available for historical reference.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -222,8 +252,7 @@ The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.3` has digest
 
 ### v0.42.3 Download Binaries (Historical)
 
-These v0.42.3 binaries remain available for historical reference. Current
-v0.42.9 assets are linked from the published release above.
+These v0.42.3 binaries remain available for historical reference.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -268,8 +297,7 @@ The runner image `ghcr.io/microsoft/waza-runner-reference:v0.42.2` has digest
 
 ### v0.42.2 Download Binaries (Historical)
 
-These v0.42.2 binaries remain available for historical reference. Current
-v0.42.9 assets are linked from the published release above.
+These v0.42.2 binaries remain available for historical reference.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -339,8 +367,7 @@ publication alone is not public-digest acceptance.
 
 ### v0.42.1 Download Binaries (Historical)
 
-These v0.42.1 binaries remain available for historical reference. Current
-v0.42.9 assets are linked from the published release above.
+These v0.42.1 binaries remain available for historical reference.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -485,26 +512,27 @@ Their opt-in, platform, and evidence boundaries still apply.
 | `assure` authored-case profiles | v0.39.0, explicitly selected | Bounded native file/output and offline cases; strict preserved-file publication has platform limits; private preserved-native APIs are not default reader authority |
 | `assure calibrate` | v0.39.0, separate opt-in | Reviewed inputs and explicit paid-call acknowledgment required; no default paid calibration |
 | Controlled strict collection/release policy | v0.39.0, explicit policy | Offline mock by default; explicit fixed-model, single-turn Copilot SDK native-text profile may incur provider usage; no skills, deny-all client tools (not server isolation), no assurance/runtime-version/currency claim; native durable creation Linux/macOS only |
-| azd extension commands | Registry through v0.42.9; v0.42.9 artifact published separately | Registry/version metadata synchronized; check the installed extension version |
+| azd extension commands | Registry through v0.43.0; v0.43.0 artifact published separately | Registry/version metadata synchronized; check the installed extension version |
 
-Prerequisites depend on the revision: current source/HEAD requires **Go 1.27.5+**, while the `v0.42.9` tag checked out below declares **Go 1.27.4** and therefore requires **Go 1.27.4+**. Both revisions require **Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**:
+The `v0.43.0` tag and current source both require **Go 1.27.5+**,
+**Git LFS, Make, Node.js 22.23.4+ (22.x) or 24+ (recommended), and npm 9.6.5+**:
 
 ```bash
-git clone --branch v0.42.9 https://github.com/microsoft/waza.git
+git clone --branch v0.43.0 https://github.com/microsoft/waza.git
 cd waza
 git lfs install
 git lfs pull
-make build VERSION=0.42.9
+make build VERSION=0.43.0
 ./waza --version
 ```
 
 `make build` generates dashboard assets before embedding. Bare `go install`
 does not fetch LFS artifacts or build the dashboard.
 See [Quick Start](../../quick-start/) for offline validation before credentials.
-The `v0.42.9` tag carries `0.42.9` in `version.txt` and `extension.yaml`,
-unlike the historical v0.40.1 tags. The previous verified `v0.41.0` tag resolves
+The `v0.43.0` tag carries `0.43.0` in `version.txt` and `extension.yaml`,
+unlike the historical v0.40.1 tags. The historical `v0.41.0` tag resolves
 to `d537bf00d4d442a1935ceba2fbc664b9ccb497b2`.
-The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.42.9`
+The Makefile defaults to `VERSION=0.0.0-dev`; pass `VERSION=0.43.0`
 for this source build. Official release binaries use the tag version injected
 with linker flags. This local version label does not verify asset publication
 or extension/registry availability.
@@ -596,7 +624,6 @@ out of scope.
 ## v0.42.0 Download Binaries (Historical)
 
 These verified v0.42.0 binaries remain available for historical reference.
-Current v0.42.9 assets are linked from the published release above.
 
 | Platform | Architecture | Download |
 |----------|-------------|----------|
@@ -638,7 +665,7 @@ On Windows, use this command only from Git Bash, MSYS2, or Cygwin. If PowerShell
 irm https://raw.githubusercontent.com/microsoft/waza/main/install.ps1 | iex
 ```
 
-The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.42.9), rename it to `waza.exe`, and place it in a directory on your `PATH`.
+The installers choose the latest standalone `waza` CLI release, download the matching binary, verify the checksum, and install it. You can also download the Windows binary from the [standalone waza release](https://github.com/microsoft/waza/releases/tag/v0.43.0), rename it to `waza.exe`, and place it in a directory on your `PATH`.
 
 </TabItem>
 </Tabs>
