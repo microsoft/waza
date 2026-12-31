@@ -111,6 +111,19 @@ test('caps candidates at three in a deterministic production-first order', t => 
   assert.deepEqual(collectEvidence(root), first);
 });
 
+test('classifies source-tree test files as test scope so production leads rank first', t => {
+  const root = fixture(t, {
+    'web/src/fixture.test.ts': 'const a = b as unknown as Window;\n',
+    'site/src/page.spec.tsx': 'const c = d as unknown as Window;\n',
+    'web/src/prod.ts': 'const a: any = 1;\n',
+  });
+  assert.deepEqual(collectEvidence(root).candidates.map(({ kind, key, scope }) => [kind, key, scope]), [
+    ['any', 'web/src/prod.ts', 'production'],
+    ['double-assertion', 'site/src/page.spec.tsx', 'test'],
+    ['double-assertion', 'web/src/fixture.test.ts', 'test'],
+  ]);
+});
+
 test('writes an error snapshot instead of evidence when collection fails', t => {
   const root = fixture(t, {});
   const output = path.join(root, 'out', 'typist-evidence.json');

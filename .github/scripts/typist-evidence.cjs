@@ -53,7 +53,7 @@ function projectConfigs(root, project) {
   return { files: [`${project}/package.json`, ...files], versions };
 }
 
-const scopeOf = file => (/\/e2e\/|\.(test|spec)\.tsx?$/.test(file) ? 'test' : 'production');
+const scopeOf = location => (/\/e2e\/|\.(test|spec)\.tsx?$/.test(location.replace(/:\d+$/, '')) ? 'test' : 'production');
 
 function compareLocations(a, b) {
   const [, fileA, lineA] = a.match(/^(.*):(\d+)$/);
