@@ -809,7 +809,7 @@ jobs:
     needs: [lint-platform]
     if: ${{ !cancelled() && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.action != 'labeled' || github.event.label.name == 'ci:full-suite') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -853,6 +853,27 @@ jobs:
       - name: Test Go workflow trigger selection
         id: workflow_controls
         run: go test -count=1 -v ./.github/scripts ./.github/scripts/publish-runner-reference-guard ./.github/scripts/verify-runner-reference-guard ./.github/scripts/release-assets-helper ./.github/scripts/complexity
+
+      # The committed deck must equal its generator's output. The hash is taken before the build, and the
+      # generator runs sealed in a container, so it cannot change the blob it is compared with.
+      - name: Verify the deck matches its generator
+        id: deck
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          committed="$(git cat-file blob HEAD:.docs/waza-explained-simply.pptx | sha256sum | cut -d' ' -f1)"
+          bash .docs/build-deck.sh "$RUNNER_TEMP/deck-1.pptx"
+          bash .docs/build-deck.sh "$RUNNER_TEMP/deck-2.pptx"
+          first="$(sha256sum < "$RUNNER_TEMP/deck-1.pptx" | cut -d' ' -f1)"
+          second="$(sha256sum < "$RUNNER_TEMP/deck-2.pptx" | cut -d' ' -f1)"
+          if [ "$first" != "$second" ]; then
+            echo "::error::Nondeterministic deck: two builds of .docs/build_deck.py differ ($first, $second)."
+            exit 1
+          fi
+          if [ "$first" != "$committed" ]; then
+            echo "::error::Stale deck: .docs/waza-explained-simply.pptx ($committed) is not .docs/build_deck.py's output ($first). Run bash .docs/build-deck.sh and commit the result."
+            exit 1
+          fi
 
       - name: Require both platform lint jobs
         id: lint

@@ -14,7 +14,7 @@ const contracts = {
     needs: ['lint', 'build-and-test', 'build-and-test-windows', 'windows-test-shards', 'windows-gate',
       'native-test-shards', 'linux-remaining-shards', 'linux-coverage-merge', 'linux-gate'],
     units: {
-      lint: ['checkout', 'lint_controls', 'workflow_controls', 'lint'],
+      lint: ['checkout', 'lint_controls', 'workflow_controls', 'deck', 'lint'],
       linux: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'inventory', 'shard_controls', 'web_build', 'format', 'vet', 'no_launch', 'binary', 'integration'],
       windows: ['checkout', 'verify_modules', 'download', 'node', 'guard', 'web_build', 'vet', 'shell_controls', 'no_launch', 'binary', 'integration'],
       ...shardUnits('windows', 4, ['checkout', 'download', 'guard', 'web_build', 'windows_tests', 'no_launch', 'coverage', 'observation']),

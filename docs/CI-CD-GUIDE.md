@@ -352,62 +352,27 @@ oversize` error. That route is to split the PR into a
 [stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
 lane stays limited to CODEOWNERS paths. The published check for that attempt
 still reads "No eligible verdict"; the run link shows the oversize error. The
-reviewer rejects LFS pointer changes. Apart from generated decks (below), a
-binary file may change only at a
+reviewer rejects LFS pointer changes. A binary file may change only at a
 regular non-executable path under `docs/images/`, `site/public/images/` or
 `web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
 whose structure parses with nonempty image data and nothing after its end
 marker; any other binary,
-including SVG, symlinks and appended payloads, fails the job. The check does
+including SVG, symlinks and appended payloads, fails the job. The one
+generated binary is `.docs/waza-explained-simply.pptx`
+([#1847](https://github.com/microsoft/waza/issues/1847)). Its record names the
+new blob, the generator `.docs/build_deck.py` and the required `Lint` status,
+and the reviewer judges the generator's text diff. `Lint` hashes the committed
+deck, then builds it twice with `.docs/build-deck.sh`: a digest-pinned Python
+3.12 container installs the hash-pinned requirements, then runs a copy of the
+generator with no network, checkout or `.git`. It fails if the builds differ
+or differ from the committed bytes. The check does
 not decode pixels: the guarantee is a well-formed raster with nothing
 appended, and valid images can carry arbitrary bytes in ancillary chunks
 anyway, so decoding would add parser surface without strengthening it.
 Allowed images
 are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
-sizes (`null` for an absent side). A generated deck, a regular
-non-executable `.docs/<name>.pptx`, is instead read as a zip and replaced by a
-`waza-pptx-summary-v1` section ([#1847](https://github.com/microsoft/waza/issues/1847))
-before that manifest. Its JSON records give the deck's old and new blob IDs and
-sizes, each changed part with its sizes and kind, the added and removed
-relationships of each changed relationship part (including the package's
-`_rels/.rels`), and the removed and added tags (each with the text that
-follows it) of a changed `[Content_Types].xml`, `ppt/presentation.xml` or
-`docProps` part. Slides follow `p:sldIdLst` order: identical slides align
-first, the rest pair by title text, and lines align only inside a pair. Each
-changed, added or removed slide opens with a `slide` line giving its old and
-new numbers, so an inserted slide is listed once and a line moved to another
-slide is reported on both. Title, body and notes lines carry the paragraph's
-level and bullet elements as marks. An `element` line names a hyperlink
-(including an action-only link), a bullet outside a paragraph, a `p:cSld` or
-`p:cNvPr` with attributes other than `id` (shape names, alternative text,
-tooltips), or any element with an `r:` attribute, with every attribute except
-`id`, `r:` values resolved to relationship type and target, and inside a
-paragraph its code-point offset or its text run's start-end span. These lines
-keep document order, so pointing a slide at another existing part or changing
-a link's trigger, position or alternative text is reported; purely visual
-formatting is not. Every presentation, slide, notes and relationship part the
-summary reads must be one well-formed document whose tags nest and close in order, whose prefixes are bound in scope, and
-which binds the DrawingML, PresentationML and relationships namespaces only to
-`a`, `p` and `r`, judged from decoded attributes. A relationship part holds
-only `Relationship` elements under a root that declares only the package
-relationships namespace, with unique Ids and internal targets that exist in
-the deck. A
-new or changed part must be
-a slide, notes or relationship part, `ppt/presentation.xml`,
-`[Content_Types].xml`, `docProps/app.xml` or `docProps/core.xml`, or a verified
-PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; any other
-added, changed or removed part, such as a layout, master, theme or chart,
-fails the job, as does a changed slide or notes part that `p:sldIdLst` does
-not reach on each side that has it, or a slide ID outside the presentation's one
-`p:sldIdLst`. Encryption, ZIP64, comments, extra fields,
-unsafe or duplicate part names (a byte-order mark stays part of a name),
-inconsistent headers, more than 16 MiB decompressed, and XML with a DTD,
-comment, CDATA, stray angle bracket, `hidden` or `show` attribute, dangling
-reference, unbound prefix, noncanonical namespace binding, unmatched tag, or
-non-whitespace text outside a text run also fail. A PR whose
-only changes are binary,
-including a deck, still
+sizes (`null` for an absent side). A PR whose only changes are binary still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
 the complete diff for verdicts without findings. For verdicts with findings,
 it also binds the ordered findings (without dispositions) and the exact cited
@@ -637,7 +602,8 @@ workflow budgets. The external `license/cla` check has no job budget here.
 
 | Workflow job IDs | Minutes |
 |---|---:|
-| `go-ci.yml`: `lint-platform` (each matrix worker), `lint`, `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint-platform` (each matrix worker), `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint` (includes the two sealed deck builds) | 15 |
 | `go-ci.yml`: `metadata-validation-wait` (includes waiting for validation) | 110 |
 | `pr-completeness-admission.yml`: `admission` | 10 |
 
