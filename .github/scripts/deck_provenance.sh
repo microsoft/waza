@@ -35,7 +35,7 @@ host() {
 build() {
   local volume="waza-deck-$$-$RANDOM-${#volumes[@]}" build="$work/build-${#volumes[@]}" index=()
   if [ -n "${PIP_INDEX_URL:-}" ]; then
-    index=(-e "PIP_INDEX_URL=$PIP_INDEX_URL")
+    index=(-e PIP_INDEX_URL) # by name, so a feed token stays off the command line
   fi
   volumes+=("$volume")
   docker volume create "$volume" >/dev/null

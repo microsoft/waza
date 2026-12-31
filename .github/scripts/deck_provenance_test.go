@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,11 +20,14 @@ const deckGenerator = "print()\n"
 // "@link" leave a non-regular output instead.
 const fakeDeckDocker = `#!/usr/bin/env bash
 set -euo pipefail
-case " $* " in *" build_deck.py "*) ;; *) exit 0 ;; esac
+case " $* " in *" build_deck.py "*) phase=build ;; *" pip install "*) phase=install ;; *) exit 0 ;; esac
+echo "$*" >> "$DECK_STUB_STATE/$phase-args"
 while [ $# -gt 0 ]; do
-  case "$1" in -v) case "$2" in *:/work) work="${2%:/work}" ;; esac; shift 2 ;; *) shift ;; esac
+  case "$1" in -v) case "$2" in *:/work) work="${2%:/work}" ;; *:/requirements.txt:ro) pins="${2%:/requirements.txt:ro}" ;; esac; shift 2 ;; *) shift ;; esac
 done
-if command -v cygpath >/dev/null; then work="$(cygpath -u "$work")"; fi
+unix() { if command -v cygpath >/dev/null; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
+if [ "$phase" = install ]; then cp -- "$(unix "$pins")" "$DECK_STUB_STATE/requirements"; exit 0; fi
+work="$(unix "$work")"
 n=$(( $(cat "$DECK_STUB_STATE/count" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$DECK_STUB_STATE/count"
 cp -- "$work/build_deck.py" "$DECK_STUB_STATE/generator-$n"
@@ -65,7 +69,7 @@ func TestDeckProvenanceVerify(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "bash", ".github/scripts/deck_provenance.sh", "verify")
 			cmd.Dir = repo
 			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(repo, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"DECK_STUB_STATE="+filepath.ToSlash(state))
+				"DECK_STUB_STATE="+filepath.ToSlash(state), "PIP_INDEX_URL=https://token@example.invalid/simple")
 			output, err := cmd.CombinedOutput()
 			checkDeckVerify(t, test.diagnostic, state, output, err)
 		})
@@ -88,6 +92,42 @@ func checkDeckVerify(t *testing.T, diagnostic, state string, output []byte, err 
 	if readErr != nil || string(generator) != deckGenerator {
 		t.Fatalf("the build must use HEAD's generator, got %q (%v)", generator, readErr)
 	}
+	if diagnostic == "" {
+		checkDeckSandbox(t, state)
+	}
+}
+
+// checkDeckSandbox asserts both docker phases of both builds: the pinned image, install from HEAD's requirements with
+// hashes, the index only by name and only while installing, and an offline, read-only generator run.
+func checkDeckSandbox(t *testing.T, state string) {
+	t.Helper()
+	script, err := os.ReadFile("deck_provenance.sh")
+	image := regexp.MustCompile(`(?m)^image='(mcr\.microsoft\.com/[^'@]+@sha256:[0-9a-f]{64})'$`).FindSubmatch(script)
+	if err != nil || image == nil {
+		t.Fatalf("the build image must be an MCR image pinned by digest (%v)", err)
+	}
+	for phase, flags := range map[string][]string{
+		"install-args": {"--platform linux/amd64 -e PIP_INDEX_URL -v ", ":/requirements.txt:ro -v ", " --require-hashes ", " --only-binary=:all: "},
+		"build-args":   {"--platform linux/amd64 --network none --read-only ", "-e TZ=UTC -e LC_ALL=C.UTF-8 ", ":/deps:ro -v ", ":/work -w /work "},
+	} {
+		args, err := os.ReadFile(filepath.Join(state, phase))
+		lines := strings.Split(strings.TrimSpace(string(args)), "\n")
+		// Each run mounts exactly its two inputs, so a checkout or .git mount adds one.
+		if err != nil || len(lines) != 2 || strings.Count(string(args), " -v ") != 4 || strings.Contains(string(args), ".git") ||
+			strings.Contains(string(args), "example.invalid") || (phase == "build-args") == strings.Contains(string(args), "PIP_INDEX_URL") {
+			t.Fatalf("%s: want two runs, each mounting only its inputs, with the index only by name and only while installing (%v)\n%s", phase, err, args)
+		}
+		for _, line := range lines {
+			for _, flag := range append(flags, " "+string(image[1])+" ") {
+				if !strings.Contains(line, flag) {
+					t.Errorf("%s lacks %q: %s", phase, flag, line)
+				}
+			}
+		}
+	}
+	if pins, err := os.ReadFile(filepath.Join(state, "requirements")); err != nil || string(pins) != "pin\n" {
+		t.Fatalf("install must use HEAD's requirements, got %q (%v)", pins, err)
+	}
 }
 
 // deckFixture commits the deck inputs and puts the real script, a forged worktree generator and the fake docker beside them.
@@ -106,7 +146,8 @@ func deckFixture(t *testing.T, generatorMode string) string {
 		t.Fatal(err)
 	}
 	writeDeckFiles(t, map[string]string{filepath.Join(repo, ".github", "scripts", "deck_provenance.sh"): string(script),
-		filepath.Join(repo, ".docs", "build_deck.py"): "forged\n", filepath.Join(repo, "bin", "docker"): fakeDeckDocker})
+		filepath.Join(repo, ".docs", "build_deck.py"): "forged\n", filepath.Join(repo, ".docs", "requirements.txt"): "forged\n",
+		filepath.Join(repo, "bin", "docker"): fakeDeckDocker})
 	return repo
 }
 
