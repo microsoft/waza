@@ -18,7 +18,8 @@ See AGENTS.md "PR size and stacking". -->
 
 ## Agent handoff
 
-<!-- Keep this concrete so another human or agent can continue the work if needed. -->
+<!-- Keep this concrete so another human or agent can continue the work if needed.
+Describe later layers without closing keywords, e.g. "the final layer completes #123". -->
 
 - Scope:
 - Key files changed:
