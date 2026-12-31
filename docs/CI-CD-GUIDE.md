@@ -372,9 +372,14 @@ before that manifest. Its JSON records give the deck's old and new blob IDs and
 sizes, each changed part with its sizes and kind, the added and removed
 relationships of each changed relationship part, and the removed and added
 title, body and notes lines in `p:sldIdLst` order, aligned by text so an
-inserted slide does not repeat every later one. Each slide relationship
-reference (`r:id`, `r:embed` and similar) is a `ref` line naming its resolved
-type and target, so pointing a slide at another existing part is reported. A
+inserted slide does not repeat every later one. Each slide or notes
+relationship reference (`r:id`, `r:embed` and similar) is a `ref` line naming
+its resolved type and target, with its character offset when it sits inside a
+paragraph, and every attribute except `id` of `p:cSld`, `p:cNvPr` and
+hyperlink elements (shape names, alternative text, tooltips) is an `attr`
+line. These lines keep document order, so pointing a slide at another existing
+part or moving a link or alternative text is reported; purely visual
+formatting is not. A
 new or changed part must be
 a slide, notes or relationship part, `ppt/presentation.xml`,
 `[Content_Types].xml`, `docProps/app.xml` or `docProps/core.xml`, or a verified
@@ -383,8 +388,9 @@ added, changed or removed part, such as a layout, master, theme or chart,
 fails the job. Encryption, ZIP64, comments,
 extra fields, unsafe or duplicate part names, inconsistent headers, more than
 16 MiB decompressed, missing, duplicate or unparsed relationships, and slide or notes
-XML with a DTD, comment, CDATA, `hidden` or `show` attribute, dangling reference,
-rebound namespace or text outside a parsed paragraph also fail. A PR whose
+XML with a DTD, comment, CDATA, stray angle bracket, `hidden` or `show`
+attribute, dangling reference, rebound namespace or text outside a paragraph
+run also fail. A PR whose
 only changes are binary,
 including a deck, still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of

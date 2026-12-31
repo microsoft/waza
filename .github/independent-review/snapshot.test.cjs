@@ -520,7 +520,7 @@ test('generated decks under .docs are reviewed through their slide text delta in
   assert.deepEqual(lines.filter(line => line.startsWith('["rel"')),
     [JSON.stringify(['rel', '+', 'ppt/slides/_rels/slide1.xml.rels', relationships(link).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')])]);
   assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
-    ['-', 3, 'notes', 'Old notes'], ['+', 3, 'ref', 'hyperlink external https://example.invalid/'], ['+', 3, 'notes', 'New notes']]
+    ['+', 3, 'attr', 'p:cNvPr name="x"'], ['+', 3, 'ref', 'hyperlink external https://example.invalid/'], ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']]
     .map(record => JSON.stringify(record)));
   assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
   const rejected = [['deck.pptx', after, /is not an allowlisted raster image/], ['.docs/cut.pptx', after.subarray(0, -1), /not a single-disk zip/],
@@ -532,7 +532,10 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/layout.pptx', pptx(slides, { 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
     ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
     ['.docs/twice.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /has a missing or duplicate relationship Id/],
-    ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/],
+    ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has markup inside a text run/],
+    // Unclosed tags made the old backtracking patterns quadratic; the linear tokenizer rejects them at once.
+    ['.docs/stray.pptx', pptx([[['x'], '', '<a:p '.repeat(1 << 18)]]), /has a stray angle bracket/],
+    ['.docs/open.pptx', pptx([[['x'], '', '<a:p>'.repeat(1 << 18)]]), /has a nested or unmatched paragraph/],
     ['.docs/hidden.pptx', pptx([[['shown'], '', `<p:nvSpPr><p:cNvPr id="2" name="x" hidden = '1'/></p:nvSpPr>`]]), /has a hidden shape or slide/],
     ['.docs/prefixed.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link)
       .replace(/<Relationship /, '<pr:Relationship xmlns:pr="http://schemas.openxmlformats.org/package/2006/relationships" ') }), /has an unparsed relationship/],
@@ -549,6 +552,14 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
   assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'image ppt/slides/ppt/media/image1.png'],
     ['+', 1, 'ref', 'image ppt/media/image1.png']].map(record => JSON.stringify(record)));
+  // A reference inside a paragraph carries its offset and alternative text is listed, so moving either is reported.
+  const anchored = (word, alt) => pptx([[[['Before', 'After'].map(each => `</a:t></a:r><a:r>${each === word ? '<a:rPr><a:hlinkClick r:id="rId2"/></a:rPr>' : ''}<a:t>${each}`)
+    .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
+    ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
+  const moved = capture(commit({ '.docs/anchor.pptx': anchored('Before', 'Old alt') }, base), { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored('After', 'New alt') });
+  assert.deepEqual(moved.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line)), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'],
+    ['-', 1, 'ref', `${link[1]} external ${link[2]} at 0`], ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `${link[1]} external ${link[2]} at 6`]]
+    .map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {

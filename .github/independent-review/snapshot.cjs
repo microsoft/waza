@@ -253,11 +253,11 @@ function partRecords(old, now) {
 function attributes(tag, name) {
   const map = new Map(), pattern = /\s([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   for (const [, key, double, single] of tag.matchAll(pattern)) map.set(key, map.has(key) ? reject(`${name} repeats ${key}`) : decode(double ?? single));
-  return /^<Relationship\s*\/?>$/.test(tag.replace(pattern, '')) ? map : reject(`${name} has an unparsed relationship`);
+  return /^<[^\s/>]+\s*\/?>$/.test(tag.replace(pattern, '')) ? map : reject(`${name} has an unparsed attribute`);
 }
 // Unique Ids make each tag distinct, so the set difference lists every added and removed relationship.
 function relationTags(text, name) {
-  const tags = [...text.matchAll(/<Relationship\s[^>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attributes(tag, name).get('Id'));
+  const tags = [...text.matchAll(/<Relationship\s[^<>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attributes(tag, name).get('Id'));
   if (ids.includes(undefined) || new Set(ids).size !== ids.length) reject(`${name} has a missing or duplicate relationship Id`);
   return tags.length === count(text, /<(?:[^\s<>/:]+:)?Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
 }
@@ -284,38 +284,54 @@ const decode = text => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));|&/gi, (mat
   const code = hex || decimal ? Number.parseInt(hex ?? decimal, hex ? 16 : 10) : NaN;
   return entities.get(name) ?? (code <= 0x10ffff ? String.fromCodePoint(code) : reject(`invalid entity ${JSON.stringify(match)}`));
 });
-// Every a:p and a:t tag must be consumed, so text outside a parsed paragraph or run fails instead of going unreported.
-// Hidden shapes and slides fail, so unhiding can never reveal text that no delta reported.
-function paragraphs(text, name) {
-  let runs = 0;
-  if (/\s(?:hidden|show)\s*=/.test(text)) reject(`${name} has a hidden shape or slide`);
-  const lines = [...text.matchAll(/<a:p(?:\s[^>]*?)?(?:\/>|>([^]*?)<\/a:p>)/g)].map(([, inner = '']) =>
-    [...inner.matchAll(/<a:t(?:\s[^>]*?)?(?:\/>|>([^<]*)<\/a:t>)|<a:br[\s>/]/g)]
-      .map(([tag, run = '']) => tag.startsWith('<a:br') ? '\n' : (runs++, decode(run))).join(''));
-  if (lines.length !== count(text, /<a:p[\s>/]/g) || runs !== count(text, /<a:t[\s>/]/g)) reject(`${name} has text outside a parsed paragraph or run`);
-  return lines.filter(Boolean);
+// Tags and text alternate with no stray angle bracket, so one linear match tokenizes a part and no pattern spans two tags.
+function tokens(xml, name) {
+  const list = xml.match(/<[^<>]*>|[^<>]+/g) ?? [];
+  return list.reduce((length, token) => length + token.length, 0) === xml.length ? list : reject(`${name} has a stray angle bracket`);
 }
-// Slides follow p:sldIdLst through internal relationships; a slide's first text line is its title, and each r: reference
+// One pass lists paragraphs, r: references and the attributes of slide names, shape properties and hyperlinks in document
+// order, and a reference inside a paragraph carries its offset, so none can move to other text unreported. Hidden shapes
+// and slides fail, so unhiding can never reveal text that no delta reported.
+function contentLines(parts, name, rels) {
+  const xml = xmlPart(parts, name), lines = [];
+  let paragraph = null, run = null;
+  if (/\s(?:hidden|show)\s*=/.test(xml)) reject(`${name} has a hidden shape or slide`);
+  for (const token of tokens(xml, name)) {
+    if (token[0] !== '<') { if (run !== null) run += decode(token); continue; }
+    const [, close, tag] = /^<(\/?)([^\s/>]*)/.exec(token), single = token.endsWith('/>');
+    if ((run !== null && token !== '</a:t>') || (close && !/^<\/[^\s/>]+\s*>$/.test(token))) reject(`${name} has markup inside a text run or closing tag`);
+    if (!close && (/\sr:/.test(token) || /^(?:p:cSld|p:cNvPr|a:hlink\w+)$/.test(tag))) for (const [key, value] of attributes(token, name)) {
+      if (!key.startsWith('r:')) { if (key !== 'id') lines.push(['attr', `${tag} ${key}=${JSON.stringify(value)}`]); continue; }
+      const { type, target } = (rels ??= relationships(parts, name)).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
+      lines.push(['ref', `${type.split('/').at(-1)} ${target}${paragraph === null ? '' : ` at ${paragraph.length}`}`]);
+    }
+    if (tag === 'a:p' && !single) {
+      if (!close === (paragraph !== null)) reject(`${name} has a nested or unmatched paragraph`);
+      if (close) lines.push(['text', paragraph]);
+      paragraph = close ? null : '';
+    } else if (tag === 'a:t' && !single) {
+      if (paragraph === null || !close === (run !== null)) reject(`${name} has text outside a paragraph run`);
+      if (close) paragraph += run;
+      run = close ? null : '';
+    } else if (tag === 'a:br' && !close && paragraph !== null) paragraph += '\n';
+  }
+  return paragraph === null ? lines.filter(([kind, text]) => kind !== 'text' || text) : reject(`${name} has an unclosed paragraph`);
+}
+// Slides follow p:sldIdLst through internal relationships; a slide's first paragraph is its title, and each r: reference
 // becomes a "ref" line naming its resolved type and target, so switching a slide to another existing part is reported.
 function deckText(parts) {
   if (!parts) return [];
-  const presentation = 'ppt/presentation.xml', text = xmlPart(parts, presentation), slides = relationships(parts, presentation);
-  const ids = [...text.matchAll(/<p:sldId\s[^>]*?\sr:id="([^"]*)"[^>]*>/g)].map(([, id]) => id), seen = new Set(), lines = [];
-  if (ids.length !== count(text, /<p:sldId[\s>/]/g)) reject('presentation.xml has an unparsed slide id');
-  ids.forEach((id, index) => {
-    const slide = slides.get(id)?.target;
+  const presentation = 'ppt/presentation.xml', ids = tokens(xmlPart(parts, presentation), presentation).filter(token => /^<p:sldId[\s/>]/.test(token));
+  const slides = relationships(parts, presentation), seen = new Set(), lines = [];
+  ids.forEach((token, index) => {
+    const id = attributes(token, presentation).get('r:id'), slide = slides.get(id)?.target;
     if (!/^ppt\/slides\/slide\d+\.xml$/.test(slide) || seen.has(slide)) reject(`slide ${JSON.stringify(id)} is missing, external or repeated`);
     seen.add(slide);
-    const rels = relationships(parts, slide), xml = xmlPart(parts, slide), refs = [...xml.matchAll(/\sr:\w+="([^"]*)"/g)];
-    const notes = [...rels.values()].filter(({ type }) => type.endsWith('/notesSlide'));
+    const rels = relationships(parts, slide), notes = [...rels.values()].filter(({ type }) => type.endsWith('/notesSlide'));
     if (notes.length > 1 || notes.some(({ target }) => !/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(target))) reject(`${slide} has invalid notes`);
-    if (refs.length !== count(xml, /\sr:\w+\s*=/g)) reject(`${slide} has an unparsed relationship reference`);
-    paragraphs(xml, slide).forEach((line, at) => lines.push([index + 1, at ? 'body' : 'title', line]));
-    for (const [, ref] of refs) {
-      const { type, target } = rels.get(ref) ?? reject(`${slide} references a missing relationship ${JSON.stringify(ref)}`);
-      lines.push([index + 1, 'ref', `${type.split('/').at(-1)} ${target}`]);
-    }
-    for (const { target } of notes) for (const line of paragraphs(xmlPart(parts, target), target)) lines.push([index + 1, 'notes', line]);
+    let titled = false;
+    for (const [kind, text] of contentLines(parts, slide, rels)) lines.push([index + 1, kind !== 'text' ? kind : titled ? 'body' : (titled = true, 'title'), text]);
+    for (const { target } of notes) for (const [kind, text] of contentLines(parts, target)) lines.push([index + 1, kind === 'text' ? 'notes' : `notes ${kind}`, text]);
   });
   return lines;
 }
@@ -343,7 +359,8 @@ function deckSummary(git, decks) {
   const lines = ['waza-pptx-summary-v1: generated by the review harness from the base and test-merge blobs. It replaces each deck below. ' +
     'Records are JSON: ["blob", old id, new id, old size, new size]; ["part", op, name, old size, new size, kind] per changed part, ' +
     'kind "xml" or a verified raster type, followed for a relationship part by ["rel", "-" or "+", part, tag] per removed or added relationship; ' +
-    'then ["-" or "+", slide, "title", "body", "ref" or "notes", text] for removed and added lines in presentation order.'];
+    'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "title", "body", ' +
+    '"ref", "attr", "notes", "notes ref" or "notes attr"; a ref inside a paragraph ends with "at" and its character offset.'];
   for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
     const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?
       git('cat-file', 'blob', oid) : reject(`Binary change to ${JSON.stringify(path)} is not a regular deck file`));
