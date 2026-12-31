@@ -662,13 +662,54 @@ func TestDeferredEphemeralCleanupBoundsDisconnect(t *testing.T) {
 				engine.deferEphemeralCleanup(true, managed, "ephemeral", func() error { return sendErr }, engine.releaseJoinedSend("ephemeral", session))
 				time.Sleep(requestShutdownGrace + time.Second)
 				synctest.Wait()
-				engine.workspacesMu.Lock()
-				leases, err := engine.cleanupLeases, engine.deferredCleanupErr
-				engine.workspacesMu.Unlock()
+				held, _ := cleanupState(engine)
 				close(release)
+				synctest.Wait()
+				leases, err := cleanupState(engine)
+				require.Equal(t, map[bool]int{true: 0, false: 1}[stopDuringUsage], held, "an abandoned disconnect keeps its lease until it returns")
 				require.Zero(t, leases, "deferred cleanup must release its lease")
 				require.ErrorIs(t, err, want)
 			})
 		})
 	}
+}
+
+func cleanupState(engine *CopilotEngine) (int, error) {
+	engine.workspacesMu.Lock()
+	defer engine.workspacesMu.Unlock()
+	return engine.cleanupLeases, engine.deferredCleanupErr
+}
+
+func TestDeferredEphemeralDeleteFencesClientStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		client := NewMockCopilotClient(ctrl)
+		client.EXPECT().Start(gomock.Any()).Return(nil)
+		managed := manageStartup(client)
+		require.NoError(t, managed.Start(t.Context()))
+		var deleting atomic.Bool
+		entered := make(chan struct{})
+		client.EXPECT().DeleteSession(gomock.Any(), "ephemeral").DoAndReturn(func(ctx context.Context, _ string) error {
+			deleting.Store(true)
+			close(entered)
+			<-ctx.Done()
+			time.Sleep(time.Second) // still between the SDK's ctx check and its stop fence
+			deleting.Store(false)
+			return ctx.Err()
+		})
+		client.EXPECT().Stop().DoAndReturn(func() error {
+			if deleting.Load() {
+				t.Error("SDK Stop began while DeleteSession could still reconnect")
+			}
+			return nil
+		})
+		engine := &CopilotEngine{}
+		engine.deferEphemeralCleanup(true, managed, "ephemeral", func() error { return nil }, nil)
+		<-entered
+		require.NoError(t, managed.Stop())
+		synctest.Wait()
+		leases, err := cleanupState(engine)
+		require.Zero(t, leases)
+		require.ErrorIs(t, err, errClientStopping)
+	})
 }

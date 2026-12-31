@@ -56,8 +56,10 @@ func (e *CopilotEngine) signalRequestsDrained() {
 }
 
 // deferEphemeralCleanup joins an abandoned SDK call, then runs release (if any)
-// and deletes the session while the client is live; release reports disconnect.
-func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client CopilotClient, id string, join func() error, release func(context.Context, error) error) {
+// and deletes the session while the client is live; release reports disconnect
+// and may return a join for a disconnect that outlived ctx. The lease is held
+// until that join returns, so teardown never races the disconnect.
+func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client CopilotClient, id string, join func() error, release func(context.Context, error) (func() error, error)) {
 	if !ownedEphemeral || e.ownsClient {
 		return
 	}
@@ -70,15 +72,19 @@ func (e *CopilotEngine) deferEphemeralCleanup(ownedEphemeral bool, client Copilo
 		ctx, cancel := context.WithTimeout(context.Background(), requestShutdownGrace)
 		defer cancel()
 		disconnectErr, deleteErr := joinErr, error(nil)
-		// Stopping the client cancels this work, so deletion cannot reconnect it.
+		var joinDisconnect func() error
+		// Stopping the client cancels this work and waits for it, so deletion cannot reconnect it.
 		liveErr := whileClientLive(ctx, client, func(ctx context.Context) {
 			if release != nil {
-				disconnectErr = release(ctx, joinErr)
+				joinDisconnect, disconnectErr = release(ctx, joinErr)
 			}
 			if deleteErr = context.Cause(ctx); deleteErr == nil {
 				deleteErr = client.DeleteSession(ctx, id)
 			}
 		})
+		if joinDisconnect != nil { // a session RPC cannot reconnect, so join outside the live fence
+			disconnectErr = errors.Join(disconnectErr, joinDisconnect())
+		}
 		err := e.ephemeralCleanupError(id, disconnectErr, errors.Join(liveErr, deleteErr))
 		e.workspacesMu.Lock()
 		if err != nil {
@@ -109,9 +115,10 @@ func (e *CopilotEngine) ephemeralCleanupError(id string, disconnectErr, deleteEr
 
 // releaseJoinedSend collects usage from an abandoned send that finished on a
 // live client, so its billed usage is kept, then disconnects the session.
-// Disconnect takes no context, so it is skipped or abandoned once ctx ends.
-func (e *CopilotEngine) releaseJoinedSend(sessionID string, session CopilotSession) func(context.Context, error) error {
-	return func(ctx context.Context, sendErr error) error {
+// Disconnect takes no context: it is skipped once ctx ends, and one that
+// outlives ctx is reported and returned for the caller to join.
+func (e *CopilotEngine) releaseJoinedSend(sessionID string, session CopilotSession) func(context.Context, error) (func() error, error) {
+	return func(ctx context.Context, sendErr error) (func() error, error) {
 		if sendErr == nil {
 			e.usageCollectorsMu.RLock()
 			collector := e.usageCollectors[sessionID]
@@ -119,15 +126,15 @@ func (e *CopilotEngine) releaseJoinedSend(sessionID string, session CopilotSessi
 			e.captureUsage(ctx, sessionID, session, collector, false)
 		}
 		if err := context.Cause(ctx); err != nil {
-			return fmt.Errorf("deferred disconnect skipped: %w", err)
+			return nil, fmt.Errorf("deferred disconnect skipped: %w", err)
 		}
 		done := make(chan error, 1)
 		go func() { done <- session.Disconnect() }()
 		select {
 		case err := <-done:
-			return err
+			return nil, err
 		case <-ctx.Done():
-			return fmt.Errorf("deferred disconnect abandoned: %w", context.Cause(ctx))
+			return func() error { return <-done }, fmt.Errorf("deferred disconnect exceeded its cleanup budget: %w", context.Cause(ctx))
 		}
 	}
 }

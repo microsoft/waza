@@ -57,13 +57,15 @@ type startupClient struct {
 	stopDone   chan struct{}
 	stopErr    error
 	liveOps    map[*int]context.CancelCauseFunc
+	liveIdle   chan struct{}
 }
 
 var errClientStopping = errors.New("copilot client is stopping; session operation skipped")
 
 // whileClientLive runs op only while a managed client has not begun stopping.
-// The SDK reconnects a stopped client for some calls; closing the client
-// cancels op's context before any stop starts, so op cannot reconnect it.
+// The SDK reconnects for some calls when a whole Stop completes between their
+// context check and stop fence, so closing cancels op and the SDK Stop then
+// waits for op to return (awaitLiveOps).
 func whileClientLive(ctx context.Context, client CopilotClient, op func(context.Context)) error {
 	managed, ok := client.(*startupClient)
 	if !ok {
@@ -86,6 +88,10 @@ func whileClientLive(ctx context.Context, client CopilotClient, op func(context.
 	op(ctx)
 	managed.mu.Lock()
 	delete(managed.liveOps, key)
+	if len(managed.liveOps) == 0 && managed.liveIdle != nil {
+		close(managed.liveIdle)
+		managed.liveIdle = nil
+	}
 	managed.mu.Unlock()
 	if errors.Is(context.Cause(ctx), errClientStopping) {
 		return errClientStopping
@@ -103,6 +109,31 @@ func (c *startupClient) closeLocked() {
 	if !c.closed {
 		c.closed = true
 		close(c.closedDone)
+	}
+}
+
+// awaitLiveOps waits for canceled live operations before an SDK stop begins.
+// ForceStop bounds the wait so the escape hatch cannot hang.
+func (c *startupClient) awaitLiveOps(bounded bool) {
+	c.mu.Lock()
+	if len(c.liveOps) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	if c.liveIdle == nil {
+		c.liveIdle = make(chan struct{})
+	}
+	idle := c.liveIdle
+	c.mu.Unlock()
+	if !bounded {
+		<-idle
+		return
+	}
+	timer := time.NewTimer(sendCancellationGrace)
+	defer timer.Stop()
+	select {
+	case <-idle:
+	case <-timer.C:
 	}
 }
 
@@ -201,6 +232,7 @@ func (c *startupClient) stop() (started bool) {
 			if hook := startupCleanupHook.Load(); hook != nil {
 				(*hook)()
 			}
+			c.awaitLiveOps(false)
 			c.mu.Lock()
 			pending := c.done != nil && !c.finished
 			force := pending || c.forceStop
@@ -240,6 +272,7 @@ func (c *startupClient) Stop() error {
 		c.stopMu.Lock()
 		defer c.stopMu.Unlock()
 		if !c.stop() {
+			c.awaitLiveOps(false)
 			return c.CopilotClient.Stop()
 		}
 		return c.waitStop(false)
@@ -252,6 +285,7 @@ func (c *startupClient) ForceStop() error {
 	if c.cancelPending() {
 		return c.waitStop(true)
 	}
+	c.awaitLiveOps(true)
 	_, err := forceStopClient(c.CopilotClient)
 	return err
 }
