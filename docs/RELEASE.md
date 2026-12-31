@@ -895,7 +895,9 @@ CI checks pass. The release workflow does not synthesize successful checks or
 merge this PR itself. The generated sync commit includes `registry.json` together
 with matching README and site registry-version guidance. This generation runs
 only after publication verification, so the normal sync commit needs no manual
-guidance follow-up. If more source changes are necessary,
+registry guidance follow-up.
+The `release entry points agree on published versions and the current runner result writer` site test rejects stale standalone labels once the registry advances; update the standalone guidance before the sync PR merges.
+If more source changes are necessary,
 complete the immutable-head handoff first, then use a reviewed follow-up or a
 normally merged update with fresh current-head checks; never force-push the
 admitted head.
