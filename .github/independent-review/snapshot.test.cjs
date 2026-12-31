@@ -505,15 +505,20 @@ test('generated decks under .docs are reviewed through their slide text delta in
   };
   const slides = [[['Welcome', 'Matches v1'], 'Intro notes'], [['Run the test', 'waza run'], 'Run notes'], [['Graders'], 'Old notes']];
   const before = pptx(slides, { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') });
+  const link = ['rId2', 'hyperlink', 'https://example.invalid/'];
   const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes']],
-    { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b') });
+    { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b'),
+      'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
   const base = commit({ 'build_deck.py': 'v1\n', '.docs/deck.pptx': before });
   const [patch, summary] = capture(base, { 'build_deck.py': 'v2\n', '.docs/deck.pptx': after }).split(/^(?=waza-pptx-summary-v1: )/m);
   assert.match(patch, /^-v1\n\+v2\n$/m);
   const lines = summary.split('\n');
   assert.deepEqual(lines.slice(1, 3), ['== ".docs/deck.pptx"', JSON.stringify(['blob', id(before), id(after), before.length, after.length])]);
   assert.deepEqual(lines.filter(line => line.startsWith('["part"')).map(line => JSON.parse(line)).map(([, op, name, , , kind]) => [op, name, kind]),
-    [['~', 'ppt/media/image1.png', 'png'], ['~', 'ppt/notesSlides/notesSlide1.xml', 'xml'], ['~', 'ppt/slides/slide2.xml', 'xml']]);
+    [['~', 'ppt/media/image1.png', 'png'], ['~', 'ppt/notesSlides/notesSlide1.xml', 'xml'], ['~', 'ppt/slides/_rels/slide1.xml.rels', 'xml'],
+      ['~', 'ppt/slides/slide2.xml', 'xml']]);
+  assert.deepEqual(lines.filter(line => line.startsWith('["rel"')),
+    [JSON.stringify(['rel', '+', 'ppt/slides/_rels/slide1.xml.rels', relationships(link).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')])]);
   assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
     ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']].map(record => JSON.stringify(record)));
   assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
@@ -522,7 +527,9 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/root.pptx', zip({ '/root.xml': '<x/>' }), /unsafe or duplicate part name/],
     ['.docs/bomb.pptx', zip({ 'bomb.xml': Buffer.alloc(17 * 1024 * 1024) }), /parts exceed 16 MiB decompressed/],
     ['.docs/locked.pptx', zip({ 'a.xml': '<x/>' }, 1), /unsupported or inconsistent zip entry/],
-    ['.docs/payload.pptx', pptx(slides, { 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not XML or a verified raster/],
+    ['.docs/payload.pptx', pptx(slides, { 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not slide, notes or relationship XML/],
+    ['.docs/layout.pptx', pptx(slides, { 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
+    ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
     ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);

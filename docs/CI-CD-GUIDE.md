@@ -369,15 +369,18 @@ sizes (`null` for an absent side). A generated deck, a regular
 non-executable `.docs/<name>.pptx`, is instead read as a zip and replaced by a
 `waza-pptx-summary-v1` section ([#1847](https://github.com/microsoft/waza/issues/1847))
 before that manifest. Its JSON records give the deck's old and new blob IDs and
-sizes, each changed part with its sizes and kind, and the removed and added
+sizes, each changed part with its sizes and kind, the added and removed
+relationships of each changed relationship part, and the removed and added
 title, body and notes lines in `p:sldIdLst` order, aligned by text so an
 inserted slide does not repeat every later one. A new or changed part must be
-XML or a verified PNG, JPEG, GIF or WebP under `ppt/media/` or
-`docProps/thumbnail.*`. Encryption, ZIP64, comments, extra fields, unsafe or
-duplicate part names, inconsistent headers, more than 16 MiB decompressed,
-and slide or notes XML with a DTD, comment, CDATA, rebound namespace or text
-outside a parsed paragraph fail the job. Changed XML outside slides and notes,
-such as a layout, is listed by name only. A PR whose only changes are binary,
+a slide, notes or relationship part, `ppt/presentation.xml`,
+`[Content_Types].xml`, `docProps/app.xml` or `docProps/core.xml`, or a verified
+PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; a changed
+layout, master, theme or chart fails the job. Encryption, ZIP64, comments,
+extra fields, unsafe or duplicate part names, inconsistent headers, more than
+16 MiB decompressed, and slide or notes XML with a DTD, comment, CDATA,
+rebound namespace or text outside a parsed paragraph also fail. A PR whose
+only changes are binary,
 including a deck, still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
 the complete diff for verdicts without findings. For verdicts with findings,
