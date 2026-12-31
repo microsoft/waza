@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	copilot "github.com/microsoft/copilot-sdk/go/v2"
@@ -103,17 +104,11 @@ func startupResult(t *testing.T, done <-chan error) error {
 type startupWaitContext struct {
 	context.Context
 	registered chan struct{}
-	onDone     func()
 	once       sync.Once
 }
 
 func (c *startupWaitContext) Done() <-chan struct{} {
-	c.once.Do(func() {
-		close(c.registered)
-		if c.onDone != nil {
-			c.onDone()
-		}
-	})
+	c.once.Do(func() { close(c.registered) })
 	return c.Context.Done()
 }
 
@@ -330,44 +325,193 @@ func TestCopilotEngineStartupSharedWaiterDoesNotCancelOwner(t *testing.T) {
 	require.EqualValues(t, 1, client.stops.Load())
 }
 
+func TestCopilotEngineDiagnosticShutdownKeepsSharedStartup(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	t.Setenv("COPILOT_CLI_PATH", "")
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	previousConstruct, previousPath := sharedConstruct, embeddedCLIPath
+	t.Cleanup(func() { sharedConstruct, embeddedCLIPath = previousConstruct, previousPath })
+	embeddedCLIPath = func() (string, error) { return "unused-embedded-cli", nil }
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }}
+		sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
+		observe := &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}
+		first, second := NewCopilotEngineBuilder("first", observe).Build(), NewCopilotEngineBuilder("second", observe).Build()
+		require.Same(t, first.client, second.client)
+
+		caller, cancelCaller := context.WithCancel(context.Background())
+		defer cancelCaller()
+		firstResult := make(chan error, 1)
+		go func() { firstResult <- first.Initialize(caller) }()
+		<-entered
+		require.NoError(t, first.Shutdown(context.Background()))
+		require.Error(t, <-firstResult, "shutdown ends the sole waiter's Initialize")
+		cancelCaller() // after shutdown released the wait, the caller's cancellation is detached
+		synctest.Wait()
+		require.Zero(t, client.forces.Load(), "one engine's shutdown must not abandon the shared startup")
+
+		close(release)
+		require.NoError(t, second.Initialize(context.Background()))
+		require.EqualValues(t, 1, client.starts.Load())
+		require.NoError(t, second.Shutdown(context.Background()))
+		require.Zero(t, client.stops.Load(), "engines do not own the shared client")
+		require.NoError(t, ShutdownSharedClient(context.Background()))
+		require.EqualValues(t, 1, client.stops.Load())
+	})
+}
+
+func TestCopilotEngineDiagnosticCallerCancellationBeforeShutdown(t *testing.T) {
+	resetSharedClientForTest()
+	t.Cleanup(resetSharedClientForTest)
+	t.Setenv("COPILOT_CLI_PATH", "")
+	t.Setenv("COPILOT_BASE_URL", "")
+	t.Setenv("COPILOT_PROVIDER_BASE_URL", "")
+	previousConstruct, previousPath := sharedConstruct, embeddedCLIPath
+	t.Cleanup(func() { sharedConstruct, embeddedCLIPath = previousConstruct, previousPath })
+	embeddedCLIPath = func() (string, error) { return "unused-embedded-cli", nil }
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		client := &startupBarrierClient{start: func(context.Context) error { close(entered); <-release; return nil }, force: func() { close(release) }}
+		sharedConstruct = func(*copilot.ClientOptions) CopilotClient { return client }
+		engine := NewCopilotEngineBuilder("engine", &CopilotEngineBuilderOptions{DiagnosticObserver: func(ExecutionDiagnostic) error { return nil }}).Build()
+		caller, cancelCaller := context.WithCancel(context.Background())
+		result := make(chan error, 1)
+		go func() { result <- engine.Initialize(caller) }()
+		<-entered
+		synctest.Wait()
+		cancelCaller()
+		require.NoError(t, engine.Shutdown(context.Background())) // lands before Initialize observes the caller
+		err := <-result
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotContains(t, err.Error(), string(CodeClosed), "the caller canceled before shutdown")
+		synctest.Wait()
+		require.EqualValues(t, 1, client.forces.Load(), "caller cancellation before shutdown still ends its sole startup wait")
+		require.NoError(t, ShutdownSharedClient(context.Background()))
+	})
+}
+
+// syncCanceledContext reports cancellation through Err before Done closes, as a
+// budget observer canceling a custom caller context synchronously can.
+type syncCanceledContext struct {
+	context.Context
+	canceled atomic.Bool
+}
+
+func (c *syncCanceledContext) Err() error {
+	if c.canceled.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+func TestCopilotEngineDiagnosticInitializeDoesNotCacheCanceledResults(t *testing.T) {
+	t.Run("shutdown before managed startup reports closed", func(t *testing.T) {
+		for range 20 {
+			entered, forced := make(chan struct{}), make(chan struct{})
+			var forceOnce sync.Once
+			client := &startupBarrierClient{
+				start: func(context.Context) error { close(entered); <-forced; return nil },
+				force: func() { forceOnce.Do(func() { close(forced) }) },
+			}
+			engine := startupTestEngine(t, client, true)
+			result := make(chan error, 1)
+			go func() { result <- engine.Initialize(context.Background()) }()
+			awaitStartup(t, entered)
+			require.NoError(t, engine.Shutdown(context.Background()))
+			err := startupResult(t, result)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), string(CodeStart), "shutdown must not be cached as a startup failure")
+		}
+	})
+	t.Run("budget caller canceled during authentication", func(t *testing.T) {
+		caller := &syncCanceledContext{Context: context.Background()}
+		scoped, _ := NewUsageScope(caller)
+		client := &startupBarrierClient{start: func(context.Context) error { return nil }}
+		client.auth = func(context.Context) (*copilot.GetAuthStatusResponse, error) {
+			if client.authCalls.Load() == 1 {
+				caller.canceled.Store(true)
+				return nil, errors.New("auth interrupted")
+			}
+			return &copilot.GetAuthStatusResponse{IsAuthenticated: true}, nil
+		}
+		engine := startupTestEngine(t, client, true)
+		t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+		err := engine.Initialize(scoped)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, engine.Initialize(context.Background()), "a canceled caller must not cache an authentication failure")
+		require.EqualValues(t, 2, client.authCalls.Load())
+	})
+	t.Run("caller canceled while authentication failure stops the client", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		client := &startupBarrierClient{start: func(context.Context) error { return nil }, authError: errors.New("not logged in")}
+		client.stop = func() error { cancel(); return nil }
+		engine := startupTestEngine(t, client, true)
+		t.Cleanup(func() { require.NoError(t, engine.Shutdown(context.Background())) })
+		err := engine.Initialize(ctx)
+		require.ErrorIs(t, err, context.Canceled, "cancellation during auth-failure cleanup must reach its caller")
+		require.ErrorContains(t, err, string(CodeAuth))
+		err = engine.Initialize(context.Background())
+		require.ErrorContains(t, err, string(CodeAuth), "the stopped client's authentication failure stays cached")
+		require.NotErrorIs(t, err, context.Canceled)
+		require.EqualValues(t, 1, client.authCalls.Load())
+	})
+}
+
 func TestCopilotEngineStartupSameEngineCanceledWaiterDoesNotPoisonInitialization(t *testing.T) {
 	for _, diagnostic := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordinary", true: "diagnostic"}[diagnostic], func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			var releaseOnce sync.Once
-			unblock := func() { releaseOnce.Do(func() { close(release) }) }
-			client := &startupBarrierClient{start: func(context.Context) error {
-				close(entered)
-				<-release
-				return nil
-			}}
-			engine := startupTestEngine(t, client, diagnostic)
-			t.Cleanup(func() {
-				unblock()
-				require.NoError(t, engine.Shutdown(context.Background()))
+			synctest.Test(t, func(t *testing.T) {
+				testSameEngineCanceledWaiter(t, diagnostic)
 			})
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			canceledResult, remainingResult := make(chan error, 1), make(chan error, 1)
-			go func() { canceledResult <- engine.Initialize(ctx) }()
-			awaitStartup(t, entered)
-			waitContext := &startupWaitContext{Context: context.Background(), registered: make(chan struct{})}
-			go func() { remainingResult <- engine.Initialize(waitContext) }()
-			awaitStartup(t, waitContext.registered)
-			cancel()
-			canceledErr := startupResult(t, canceledResult)
-			require.Error(t, canceledErr)
-			require.Zero(t, client.forces.Load())
-			require.Zero(t, client.stops.Load())
-			unblock()
-			require.NoError(t, startupResult(t, remainingResult), "a canceled waiter must not consume engine-wide initialization")
-			require.ErrorIs(t, canceledErr, context.Canceled)
-			require.EqualValues(t, 1, client.authCalls.Load(), "the remaining caller must authenticate")
-			require.NoError(t, engine.Initialize(context.Background()))
-			require.EqualValues(t, 1, client.starts.Load())
-			require.EqualValues(t, 1, client.authCalls.Load(), "successful authentication stays cached")
 		})
 	}
+}
+
+func testSameEngineCanceledWaiter(t *testing.T, diagnostic bool) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	client := &startupBarrierClient{start: func(context.Context) error {
+		close(entered)
+		<-release
+		return nil
+	}}
+	engine := startupTestEngine(t, client, diagnostic)
+	t.Cleanup(func() {
+		unblock()
+		require.NoError(t, engine.Shutdown(context.Background()))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	canceledResult, remainingResult := make(chan error, 1), make(chan error, 1)
+	go func() { canceledResult <- engine.Initialize(ctx) }()
+	awaitStartup(t, entered)
+	go func() { remainingResult <- engine.Initialize(context.Background()) }()
+	// Diagnostic Initialize links each caller to engine shutdown, so a context's
+	// first Done call does not prove the caller has joined startup.
+	synctest.Wait()
+	managed, ok := engine.client.(*startupClient)
+	require.True(t, ok)
+	managed.mu.Lock()
+	waiters := managed.waiters
+	managed.mu.Unlock()
+	require.Equal(t, 2, waiters, "both callers must be waiting on the same startup")
+	cancel()
+	canceledErr := startupResult(t, canceledResult)
+	require.Error(t, canceledErr)
+	require.Zero(t, client.forces.Load())
+	require.Zero(t, client.stops.Load())
+	unblock()
+	require.NoError(t, startupResult(t, remainingResult), "a canceled waiter must not consume engine-wide initialization")
+	require.ErrorIs(t, canceledErr, context.Canceled)
+	require.EqualValues(t, 1, client.authCalls.Load(), "the remaining caller must authenticate")
+	require.NoError(t, engine.Initialize(context.Background()))
+	require.EqualValues(t, 1, client.starts.Load())
+	require.EqualValues(t, 1, client.authCalls.Load(), "successful authentication stays cached")
 }
 
 func TestCopilotEngineStartupCompletionCancellationDoesNotPoisonInitialization(t *testing.T) {
@@ -472,8 +616,8 @@ func TestCopilotEngineAuthenticationWaitingCallerCanCancel(t *testing.T) {
 
 func TestCopilotEngineAuthenticationCompletionDoesNotEraseWaiterCancellation(t *testing.T) {
 	for _, diagnostic := range []bool{false, true} {
-		t.Run(map[bool]string{false: "ordinary", true: "diagnostic"}[diagnostic], func(t *testing.T) {
-			authEntered, release, ownerDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		synctest.Test(t, func(t *testing.T) {
+			authEntered, release := make(chan struct{}), make(chan struct{})
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			client := &startupBarrierClient{
@@ -490,19 +634,17 @@ func TestCopilotEngineAuthenticationCompletionDoesNotEraseWaiterCancellation(t *
 				require.NoError(t, engine.Shutdown(context.Background()))
 			})
 			ownerResult := make(chan error, 1)
-			go func() {
-				ownerResult <- engine.Initialize(context.Background())
-				close(ownerDone)
-			}()
+			go func() { ownerResult <- engine.Initialize(context.Background()) }()
+
 			awaitStartup(t, authEntered)
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			waitContext := &startupWaitContext{Context: ctx, registered: make(chan struct{}), onDone: func() {
-				cancel()
-				unblock()
-				awaitStartup(t, ownerDone)
-			}}
-			require.ErrorIs(t, engine.Initialize(waitContext), context.Canceled, "owner completion cannot erase a queued caller's cancellation")
+			queued := make(chan error, 1)
+			go func() { queued <- engine.Initialize(ctx) }()
+			synctest.Wait() // the caller is queued behind the authenticating owner
+			cancel()
+			unblock()
+			require.ErrorIs(t, startupResult(t, queued), context.Canceled, "owner completion cannot erase a queued caller's cancellation (diagnostic=%t)", diagnostic)
 			require.NoError(t, startupResult(t, ownerResult))
 			require.EqualValues(t, 1, client.authCalls.Load())
 			require.NoError(t, engine.Initialize(context.Background()))
