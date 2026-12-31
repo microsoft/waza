@@ -382,8 +382,8 @@ PNG, JPEG, GIF or WebP under `ppt/media/` or `docProps/thumbnail.*`; any other
 added, changed or removed part, such as a layout, master, theme or chart,
 fails the job. Encryption, ZIP64, comments,
 extra fields, unsafe or duplicate part names, inconsistent headers, more than
-16 MiB decompressed, missing or duplicate relationship Ids, and slide or notes
-XML with a DTD, comment, CDATA, hidden shape or slide, dangling reference,
+16 MiB decompressed, missing, duplicate or unparsed relationships, and slide or notes
+XML with a DTD, comment, CDATA, `hidden` or `show` attribute, dangling reference,
 rebound namespace or text outside a parsed paragraph also fail. A PR whose
 only changes are binary,
 including a deck, still

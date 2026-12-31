@@ -249,12 +249,17 @@ function partRecords(old, now) {
       ...[...is].filter(tag => !was.has(tag)).map(tag => JSON.stringify(['rel', '+', name, tag]))];
   });
 }
-const attribute = (tag, key) => new RegExp(`\\s${key}="([^"]*)"`).exec(tag)?.[1];
+// Attributes are read in sequence and must cover the whole tag, so no value can hide or forge another attribute.
+function attributes(tag, name) {
+  const map = new Map(), pattern = /\s([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const [, key, double, single] of tag.matchAll(pattern)) map.set(key, map.has(key) ? reject(`${name} repeats ${key}`) : decode(double ?? single));
+  return /^<Relationship\s*\/?>$/.test(tag.replace(pattern, '')) ? map : reject(`${name} has an unparsed relationship`);
+}
 // Unique Ids make each tag distinct, so the set difference lists every added and removed relationship.
 function relationTags(text, name) {
-  const tags = [...text.matchAll(/<Relationship\s[^>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attribute(tag, 'Id'));
+  const tags = [...text.matchAll(/<Relationship\s[^>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attributes(tag, name).get('Id'));
   if (ids.includes(undefined) || new Set(ids).size !== ids.length) reject(`${name} has a missing or duplicate relationship Id`);
-  return tags.length === count(text, /<Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
+  return tags.length === count(text, /<(?:[^\s<>/:]+:)?Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
 }
 // DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes.
 function xmlPart(parts, name) {
@@ -269,8 +274,9 @@ function xmlPart(parts, name) {
 function relationships(parts, owner) {
   const name = owner.replace(/[^/]+$/, '_rels/$&.rels'), map = new Map();
   for (const tag of relationTags(xmlPart(parts, name), name)) {
-    map.set(attribute(tag, 'Id'), { type: attribute(tag, 'Type') ?? '', target: attribute(tag, 'TargetMode') === 'External' ?
-      `external ${attribute(tag, 'Target')}` : posix.join(posix.dirname(owner), attribute(tag, 'Target') ?? '') });
+    const values = attributes(tag, name), target = values.get('Target') ?? '';
+    map.set(values.get('Id'), { type: values.get('Type') ?? '',
+      target: values.get('TargetMode') === 'External' ? `external ${target}` : posix.join(posix.dirname(owner), target) });
   }
   return map;
 }
@@ -282,7 +288,7 @@ const decode = text => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));|&/gi, (mat
 // Hidden shapes and slides fail, so unhiding can never reveal text that no delta reported.
 function paragraphs(text, name) {
   let runs = 0;
-  if (/\s(?:hidden="(?:1|true)"|show="(?:0|false)")/.test(text)) reject(`${name} has a hidden shape or slide`);
+  if (/\s(?:hidden|show)\s*=/.test(text)) reject(`${name} has a hidden shape or slide`);
   const lines = [...text.matchAll(/<a:p(?:\s[^>]*?)?(?:\/>|>([^]*?)<\/a:p>)/g)].map(([, inner = '']) =>
     [...inner.matchAll(/<a:t(?:\s[^>]*?)?(?:\/>|>([^<]*)<\/a:t>)|<a:br[\s>/]/g)]
       .map(([tag, run = '']) => tag.startsWith('<a:br') ? '\n' : (runs++, decode(run))).join(''));

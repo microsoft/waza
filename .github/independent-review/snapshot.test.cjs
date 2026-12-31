@@ -533,7 +533,10 @@ test('generated decks under .docs are reviewed through their slide text delta in
     ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
     ['.docs/twice.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /has a missing or duplicate relationship Id/],
     ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/],
-    ['.docs/hidden.pptx', pptx([[['shown'], '', '<p:nvSpPr><p:cNvPr id="2" name="x" hidden="1"/></p:nvSpPr>']]), /has a hidden shape or slide/],
+    ['.docs/hidden.pptx', pptx([[['shown'], '', `<p:nvSpPr><p:cNvPr id="2" name="x" hidden = '1'/></p:nvSpPr>`]]), /has a hidden shape or slide/],
+    ['.docs/prefixed.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link)
+      .replace(/<Relationship /, '<pr:Relationship xmlns:pr="http://schemas.openxmlformats.org/package/2006/relationships" ') }), /has an unparsed relationship/],
+    ['.docs/forged.pptx', pptx(slides, { 'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml" Type="x']) }), /repeats Type/],
     ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
