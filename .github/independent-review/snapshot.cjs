@@ -1,8 +1,9 @@
 'use strict';
 const { execFileSync } = require('node:child_process');
 const { appendFileSync, readFileSync } = require('node:fs');
+const { posix } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { crc32 } = require('node:zlib');
+const { crc32, inflateRawSync } = require('node:zlib');
 const { candidates, modelFamily, reviewSha256, validateSource } = require('./verdict-v1.cjs');
 const attestationPrefix = /^waza-review-author-v1 /i; // Matches the workflow trigger's case-insensitive startsWith.
 const attestationPattern = /^waza-review-author-v1 ([a-f0-9]{40}) ([a-z0-9.-]+)$/;
@@ -189,6 +190,150 @@ function binaryManifest(git, changes, binaries) {
     'Each JSON record is one verified PNG, JPEG, GIF or WebP image whose bytes are omitted from the patch; null marks an absent side.',
   ...records, ''].join('\n') : '';
 }
+const deckPath = path => /^\.docs\/[^/]+\.pptx$/.test(path);
+const deckCap = 16 * 1024 * 1024, deltaCap = 4_000_000;
+const media = /^(?:ppt\/media\/[^/]+|docProps\/thumbnail\.[^/]+)$/;
+const namespaces = new Map([['a', 'http://schemas.openxmlformats.org/drawingml/2006/main'],
+  ['p', 'http://schemas.openxmlformats.org/presentationml/2006/main'],
+  ['r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships']]);
+const entities = new Map([['lt', '<'], ['gt', '>'], ['amp', '&'], ['quot', '"'], ['apos', "'"]]);
+const strict = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+const reject = reason => { throw new Error(reason); };
+const count = (text, pattern) => text.match(pattern)?.length ?? 0;
+// Reads only the layout python-pptx writes: entries contiguous from offset 0 to the central directory, local headers that
+// repeat the central ones, and no comment, extra field (so no ZIP64), encryption or data descriptor.
+function unzip(b) {
+  const end = b.length - 22, start = b.readUInt32LE(end + 16), parts = new Map(), folded = new Set();
+  if (b.readUInt32LE(end) !== 0x06054b50 || b.readUInt32LE(end + 4) !== 0 || b.readUInt16LE(end + 20) !== 0 ||
+    b.readUInt16LE(end + 8) !== b.readUInt16LE(end + 10) || start + b.readUInt32LE(end + 12) !== end) reject('not a single-disk zip without a comment');
+  let at = start, next = 0, total = 0;
+  for (let left = b.readUInt16LE(end + 10); left > 0; left--) {
+    const flags = b.readUInt16LE(at + 8), method = b.readUInt16LE(at + 10), packed = b.readUInt32LE(at + 20);
+    const size = b.readUInt32LE(at + 24), length = b.readUInt16LE(at + 28), name = at + 46, data = next + 30 + length;
+    if (b.readUInt32LE(at) !== 0x02014b50 || flags & ~0x806 || (method !== 0 && method !== 8) || b.readUInt32LE(at + 30) !== 0 ||
+      b.readUInt16LE(at + 34) !== 0 || b.readUInt32LE(at + 42) !== next || name + length > end || data + packed > start ||
+      b.readUInt32LE(next) !== 0x04034b50 || b.readUInt16LE(next + 28) !== 0 ||
+      !b.subarray(next + 6, next + 28).equals(b.subarray(at + 8, at + 30)) ||
+      !b.subarray(next + 30, data).equals(b.subarray(name, name + length))) reject('unsupported or inconsistent zip entry');
+    const path = strict(b.subarray(name, name + length));
+    if (path.split('/').some(part => ['', '.', '..'].includes(part) || /[\\:\0]/.test(part)) || folded.has(path.toLowerCase()))
+      reject(`unsafe or duplicate part name ${JSON.stringify(path)}`);
+    folded.add(path.toLowerCase());
+    if ((total += size) > deckCap) reject(`parts exceed ${deckCap / 1024 / 1024} MiB decompressed`);
+    let bytes = b.subarray(data, data + packed);
+    if (method === 8) {
+      const { buffer, engine } = inflateRawSync(bytes, { info: true, maxOutputLength: Math.max(size, 1) });
+      if (engine.bytesWritten !== packed) reject(`part ${JSON.stringify(path)} has data after its deflate stream`);
+      bytes = buffer;
+    }
+    if (bytes.length !== size || crc32(bytes) !== b.readUInt32LE(at + 16)) reject(`part ${JSON.stringify(path)} fails its size or CRC check`);
+    parts.set(path, bytes);
+    [at, next] = [name + length, data + packed];
+  }
+  if (at !== end || next !== start) reject('zip entries are not contiguous');
+  return parts;
+}
+// A new or changed part must be XML or a verified raster image in the deck's media; unchanged parts are not listed.
+function partRecords(old, now) {
+  return [...new Set([...old.keys(), ...now.keys()])].sort().flatMap(name => {
+    const [a, b] = [old.get(name), now.get(name)];
+    if (a && b && a.equals(b)) return [];
+    const raster = media.test(name) && rasters.find(([extension]) => extension.test(name))?.[1];
+    const kind = !b ? null : raster ? raster(b) && raster.name : /\.(?:xml|rels)$/.test(name) && strict(b) !== undefined && 'xml';
+    if (kind === false) reject(`changed part ${JSON.stringify(name)} is not XML or a verified raster image`);
+    return [JSON.stringify(['part', !a ? '+' : !b ? '-' : '~', name, a?.length ?? null, b?.length ?? null, kind])];
+  });
+}
+// DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes.
+function xmlPart(parts, name) {
+  const text = strict(parts.get(name) ?? reject(`missing part ${JSON.stringify(name)}`));
+  if (text.includes('<!')) reject(`${name} has a DTD, comment or CDATA section`);
+  for (const [, prefix = '', , uri] of text.matchAll(/\sxmlns(?::([^\s=]+))?\s*=\s*(["'])(.*?)\2/g)) {
+    const bound = [...namespaces].find(([, known]) => known === uri)?.[0];
+    if ((bound ?? (namespaces.has(prefix) ? null : prefix)) !== prefix) reject(`${name} rebinds a DrawingML or PresentationML namespace`);
+  }
+  return text;
+}
+function relationships(parts, owner) {
+  const name = owner.replace(/[^/]+$/, '_rels/$&.rels'), map = new Map();
+  for (const [tag] of xmlPart(parts, name).matchAll(/<Relationship\s[^>]*>/g)) {
+    const attribute = key => new RegExp(`\\s${key}="([^"]*)"`).exec(tag)?.[1];
+    const id = attribute('Id');
+    if (id === undefined || map.has(id)) reject(`${name} has a missing or duplicate relationship Id`);
+    map.set(id, { type: attribute('Type') ?? '',
+      target: attribute('TargetMode') === 'External' ? '' : posix.join(posix.dirname(owner), attribute('Target') ?? '') });
+  }
+  return map;
+}
+const decode = text => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));|&/gi, (match, hex, decimal, name) => {
+  const code = hex || decimal ? Number.parseInt(hex ?? decimal, hex ? 16 : 10) : NaN;
+  return entities.get(name) ?? (code <= 0x10ffff ? String.fromCodePoint(code) : reject(`invalid entity ${JSON.stringify(match)}`));
+});
+// Every a:p and a:t tag must be consumed, so text outside a parsed paragraph or run fails instead of going unreported.
+function paragraphs(text, name) {
+  let runs = 0;
+  const lines = [...text.matchAll(/<a:p(?:\s[^>]*?)?(?:\/>|>([^]*?)<\/a:p>)/g)].map(([, inner = '']) =>
+    [...inner.matchAll(/<a:t(?:\s[^>]*?)?(?:\/>|>([^<]*)<\/a:t>)|<a:br[\s>/]/g)]
+      .map(([tag, run = '']) => tag.startsWith('<a:br') ? '\n' : (runs++, decode(run))).join(''));
+  if (lines.length !== count(text, /<a:p[\s>/]/g) || runs !== count(text, /<a:t[\s>/]/g)) reject(`${name} has text outside a parsed paragraph or run`);
+  return lines.filter(Boolean);
+}
+// Slides follow p:sldIdLst through internal relationships; a slide's first text line is its title.
+function deckText(parts) {
+  if (!parts.size) return [];
+  const presentation = 'ppt/presentation.xml', text = xmlPart(parts, presentation), slides = relationships(parts, presentation);
+  const ids = [...text.matchAll(/<p:sldId\s[^>]*?\sr:id="([^"]*)"[^>]*>/g)].map(([, id]) => id), seen = new Set(), lines = [];
+  if (ids.length !== count(text, /<p:sldId[\s>/]/g)) reject('presentation.xml has an unparsed slide id');
+  ids.forEach((id, index) => {
+    const slide = slides.get(id)?.target;
+    if (!/^ppt\/slides\/slide\d+\.xml$/.test(slide) || seen.has(slide)) reject(`slide ${JSON.stringify(id)} is missing, external or repeated`);
+    seen.add(slide);
+    const notes = [...relationships(parts, slide).values()].filter(({ type }) => type.endsWith('/notesSlide'));
+    if (notes.length > 1 || notes.some(({ target }) => !/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(target))) reject(`${slide} has invalid notes`);
+    paragraphs(xmlPart(parts, slide), slide).forEach((line, at) => lines.push([index + 1, at ? 'body' : 'title', line]));
+    for (const { target } of notes) for (const line of paragraphs(xmlPart(parts, target), target)) lines.push([index + 1, 'notes', line]);
+  });
+  return lines;
+}
+// Lines align by kind and text, not slide number, so an inserted slide does not report every later slide as rewritten.
+function textDelta(before, after) {
+  const key = ([, kind, text]) => `${kind}\0${text}`;
+  let head = 0, tail = 0;
+  while (head < before.length && head < after.length && key(before[head]) === key(after[head])) head++;
+  while (tail < before.length - head && tail < after.length - head && key(before.at(-1 - tail)) === key(after.at(-1 - tail))) tail++;
+  const a = before.slice(head, before.length - tail), b = after.slice(head, after.length - tail), width = b.length + 1;
+  if ((a.length + 1) * width > deltaCap) reject('text delta exceeds the comparison cap');
+  const [ka, kb] = [a.map(key), b.map(key)], lcs = new Uint32Array((a.length + 1) * width), out = [];
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+    lcs[i * width + j] = ka[i] === kb[j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+  }
+  for (let i = 0, j = 0; i < a.length || j < b.length;) {
+    if (i < a.length && j < b.length && ka[i] === kb[j]) [i, j] = [i + 1, j + 1];
+    else if (j === b.length || (i < a.length && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) out.push(JSON.stringify(['-', ...a[i++]]));
+    else out.push(JSON.stringify(['+', ...b[j++]]));
+  }
+  return out;
+}
+// Records are JSON lines after an unprefixed header, so neither the patch nor deck text can forge a record.
+function deckSummary(git, decks) {
+  const lines = ['waza-pptx-summary-v1: generated by the review harness from the base and test-merge blobs. It replaces each deck below. ' +
+    'Records are JSON: ["blob", old id, new id, old size, new size]; ["part", op, name, old size, new size, kind] per changed part, ' +
+    'kind "xml" or a verified raster type; then ["-" or "+", slide, "title", "body" or "notes", text] for removed and added lines in presentation order.'];
+  for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
+    const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?
+      git('cat-file', 'blob', oid) : reject(`Binary change to ${JSON.stringify(path)} is not a regular deck file`));
+    let records;
+    try {
+      const [old, now] = sides.map(bytes => bytes ? unzip(bytes) : new Map());
+      records = [...partRecords(old, now), ...textDelta(deckText(old), deckText(now))];
+    } catch (error) {
+      throw new Error(`Binary change to ${JSON.stringify(path)} is not a summarizable deck (${error.message})`);
+    }
+    lines.push(`== ${JSON.stringify(path)}`, JSON.stringify(['blob', sides[0] && oldOid, sides[1] && newOid,
+      sides[0]?.length ?? null, sides[1]?.length ?? null]), ...records);
+  }
+  return decks.length ? `${lines.join('\n')}\n` : '';
+}
 function blob(git, side) {
   if (absent.test(side)) return '';
   const [mode, oid] = side.split(' ');
@@ -307,7 +452,10 @@ function captureSnapshot(source, git) {
   const range = [source.base, source.target, '--'];
   const changes = git(...diffOptions, '--numstat', '-z', ...range).toString().split('\0').filter(Boolean);
   const binaries = new Set(changes.filter(change => change.startsWith('-\t-\t')).map(change => change.slice(4)));
-  const raw = rawChanges(git, range), manifest = binaryManifest(git, raw, binaries);
+  const raw = rawChanges(git, range), decks = raw.filter(({ path }) => binaries.has(path) && deckPath(path));
+  const images = new Set([...binaries].filter(path => !deckPath(path)));
+  if (decks.length + images.size !== binaries.size) throw new Error('Binary diff paths do not match the raw diff');
+  const manifest = deckSummary(git, decks) + binaryManifest(git, raw, images);
   const excluded = paths => paths.map(path => `:(exclude,literal)${path}`);
   const notice = message => console.error(`::notice title=Independent review::${message}`);
   // The tool-free reviewer sees only this patch, so whole functions expose guards and early returns between hunks.
@@ -337,7 +485,7 @@ function captureSnapshot(source, git) {
     patch = fit(['.', ...excluded([...binaries, ...locks.map(({ path }) => path)])], summary);
   }
   if (!patch) throw oversized(locks.length ? `is still over the cap after summarizing lockfiles (summary ${size} bytes)` : 'exceeds the cap');
-  // The manifest alone gives the tool-free reviewer nothing to judge, so a binary-only change is still empty.
+  // Deck and image summaries alone give the tool-free reviewer nothing to judge, so a binary-only change is still empty.
   if (patch.length === Buffer.byteLength(manifest) || patch.includes(0)) {
     throw new Error('Empty or binary diff is not eligible for review');
   }

@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { crc32, deflateSync } = require('node:zlib');
+const { crc32, deflateRawSync, deflateSync } = require('node:zlib');
 const { citedContext } = require('./cited-context.cjs');
 const { review: runReview } = require('./review.cjs');
 const { confirmationSha256, reviewSha256, validateVerdict } = require('./verdict-v1.cjs');
@@ -439,6 +439,94 @@ test('allowlisted raster images are reviewed through an exact blob manifest besi
   assert.ok(captureSnapshot(review(head, tree({ 'notes.txt': near }, head)), git));
   assert.throws(() => captureSnapshot(review(head, tree({ 'notes.txt': near, 'docs/images/shot.png': file(png('c')) }, head)), git),
     { oversize: true });
+});
+
+// Writes the zip layout python-pptx produces; flags are copied into every local and central header.
+const zip = (files, flags = 0) => {
+  const records = [], directory = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content), packed = deflateRawSync(data), path = Buffer.from(name), shared = Buffer.alloc(24), tail = Buffer.alloc(14);
+    shared.writeUInt16LE(flags);
+    shared.writeUInt16LE(8, 2);
+    shared.writeUInt32LE(crc32(data), 8);
+    shared.writeUInt32LE(packed.length, 12);
+    shared.writeUInt32LE(data.length, 16);
+    shared.writeUInt16LE(path.length, 20);
+    tail.writeUInt32LE(offset, 10);
+    records.push(Buffer.from('504b03041400', 'hex'), shared, path, packed);
+    directory.push(Buffer.from('504b010214001400', 'hex'), shared, tail, path);
+    offset += 30 + path.length + packed.length;
+  }
+  const central = Buffer.concat(directory), end = Buffer.alloc(22), entries = Object.keys(files).length;
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(entries, 8);
+  end.writeUInt16LE(entries, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...records, central, end]);
+};
+const namespaces = ['a="http://schemas.openxmlformats.org/drawingml/2006/main"', 'p="http://schemas.openxmlformats.org/presentationml/2006/main"',
+  'r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'].map(binding => `xmlns:${binding}`).join(' ');
+const relationships = (...targets) => '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + targets.map(([id, type, target]) =>
+  `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`).join('') + '</Relationships>';
+const text = lines => lines.map(line => `<a:p><a:pPr/><a:r><a:t>${line}</a:t></a:r></a:p>`).join('');
+// Presentation slide i is stored as slide(n - i), so file-name order is the reverse of presentation order.
+const pptx = (slides, extra = {}) => zip({
+  'ppt/presentation.xml': `<p:presentation ${namespaces}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i}"/>`).join('')}</p:sldIdLst></p:presentation>`,
+  'ppt/_rels/presentation.xml.rels': relationships(...slides.map((_, i) => [`rId${i}`, 'slide', `slides/slide${slides.length - i}.xml`])),
+  ...Object.fromEntries(slides.flatMap(([lines, notes], i) => [
+    [`ppt/slides/slide${slides.length - i}.xml`, `<p:sld ${namespaces}><p:cSld><p:spTree><p:sp><p:txBody>${text(lines)}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>`],
+    [`ppt/slides/_rels/slide${slides.length - i}.xml.rels`, relationships(['rId1', 'notesSlide', `../notesSlides/notesSlide${slides.length - i}.xml`])],
+    [`ppt/notesSlides/notesSlide${slides.length - i}.xml`, `<p:notes ${namespaces}>${text([notes])}</p:notes>`]])),
+  ...extra,
+});
+
+test('generated decks under .docs are reviewed through their slide text delta in presentation order', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = localGit(cwd), o = (...args) => git(...args).toString().trim();
+  const author = ['-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid'];
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'core.autocrlf', 'false');
+  const id = bytes => {
+    writeFileSync(join(cwd, 'blob.tmp'), bytes);
+    return o('hash-object', '-w', 'blob.tmp');
+  };
+  const commit = (files, from) => {
+    if (from) git('read-tree', from);
+    for (const [path, bytes] of Object.entries(files)) git('update-index', '--add', '--cacheinfo', `100644,${id(bytes)},${path}`);
+    git(...author, 'commit', '-q', '--no-gpg-sign', '-m', 'change');
+    return o('rev-parse', 'HEAD');
+  };
+  const capture = (base, files) => {
+    const head = commit(files, base), target = o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge');
+    return captureSnapshot({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base, target, run: '12', attempt: '3' }, git);
+  };
+  const slides = [[['Welcome', 'Matches v1'], 'Intro notes'], [['Run the test', 'waza run'], 'Run notes'], [['Graders'], 'Old notes']];
+  const before = pptx(slides, { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') });
+  const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes']],
+    { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b') });
+  const base = commit({ 'build_deck.py': 'v1\n', '.docs/deck.pptx': before });
+  const [patch, summary] = capture(base, { 'build_deck.py': 'v2\n', '.docs/deck.pptx': after }).split(/^(?=waza-pptx-summary-v1: )/m);
+  assert.match(patch, /^-v1\n\+v2\n$/m);
+  const lines = summary.split('\n');
+  assert.deepEqual(lines.slice(1, 3), ['== ".docs/deck.pptx"', JSON.stringify(['blob', id(before), id(after), before.length, after.length])]);
+  assert.deepEqual(lines.filter(line => line.startsWith('["part"')).map(line => JSON.parse(line)).map(([, op, name, , , kind]) => [op, name, kind]),
+    [['~', 'ppt/media/image1.png', 'png'], ['~', 'ppt/notesSlides/notesSlide1.xml', 'xml'], ['~', 'ppt/slides/slide2.xml', 'xml']]);
+  assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
+    ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']].map(record => JSON.stringify(record)));
+  assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
+  const rejected = [['deck.pptx', after, /is not an allowlisted raster image/], ['.docs/cut.pptx', after.subarray(0, -1), /not a single-disk zip/],
+    ['.docs/slip.pptx', zip({ '../slip.xml': '<x/>' }), /unsafe or duplicate part name "\.\.\/slip\.xml"/],
+    ['.docs/root.pptx', zip({ '/root.xml': '<x/>' }), /unsafe or duplicate part name/],
+    ['.docs/bomb.pptx', zip({ 'bomb.xml': Buffer.alloc(17 * 1024 * 1024) }), /parts exceed 16 MiB decompressed/],
+    ['.docs/locked.pptx', zip({ 'a.xml': '<x/>' }, 1), /unsupported or inconsistent zip entry/],
+    ['.docs/payload.pptx', pptx(slides, { 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not XML or a verified raster/],
+    ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has text outside a parsed paragraph or run/]];
+  for (const [path, bytes, error] of rejected) {
+    assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
+  }
 });
 
 test('failure annotations cannot start another workflow command', () => {

@@ -352,7 +352,8 @@ oversize` error. That route is to split the PR into a
 [stack](../AGENTS.md#pr-size-and-stacking) whose layers each fit; the admin
 lane stays limited to CODEOWNERS paths. The published check for that attempt
 still reads "No eligible verdict"; the run link shows the oversize error. The
-reviewer rejects LFS pointer changes. A binary file may change only at a
+reviewer rejects LFS pointer changes. Apart from generated decks (below), a
+binary file may change only at a
 regular non-executable path under `docs/images/`, `site/public/images/` or
 `web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
 whose structure parses with nonempty image data and nothing after its end
@@ -364,7 +365,20 @@ anyway, so decoding would add parser surface without strengthening it.
 Allowed images
 are omitted from the patch and listed in a trailing `waza-binary-summary-v1`
 section, one JSON record per file with its path, old and new blob IDs and
-sizes (`null` for an absent side). A PR whose only changes are binary still
+sizes (`null` for an absent side). A generated deck, a regular
+non-executable `.docs/<name>.pptx`, is instead read as a zip and replaced by a
+`waza-pptx-summary-v1` section ([#1847](https://github.com/microsoft/waza/issues/1847))
+before that manifest. Its JSON records give the deck's old and new blob IDs and
+sizes, each changed part with its sizes and kind, and the removed and added
+title, body and notes lines in `p:sldIdLst` order, aligned by text so an
+inserted slide does not repeat every later one. A new or changed part must be
+XML or a verified PNG, JPEG, GIF or WebP under `ppt/media/` or
+`docProps/thumbnail.*`. Encryption, ZIP64, comments, extra fields, unsafe or
+duplicate part names, inconsistent headers, more than 16 MiB decompressed,
+and slide or notes XML with a DTD, comment, CDATA, rebound namespace or text
+outside a parsed paragraph fail the job. Changed XML outside slides and notes,
+such as a layout, is listed by name only. A PR whose only changes are binary,
+including a deck, still
 fails as empty. The verdict's source carries `reviewSha256`, the SHA-256 of
 the complete diff for verdicts without findings. For verdicts with findings,
 it also binds the ordered findings (without dispositions) and the exact cited
