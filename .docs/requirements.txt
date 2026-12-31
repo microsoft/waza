@@ -1,1 +1,6 @@
-python-pptx==1.0.2
+# Installed only by build-deck.sh, with --require-hashes, in its Python 3.12 linux/amd64 container.
+python-pptx==1.0.2 --hash=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba
+lxml==6.2.1 --hash=sha256:0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8
+pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+xlsxwriter==3.3.7 --hash=sha256:84de3a3305e003b4d5a8dfaa48af9b62dc0f3c8a216bda967d032e9e6ec738ae

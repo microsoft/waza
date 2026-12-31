@@ -357,7 +357,17 @@ regular non-executable path under `docs/images/`, `site/public/images/` or
 `web/public/`, and only as a PNG, JPEG, GIF or WebP matching its extension
 whose structure parses with nonempty image data and nothing after its end
 marker; any other binary,
-including SVG, symlinks and appended payloads, fails the job. The check does
+including SVG, symlinks and appended payloads, fails the job. The one
+generated binary is `.docs/waza-explained-simply.pptx`
+([#1847](https://github.com/microsoft/waza/issues/1847)). Its record names the
+new blob, the generator `.docs/build_deck.py` and the required `Lint` status,
+and the reviewer judges the generator's text diff. Before any other PR code,
+`Lint` runs `.github/scripts/deck_provenance.sh verify`. It hashes the committed
+deck, exports the generator and its requirements from `HEAD` as regular files,
+and builds the deck twice: a digest-pinned Python 3.12 container installs the
+hash-pinned requirements, then runs a copy of the generator with no network,
+checkout or `.git`. It fails on a non-regular output, if the builds differ, or
+if they differ from the committed bytes. The check does
 not decode pixels: the guarantee is a well-formed raster with nothing
 appended, and valid images can carry arbitrary bytes in ancillary chunks
 anyway, so decoding would add parser surface without strengthening it.
@@ -467,7 +477,8 @@ the App token only writes the check. The `queue` job in
 
 **Human boundary.** CODEOWNERS covers workflows, local actions, CI scripts
 (including release helpers), and external gate inputs such as the strict
-JSON parser and triage helper. Keep review helpers, rubric inputs and new
+JSON parser and triage helper, and the deck's pinned requirements, which
+decide the output `Lint` verifies. Keep review helpers, rubric inputs and new
 transitive CI policy dependencies owned. Keep `require_code_owner_review=true`
 when general approvals become zero. GitHub's [ruleset documentation](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-a-pull-request-before-merging)
 describes mandatory approval for owned paths. The controlled
@@ -594,7 +605,8 @@ workflow budgets. The external `license/cla` check has no job budget here.
 
 | Workflow job IDs | Minutes |
 |---|---:|
-| `go-ci.yml`: `lint-platform` (each matrix worker), `lint`, `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint-platform` (each matrix worker), `linux-gate`, `windows-gate`, `metadata-carry-forward` | 10 |
+| `go-ci.yml`: `lint` (includes the two sealed deck builds) | 15 |
 | `go-ci.yml`: `metadata-validation-wait` (includes waiting for validation) | 110 |
 | `pr-completeness-admission.yml`: `admission` | 10 |
 

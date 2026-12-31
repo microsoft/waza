@@ -5,6 +5,10 @@
 .squad/orchestration-log/** merge=union
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
+# Bash builds the deck, which is compared byte for byte with the generator's output.
+.docs/*.pptx binary
+.docs/build-deck.sh text eol=lf
+.github/scripts/deck_provenance.sh text eol=lf
 # Harbor verifier scripts and exact-byte snapshot/golden fixtures target Linux.
 examples/harbor-export/** text eol=lf
 examples/harbor-run/** text eol=lf
