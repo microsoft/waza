@@ -1291,6 +1291,8 @@ pseudo-versions separately without looking up a tag or release for them.
 If all supported direct modules are pseudo-version pins, the workflow reports
 that nothing was reviewed. Tagged candidates still require complete review
 history and exact-version upstream evidence.
+If a verified exact module tag has no GitHub release, Go Fan records a null
+release and cites the tag's commit instead.
 
 ### Living standup
 
