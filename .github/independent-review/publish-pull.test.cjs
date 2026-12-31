@@ -64,7 +64,7 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   const check = await planCheck(f.get, identity, bytes(verdict));
   assert.equal(check.output.text, undefined);
   const refuted = { ...verdict, findings: [{ severity: 'medium', path: 'a.go', line: 4, message: 'Unknown key.', disposition: 'refuted' }],
-    confirmer: [{ requested: 'claude-sonnet-5.5', model: 'claude-sonnet-5.5', family: 'claude', responseId: 'confirm' }] };
+    confirmer: [{ requested: 'claude-haiku-5.5', model: 'claude-haiku-5.5', family: 'claude', responseId: 'confirm' }] };
   const context = '{"target":"ccc","files":[{"path":"a.go","kind":"whole","excerpts":[{"startLine":1,"text":"safe"}]}]}';
   assert.equal((await planCheck(f.get, identity, bytes(refuted), 'reviewed\n', context)).conclusion, 'failure');
   refuted.source = { ...source, reviewSha256: confirmationSha256('reviewed\n', refuted.findings, context) };
@@ -74,7 +74,7 @@ test('only the current bound main attempt and its exact artifact can pass', asyn
   assert.equal((await planCheck(f.get, identity, bytes({
     ...refuted, findings: [{ ...refuted.findings[0], line: 5 }],
   }), 'reviewed\n', context)).conclusion, 'failure');
-  assert.match(advisory.output.summary, /claude-sonnet-5\.5 refuted 1 advisory finding/);
+  assert.match(advisory.output.summary, /claude-haiku-5\.5 refuted 1 advisory finding/);
   assert.equal(advisory.output.text, '- Advisory (medium) `a.go:4`: Unknown key.');
   assert.equal(await publish(f.get, (route, method, body) => {
     assert.deepEqual([route, method, body.conclusion, body.head_sha], [`${repo}/check-runs`, 'POST', 'success', head]);
