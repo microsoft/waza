@@ -370,7 +370,9 @@ non-executable `.docs/<name>.pptx`, is instead read as a zip and replaced by a
 `waza-pptx-summary-v1` section ([#1847](https://github.com/microsoft/waza/issues/1847))
 before that manifest. Its JSON records give the deck's old and new blob IDs and
 sizes, each changed part with its sizes and kind, the added and removed
-relationships of each changed relationship part, and the removed and added
+relationships of each changed relationship part, the removed and added tags
+(each with the text that follows it) of a changed `[Content_Types].xml`,
+`ppt/presentation.xml` or `docProps` part, and the removed and added
 title, body and notes lines in `p:sldIdLst` order, aligned by text so an
 inserted slide does not repeat every later one. Each slide or notes
 relationship reference (`r:id`, `r:embed` and similar) is a `ref` line naming

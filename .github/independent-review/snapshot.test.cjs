@@ -566,6 +566,11 @@ test('generated decks under .docs are reviewed through their slide text delta in
   const hover = capture(commit({ '.docs/anchor.pptx': anchored('After', 'a\tb') }, base), { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored('After', 'a&#x9;b', 'hlinkMouseOver') });
   assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 7`],
     ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 7`]].map(record => JSON.stringify(record)));
+  // Package metadata is listed tag by tag, so an equal-length title change is not hidden behind unchanged part sizes.
+  const titled = title => pptx(slides, { 'docProps/core.xml': `<cp:coreProperties><dc:title>${title}</dc:title></cp:coreProperties>` });
+  const meta = capture(commit({ '.docs/meta.pptx': titled('Alpha') }, base), { 'build_deck.py': 'v7\n', '.docs/meta.pptx': titled('Omega') });
+  assert.deepEqual(meta.split('\n').filter(line => /^\["[-+]","docProps/.test(line)), [['-', 'docProps/core.xml', 'xml', '<dc:title>Alpha'],
+    ['+', 'docProps/core.xml', 'xml', '<dc:title>Omega']].map(record => JSON.stringify(record)));
 });
 
 test('failure annotations cannot start another workflow command', () => {
