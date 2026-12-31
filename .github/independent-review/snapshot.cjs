@@ -194,15 +194,20 @@ const deckPath = path => /^\.docs\/[^/]+\.pptx$/.test(path);
 const deckCap = 16 * 1024 * 1024, deltaCap = 4_000_000;
 const media = /^(?:ppt\/media\/[^/]+|docProps\/thumbnail\.[^/]+)$/;
 // Text is extracted from slides and notes and relationship changes are listed, so only these XML parts may change.
-const modeled = /^(?:\[Content_Types\]\.xml|ppt\/presentation\.xml|ppt\/slides\/slide\d+\.xml|ppt\/notesSlides\/notesSlide\d+\.xml|docProps\/(?:app|core)\.xml|(?:[^/]+\/)*_rels\/[^/]+\.rels)$/;
+const modeled = /^(?:\[Content_Types\]\.xml|ppt\/presentation\.xml|ppt\/slides\/slide\d+\.xml|ppt\/notesSlides\/notesSlide\d+\.xml|docProps\/(?:app|core)\.xml|(?:[^/]+\/)*_rels\/[^/]*\.rels)$/;
+const pages = /^ppt\/(?:slides\/slide|notesSlides\/notesSlide)\d+\.xml$/, bullet = /^a:bu(?:AutoNum|Blip|Char|Font|FontTx|None)$/;
+const packageRelationships = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const relsOf = owner => owner.replace(/[^/]*$/, '_rels/$&.rels');
 const metadata = /^(?:\[Content_Types\]\.xml|ppt\/presentation\.xml|docProps\/(?:app|core)\.xml)$/;
 const namespaces = new Map([['a', 'http://schemas.openxmlformats.org/drawingml/2006/main'],
   ['p', 'http://schemas.openxmlformats.org/presentationml/2006/main'],
   ['r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships']]);
 const entities = new Map([['lt', '<'], ['gt', '>'], ['amp', '&'], ['quot', '"'], ['apos', "'"]]);
-const strict = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+// Entry names keep any byte-order mark, so a renamed part cannot pass as the part it imitates.
+const strict = (bytes, ignoreBOM = false) => new TextDecoder('utf-8', { fatal: true, ignoreBOM }).decode(bytes);
 const reject = reason => { throw new Error(reason); };
-const count = (text, pattern) => text.match(pattern)?.length ?? 0;
+// Only space, tab, carriage return and line feed are XML whitespace; JavaScript's trim would also skip a no-break space.
+const blank = text => /^[ \t\r\n]*$/.test(text);
 // Reads only the layout python-pptx writes: entries contiguous from offset 0 to the central directory, local headers that
 // repeat the central ones, and no comment, extra field (so no ZIP64), encryption or data descriptor.
 function unzip(b) {
@@ -218,7 +223,7 @@ function unzip(b) {
       b.readUInt32LE(next) !== 0x04034b50 || b.readUInt16LE(next + 28) !== 0 ||
       !b.subarray(next + 6, next + 28).equals(b.subarray(at + 8, at + 30)) ||
       !b.subarray(next + 30, data).equals(b.subarray(name, name + length))) reject('unsupported or inconsistent zip entry');
-    const path = strict(b.subarray(name, name + length));
+    const path = strict(b.subarray(name, name + length), true);
     if (path.split('/').some(part => ['', '.', '..'].includes(part) || /[\\:\0]/.test(part)) || folded.has(path.toLowerCase()))
       reject(`unsafe or duplicate part name ${JSON.stringify(path)}`);
     folded.add(path.toLowerCase());
@@ -236,21 +241,24 @@ function unzip(b) {
   if (at !== end || next !== start) reject('zip entries are not contiguous');
   return parts;
 }
-// A new or changed part must be modeled XML or a verified raster image in the deck's media; unchanged parts are not listed.
-function partRecords(old, now) {
+// A new or changed part must be modeled XML or a verified raster image in the deck's media; unchanged parts are not listed. A
+// changed slide or notes part must also be read from p:sldIdLst on each side that has it, so none can change unread.
+function partRecords(old, now, reached) {
   return [...new Set([...old.keys(), ...now.keys()])].sort().flatMap(name => {
     const [a, b] = [old.get(name), now.get(name)];
     if (a && b && a.equals(b)) return [];
     const raster = media.test(name) && rasters.find(([extension]) => extension.test(name))?.[1];
     const kind = !raster && !modeled.test(name) ? false : !b ? null : raster ? raster(b) && raster.name : strict(b) !== undefined && 'xml';
     if (kind === false) reject(`changed part ${JSON.stringify(name)} is not slide, notes or relationship XML or a verified raster image`);
-    const [was, is] = [a, b].map(bytes => new Set(bytes && name.endsWith('.rels') ? relationTags(strict(bytes), name) : []));
+    if (pages.test(name) && [a, b].some((bytes, side) => bytes && !reached[side].has(name))) reject(`changed part ${JSON.stringify(name)} is not a slide or notes page of the deck`);
+    const [was, is] = [[old, a], [now, b]].map(([parts, bytes]) => new Set(bytes && name.endsWith('.rels') ? [...relationships(parts, name).values()].map(({ tag }) => tag) : []));
     // Package metadata and presentation XML have no other model, so their removed and added tags are listed with the text after each.
-    const pieces = bytes => bytes ? tokens(strict(bytes), name, /<[^<>]*>[^<>]*|[^<>]+/g).map(piece => [name, 'xml', piece]) : [];
+    const [before, after] = [a, b].map(bytes => bytes && metadata.test(name) ? tokens(strict(bytes), name, /<[^<>]*>[^<>]*|[^<>]+/g) : []);
     return [JSON.stringify(['part', !a ? '+' : !b ? '-' : '~', name, a?.length ?? null, b?.length ?? null, kind]),
       ...[...was].filter(tag => !is.has(tag)).map(tag => JSON.stringify(['rel', '-', name, tag])),
       ...[...is].filter(tag => !was.has(tag)).map(tag => JSON.stringify(['rel', '+', name, tag])),
-      ...(metadata.test(name) ? textDelta(pieces(a), pieces(b)) : [])];
+      ...align(before, after).flatMap(([i, j]) =>
+        i === null ? [JSON.stringify(['+', name, 'xml', after[j]])] : j === null ? [JSON.stringify(['-', name, 'xml', before[i]])] : [])];
   });
 }
 // Attributes are read in sequence and must cover the whole tag, so no value can hide or forge another attribute. Literal
@@ -261,33 +269,73 @@ function attributes(tag, name) {
     map.set(key, map.has(key) ? reject(`${name} repeats ${key}`) : decode((double ?? single).replace(/\r\n?|[\t\n]/g, ' ')));
   return /^<[^\s/>]+\s*\/?>$/.test(tag.replace(pattern, '')) ? map : reject(`${name} has an unparsed attribute`);
 }
-// Unique Ids make each tag distinct, so the set difference lists every added and removed relationship. The root must be the
-// only namespace declaration and bind the package relationships namespace, or an OPC reader would ignore every tag.
-function relationTags(text, name) {
-  if (text.match(/<[^?][^<>]*>/)?.[0] !== '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' ||
-    count(text, /\sxmlns[\s:=]/g) !== 1) reject(`${name} is not in the package relationships namespace`);
-  const tags = [...text.matchAll(/<Relationship\s[^<>]*>/g)].map(([tag]) => tag), ids = tags.map(tag => attributes(tag, name).get('Id'));
-  if (ids.includes(undefined) || new Set(ids).size !== ids.length) reject(`${name} has a missing or duplicate relationship Id`);
-  return tags.length === count(text, /<(?:[^\s<>/:]+:)?Relationship[\s/>]/g) ? tags : reject(`${name} has an unparsed relationship`);
-}
-// DTDs, comments and CDATA could hide or invent text, and the extractor relies on the a, p and r prefixes. Line endings are
-// normalized as an XML parser would, so a literal line break and a character reference stay distinct.
+// DTDs, comments and CDATA could hide or invent text. Line endings are normalized as an XML parser would, so a literal line
+// break and a character reference stay distinct.
 function xmlPart(parts, name) {
   const text = strict(parts.get(name) ?? reject(`missing part ${JSON.stringify(name)}`)).replace(/\r\n?/g, '\n');
-  if (text.includes('<!')) reject(`${name} has a DTD, comment or CDATA section`);
-  for (const [, prefix = '', , uri] of text.matchAll(/\sxmlns(?::([^\s=]+))?\s*=\s*(["'])(.*?)\2/g)) {
-    const bound = [...namespaces].find(([, known]) => known === uri)?.[0];
-    if ((bound ?? (namespaces.has(prefix) ? null : prefix)) !== prefix) reject(`${name} rebinds a DrawingML or PresentationML namespace`);
-  }
-  return text;
+  return text.includes('<!') ? reject(`${name} has a DTD, comment or CDATA section`) : text;
 }
-function relationships(parts, owner) {
-  const name = owner.replace(/[^/]+$/, '_rels/$&.rels'), map = new Map();
-  for (const tag of relationTags(xmlPart(parts, name), name)) {
-    const values = attributes(tag, name), target = values.get('Target') ?? '';
-    map.set(values.get('Id'), { type: values.get('Type') ?? '',
-      target: values.get('TargetMode') === 'External' ? `external ${target}` : posix.resolve('/', posix.dirname(owner), target).slice(1) });
-  }
+// One document: an optional declaration, then one root element whose tags nest and close in order, every prefix bound in scope
+// and the a, p and r namespaces bound only to those prefixes, as read from decoded attributes; text outside the root must be
+// whitespace. visit gets each opening and closing tag, and text gets the raw character data inside the root.
+function walk(xml, name, visit, text) {
+  const stack = [];
+  let rooted = false;
+  tokens(xml, name).forEach((token, index) => {
+    if (token[0] !== '<') {
+      if (stack.length) text(token);
+      else if (!blank(token)) reject(`${name} has text outside its root element`);
+      return;
+    }
+    if (token.startsWith('<?')) {
+      if (index || !/^<\?xml\s[^<>]*\?>$/.test(token)) reject(`${name} has a misplaced processing instruction`);
+      return;
+    }
+    const [, close, tag] = /^<(\/?)([^\s/>]+)/.exec(token) ?? reject(`${name} has an unnamed tag`);
+    if (close) {
+      if (!/^<\/[^\s/>]+\s*>$/.test(token) || stack.pop()?.tag !== tag) reject(`${name} has an unmatched closing tag ${JSON.stringify(token)}`);
+      visit({ tag, close: true });
+      return;
+    }
+    if (rooted && !stack.length) reject(`${name} has more than one root element`);
+    const values = attributes(token, name), inherited = stack.at(-1)?.scope ?? new Map([['xml', 'http://www.w3.org/XML/1998/namespace']]);
+    let scope = inherited;
+    for (const [key, uri] of values) {
+      if (key !== 'xmlns' && !key.startsWith('xmlns:')) continue;
+      const prefix = key.slice(6), bound = [...namespaces].find(([, known]) => known === uri)?.[0];
+      if (!uri || ['xml', 'xmlns'].includes(prefix) || (bound ?? (namespaces.has(prefix) ? null : prefix)) !== prefix)
+        reject(`${name} binds a namespace noncanonically`);
+      if (scope === inherited) scope = new Map(inherited);
+      scope.set(prefix, uri);
+    }
+    for (const qualified of [tag, ...values.keys()]) {
+      const prefix = qualified.includes(':') ? qualified.slice(0, qualified.indexOf(':')) : '';
+      if (prefix && prefix !== 'xmlns' && !scope.has(prefix)) reject(`${name} uses the unbound prefix ${prefix}`);
+    }
+    rooted = true;
+    const single = token.endsWith('/>');
+    visit({ tag, values, token, single, depth: stack.length });
+    if (!single) stack.push({ tag, scope });
+  });
+  if (!rooted || stack.length) reject(`${name} has no complete root element`);
+}
+// A relationship part holds only package relationships under its namespaced root, each with a unique Id and an internal target
+// that exists in the deck or an external one, so every relationship a reader follows is listed and resolvable.
+function relationships(parts, name) {
+  const owner = name.replace(/(^|\/)_rels\/([^/]*)\.rels$/, '$1$2'), map = new Map();
+  walk(xmlPart(parts, name), name, ({ tag, values, token, close, depth }) => {
+    if (close) return;
+    const keys = [...values.keys()], mode = values.get('TargetMode');
+    if (depth ? depth !== 1 || tag !== 'Relationship' || keys.some(key => !['Id', 'Type', 'Target', 'TargetMode'].includes(key)) ||
+      !values.get('Id') || !values.has('Type') || !values.has('Target') || ![undefined, 'Internal', 'External'].includes(mode) :
+      tag !== 'Relationships' || keys.join() !== 'xmlns' || values.get('xmlns') !== packageRelationships) reject(`${name} is not a package relationships part`);
+    if (!depth) return;
+    const [id, target] = [values.get('Id'), values.get('Target')];
+    const resolved = mode === 'External' ? `external ${target}` : posix.resolve('/', posix.dirname(owner), target).slice(1);
+    if (map.has(id)) reject(`${name} repeats relationship Id ${JSON.stringify(id)}`);
+    if (mode !== 'External' && !parts.has(resolved)) reject(`${name} targets missing part ${JSON.stringify(resolved)}`);
+    map.set(id, { type: values.get('Type'), target: resolved, tag: token });
+  }, raw => blank(raw) || reject(`${name} has text between relationships`));
   return map;
 }
 const decode = text => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));|&/gi, (match, hex, decimal, name) => {
@@ -299,77 +347,114 @@ function tokens(xml, name, pattern = /<[^<>]*>|[^<>]+/g) {
   const list = xml.match(pattern) ?? [];
   return list.reduce((length, token) => length + token.length, 0) === xml.length ? list : reject(`${name} has a stray angle bracket`);
 }
-// One pass lists paragraphs, r: references and the attributes of slide names, shape properties and hyperlinks in document
-// order. A reference inside a paragraph carries its code-point offset, or its run's start-end span once that run closes, so
-// none can move to or cover other text unreported. Hidden shapes and slides fail, so unhiding never reveals unreported text.
+// One walk lists paragraphs, each with its level and bullet elements as marks, and "element" lines in document order: hyperlinks,
+// bullets outside paragraphs, named slides and shapes, and any element with an r: attribute. An element line names the element
+// and its attributes except id, with r: values resolved; inside a paragraph it carries its code-point offset, or its run's
+// start-end span once that run closes, so none can move to or cover other text unreported. Text outside a:t and hidden shapes
+// or slides fail, so nothing a reader sees goes unreported.
 function contentLines(parts, name, rels) {
-  const xml = xmlPart(parts, name), lines = [];
-  let paragraph = null, run = null, points = 0, span = null, held = [];
-  if (/\s(?:hidden|show)\s*=/.test(xml)) reject(`${name} has a hidden shape or slide`);
-  for (const token of tokens(xml, name)) {
-    if (token[0] !== '<') { if (run !== null) run += decode(token); continue; }
-    const [, close, tag] = /^<(\/?)([^\s/>]*)/.exec(token), single = token.endsWith('/>');
-    if ((run !== null && token !== '</a:t>') || (close && !/^<\/[^\s/>]+\s*>$/.test(token))) reject(`${name} has markup inside a text run or closing tag`);
-    if (!close && (/\sr:/.test(token) || /^(?:p:cSld|p:cNvPr|a:hlink\w+)$/.test(tag))) for (const [key, value] of attributes(token, name)) {
-      if (!key.startsWith('r:')) { if (key !== 'id') lines.push(['attr', `${tag} ${key}=${JSON.stringify(value)}`]); continue; }
-      const { type, target } = (rels ??= relationships(parts, name)).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
-      const ref = `${tag} ${key} ${type.split('/').at(-1)} ${target}`;
-      if (span !== null) held.push(ref);
-      else lines.push(['ref', paragraph === null ? ref : `${ref} at ${points}`]);
+  const lines = [];
+  let paragraph = null, run = null, points = 0, span = null, held = [], marks = [];
+  const element = (tag, values) => [tag, ...[...values].filter(([key]) => key !== 'id').map(([key, value]) => {
+    if (!key.startsWith('r:') || !value) return `${key}=${JSON.stringify(value)}`;
+    const { type, target } = (rels ??= relationships(parts, relsOf(name))).get(value) ?? reject(`${name} references a missing relationship ${JSON.stringify(value)}`);
+    return `${key}=${JSON.stringify(`${type.split('/').at(-1)} ${target}`)}`;
+  })].join(' ');
+  walk(xmlPart(parts, name), name, ({ tag, values, close, single }) => {
+    if (run !== null && !(close && tag === 'a:t')) reject(`${name} has markup inside a text run`);
+    if (!close) {
+      if ([...values.keys()].some(key => /^(?:[^:]+:)?(?:hidden|show)$/.test(key))) reject(`${name} has a hidden shape or slide`);
+      const line = element(tag, values);
+      if (paragraph !== null && (bullet.test(tag) || (tag === 'a:pPr' && values.has('lvl')))) marks.push(bullet.test(tag) ? line : `a:pPr lvl=${JSON.stringify(values.get('lvl'))}`);
+      else if (bullet.test(tag) || /^a:hlink/.test(tag) || [...values.keys()].some(key => key.startsWith('r:')) || (/^(?:p:cSld|p:cNvPr)$/.test(tag) && line !== tag)) {
+        if (span !== null) held.push(line);
+        else lines.push(['element', paragraph === null ? line : `${line} at ${points}`]);
+      }
     }
-    if (tag === 'a:p' && !single) {
-      if (!close === (paragraph !== null) || span !== null) reject(`${name} has a nested or unmatched paragraph`);
-      if (close) lines.push(['text', paragraph]);
-      [paragraph, points] = [close ? null : '', 0];
-    } else if (/^a:(?:r|fld)$/.test(tag) && !single && paragraph !== null) {
-      if (!close === (span !== null)) reject(`${name} has a nested or unmatched run`);
-      if (close) lines.push(...held.map(ref => ['ref', `${ref} at ${span}-${points}`]));
+    if (single) {
+      if (tag === 'a:br' && paragraph !== null) [paragraph, points] = [`${paragraph}\n`, points + 1];
+    } else if (tag === 'a:p') {
+      if (!close && paragraph !== null) reject(`${name} has a nested or unmatched paragraph`);
+      if (close && (paragraph || marks.length)) lines.push(['text', paragraph, ...(marks.length ? [marks.join(' ')] : [])]);
+      [paragraph, points, marks] = [close ? null : '', 0, []];
+    } else if ((tag === 'a:r' || tag === 'a:fld') && paragraph !== null) {
+      if (!close && span !== null) reject(`${name} has a nested run`);
+      if (close) lines.push(...held.map(line => ['element', `${line} at ${span}-${points}`]));
       [span, held] = [close ? null : points, []];
-    } else if (tag === 'a:t' && !single) {
-      if (paragraph === null || !close === (run !== null)) reject(`${name} has text outside a paragraph run`);
+    } else if (tag === 'a:t') {
+      if (!close && paragraph === null) reject(`${name} has text outside a paragraph`);
       if (close) [paragraph, points] = [paragraph + run, points + [...run].length];
       run = close ? null : '';
-    } else if (tag === 'a:br' && !close && paragraph !== null) [paragraph, points] = [`${paragraph}\n`, points + 1];
-  }
-  return paragraph === null ? lines.filter(([kind, text]) => kind !== 'text' || text) : reject(`${name} has an unclosed paragraph`);
-}
-// Slides follow p:sldIdLst through internal relationships; a slide's first paragraph is its title, and each r: reference
-// becomes a "ref" line naming its resolved type and target, so switching a slide to another existing part is reported.
-function deckText(parts) {
-  if (!parts) return [];
-  const presentation = 'ppt/presentation.xml', ids = tokens(xmlPart(parts, presentation), presentation).filter(token => /^<p:sldId[\s/>]/.test(token));
-  const slides = relationships(parts, presentation), seen = new Set(), lines = [];
-  ids.forEach((token, index) => {
-    const id = attributes(token, presentation).get('r:id'), slide = slides.get(id)?.target;
-    if (!/^ppt\/slides\/slide\d+\.xml$/.test(slide) || seen.has(slide)) reject(`slide ${JSON.stringify(id)} is missing, external or repeated`);
-    seen.add(slide);
-    const rels = relationships(parts, slide), notes = [...rels.values()].filter(({ type }) => type.endsWith('/notesSlide'));
-    if (notes.length > 1 || notes.some(({ target }) => !/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(target))) reject(`${slide} has invalid notes`);
-    let titled = false;
-    lines.push([index + 1, 'slide', '']);
-    for (const [kind, text] of contentLines(parts, slide, rels)) lines.push([index + 1, kind !== 'text' ? kind : titled ? 'body' : (titled = true, 'title'), text]);
-    for (const { target } of notes) for (const [kind, text] of contentLines(parts, target)) lines.push([index + 1, kind === 'text' ? 'notes' : `notes ${kind}`, text]);
+    }
+  }, raw => {
+    if (run !== null) run += decode(raw);
+    else if (!blank(raw)) reject(`${name} has text outside a text run`);
   });
   return lines;
 }
-// Lines align by kind and text, not slide number, so an inserted slide does not report every later slide as rewritten. Each slide
-// opens with a "slide" line, so a line can only match across a slide boundary when that boundary is itself reported.
-function textDelta(before, after) {
-  const key = ([, kind, text]) => `${kind}\0${text}`;
+// Slides follow p:sldIdLst through internal relationships, each followed by its notes; a slide's first paragraph is its title.
+function deckText(parts) {
+  const reached = new Set(), slides = [], ids = [], presentation = 'ppt/presentation.xml';
+  if (!parts) return { slides, reached };
+  walk(xmlPart(parts, presentation), presentation, ({ tag, values }) => tag === 'p:sldId' && values && ids.push(values.get('r:id')), () => {});
+  const targets = relationships(parts, relsOf(presentation));
+  for (const id of ids) {
+    const slide = targets.get(id)?.target;
+    if (!/^ppt\/slides\/slide\d+\.xml$/.test(slide) || reached.has(slide)) reject(`slide ${JSON.stringify(id)} is missing, external or repeated`);
+    reached.add(slide);
+    const rels = relationships(parts, relsOf(slide)), notes = [...rels.values()].filter(({ type }) => type.endsWith('/notesSlide'));
+    if (notes.length > 1 || notes.some(({ target }) => !/^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(target))) reject(`${slide} has invalid notes`);
+    let titled = false;
+    const lines = contentLines(parts, slide, rels).map(([kind, ...rest]) => [kind !== 'text' ? kind : titled ? 'body' : (titled = true, 'title'), ...rest]);
+    for (const { target } of notes) {
+      reached.add(target);
+      lines.push(...contentLines(parts, target).map(([kind, ...rest]) => [kind === 'text' ? 'notes' : `notes ${kind}`, ...rest]));
+    }
+    slides.push(lines);
+  }
+  return { slides, reached };
+}
+// Edit script of the longest common subsequence of two key lists: [i, j] matches, [i, null] removes and [null, j] adds.
+function align(ka, kb) {
   let head = 0, tail = 0;
-  while (head < before.length && head < after.length && key(before[head]) === key(after[head])) head++;
-  while (tail < before.length - head && tail < after.length - head && key(before.at(-1 - tail)) === key(after.at(-1 - tail))) tail++;
-  const a = before.slice(head, before.length - tail), b = after.slice(head, after.length - tail), width = b.length + 1;
-  if ((a.length + 1) * width > deltaCap) reject('text delta exceeds the comparison cap');
-  const [ka, kb] = [a.map(key), b.map(key)], lcs = new Uint32Array((a.length + 1) * width), out = [];
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
-    lcs[i * width + j] = ka[i] === kb[j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+  while (head < ka.length && head < kb.length && ka[head] === kb[head]) head++;
+  while (tail < ka.length - head && tail < kb.length - head && ka.at(-1 - tail) === kb.at(-1 - tail)) tail++;
+  const n = ka.length - head - tail, m = kb.length - head - tail, width = m + 1;
+  if ((n + 1) * width > deltaCap) reject('delta exceeds the comparison cap');
+  const lcs = new Uint32Array((n + 1) * width), steps = Array.from({ length: head }, (_, i) => [i, i]);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    lcs[i * width + j] = ka[head + i] === kb[head + j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
   }
-  for (let i = 0, j = 0; i < a.length || j < b.length;) {
-    if (i < a.length && j < b.length && ka[i] === kb[j]) [i, j] = [i + 1, j + 1];
-    else if (j === b.length || (i < a.length && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) out.push(JSON.stringify(['-', ...a[i++]]));
-    else out.push(JSON.stringify(['+', ...b[j++]]));
+  for (let i = 0, j = 0; i < n || j < m;) {
+    if (i < n && j < m && ka[head + i] === kb[head + j]) steps.push([head + i++, head + j++]);
+    else if (j === m || (i < n && lcs[(i + 1) * width + j] >= lcs[i * width + j + 1])) steps.push([head + i++, null]);
+    else steps.push([null, head + j++]);
   }
+  for (let i = tail; i > 0; i--) steps.push([ka.length - i, kb.length - i]);
+  return steps;
+}
+// Identical slides align first, then the rest by title text within each gap, and lines align only inside a slide pair, so a line moved
+// to another slide is reported on both and an inserted or removed slide is listed whole.
+function slideDelta(before, after) {
+  const out = [], whole = slide => JSON.stringify(slide), title = slide => JSON.stringify(slide.find(([kind]) => kind === 'title')?.[1] ?? null);
+  let gap = [[], []];
+  const flush = () => {
+    const [olds, news] = gap;
+    for (const [x, y] of align(olds.map(at => title(before[at])), news.map(at => title(after[at])))) {
+      const [o, n] = [x === null ? null : olds[x], y === null ? null : news[y]], [a, b] = [before[o] ?? [], after[n] ?? []];
+      out.push(JSON.stringify(['slide', o === null ? null : o + 1, n === null ? null : n + 1]));
+      for (const [i, j] of align(a.map(whole), b.map(whole))) {
+        if (i === null) out.push(JSON.stringify(['+', n + 1, ...b[j]]));
+        else if (j === null) out.push(JSON.stringify(['-', o + 1, ...a[i]]));
+      }
+    }
+    gap = [[], []];
+  };
+  for (const [i, j] of align(before.map(whole), after.map(whole))) {
+    if (i !== null && j !== null) flush();
+    else gap[i === null ? 1 : 0].push(i ?? j);
+  }
+  flush();
   return out;
 }
 // Records are JSON lines after an unprefixed header, so neither the patch nor deck text can forge a record.
@@ -378,17 +463,18 @@ function deckSummary(git, decks) {
     'Records are JSON: ["blob", old id, new id, old size, new size]; ["part", op, name, old size, new size, kind] per changed part, ' +
     'kind "xml" or a verified raster type, followed for a relationship part by ["rel", "-" or "+", part, tag] per removed or added relationship ' +
     'and for [Content_Types].xml, ppt/presentation.xml or a docProps part by ["-" or "+", part, "xml", tag and the text after it]; ' +
-    'then ["-" or "+", slide, kind, text] for removed and added lines in presentation and document order, kind "slide" (empty text, ' +
-    'opening each slide), "title", "body", "ref", "attr", "notes", "notes ref" or "notes attr"; a ref names its element, attribute, ' +
-    'relationship type and target and, ' +
-    'inside a paragraph, ends with "at" and its code-point offset, or its text run\'s start-end span.'];
+    'then, in presentation order, ["slide", old number, new number] (null for an absent side) per changed, added or removed slide, ' +
+    'followed by ["-" or "+", slide, kind, text, marks] per removed or added line in document order. Kind is "title", "body", ' +
+    '"notes", "element" or "notes element"; marks, when present, are a paragraph\'s level and bullet elements. An element line names ' +
+    'the element and its attributes except id, with r: values resolved to relationship type and target, and inside a paragraph ends ' +
+    'with "at" and its code-point offset, or its text run\'s start-end span.'];
   for (const { path, oldMode, newMode, oldOid, newOid } of decks) {
     const sides = [[oldMode, oldOid], [newMode, newOid]].map(([mode, oid]) => mode === '000000' ? null : mode === '100644' ?
       git('cat-file', 'blob', oid) : reject(`Binary change to ${JSON.stringify(path)} is not a regular deck file`));
     let records;
     try {
-      const [old, now] = sides.map(bytes => bytes && unzip(bytes));
-      records = [...partRecords(old ?? new Map(), now ?? new Map()), ...textDelta(deckText(old), deckText(now))];
+      const [old, now] = sides.map(bytes => bytes && unzip(bytes)), [before, after] = [old, now].map(deckText);
+      records = [...partRecords(old ?? new Map(), now ?? new Map(), [before.reached, after.reached]), ...slideDelta(before.slides, after.slides)];
     } catch (error) {
       throw new Error(`Binary change to ${JSON.stringify(path)} is not a summarizable deck (${error.message})`);
     }

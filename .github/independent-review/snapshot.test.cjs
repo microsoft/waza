@@ -470,9 +470,13 @@ const namespaces = ['a="http://schemas.openxmlformats.org/drawingml/2006/main"',
   'r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'].map(binding => `xmlns:${binding}`).join(' ');
 const relationships = (...targets) => '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + targets.map(([id, type, target, mode]) =>
   `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`).join('') + '</Relationships>';
-const text = lines => lines.map(line => `<a:p><a:pPr/><a:r><a:t>${line}</a:t></a:r></a:p>`).join('');
+// A line is its text, or [paragraph properties, text] for a paragraph with a bullet or level.
+const text = lines => lines.map(line => {
+  const [props, words] = Array.isArray(line) ? line : ['', line];
+  return `<a:p>${props ? `<a:pPr>${props}</a:pPr>` : '<a:pPr/>'}<a:r><a:t>${words}</a:t></a:r></a:p>`;
+}).join('');
 // Presentation slide i is stored as slide(n - i), so file-name order is the reverse of presentation order.
-const pptx = (slides, extra = {}) => zip({
+const deckFiles = (slides, extra = {}) => ({
   'ppt/presentation.xml': `<p:presentation ${namespaces}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i}"/>`).join('')}</p:sldIdLst></p:presentation>`,
   'ppt/_rels/presentation.xml.rels': relationships(...slides.map((_, i) => [`rId${i}`, 'slide', `slides/slide${slides.length - i}.xml`])),
   ...Object.fromEntries(slides.flatMap(([lines, notes, shape = ''], i) => [
@@ -481,6 +485,8 @@ const pptx = (slides, extra = {}) => zip({
     [`ppt/notesSlides/notesSlide${slides.length - i}.xml`, `<p:notes ${namespaces}>${text([notes])}</p:notes>`]])),
   ...extra,
 });
+const pptx = (slides, extra) => zip(deckFiles(slides, extra));
+const jsonLines = list => list.map(record => JSON.stringify(record));
 
 test('generated decks under .docs are reviewed through their slide text delta in presentation order', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'waza-review-'));
@@ -503,84 +509,115 @@ test('generated decks under .docs are reviewed through their slide text delta in
     const head = commit(files, base), target = o(...author, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', 'merge');
     return captureSnapshot({ event: 'pull_request', repository: 'microsoft/waza', pr: 42, head, base, target, run: '12', attempt: '3' }, git);
   };
+  let version = 0;
+  const delta = (from, to, pattern = /^\["(?:[-+]",\d|slide")/) => capture(commit({ '.docs/case.pptx': from }, base),
+    { 'build_deck.py': `case ${++version}\n`, '.docs/case.pptx': to }).split('\n').filter(line => pattern.test(line));
   const slides = [[['Welcome', 'Matches v1'], 'Intro notes'], [['Run the test', 'waza run'], 'Run notes'], [['Graders'], 'Old notes']];
   const kept = { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('a') }, before = pptx(slides, kept);
-  const link = ['rId2', 'hyperlink', 'https://example.invalid/', 'External'], linked = '<p:nvSpPr><p:cNvPr id="2" name="x"><a:hlinkClick r:id="rId2"/></p:cNvPr></p:nvSpPr>';
+  const notes = ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link = ['rId2', 'hyperlink', 'https://example.invalid/', 'External'];
+  const linked = '<p:nvSpPr><p:cNvPr id="2" name="x"><a:hlinkClick r:id="rId2"/></p:cNvPr></p:nvSpPr>';
   const after = pptx([slides[0], [['Run the test', 'waza run --strict &amp; more'], 'Run notes'], [['Graders'], 'New notes', linked]],
-    { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b'),
-      'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
+    { 'ppt/printerSettings/printerSettings1.bin': '\0\x01', 'ppt/media/image1.png': png('b'), 'ppt/slides/_rels/slide1.xml.rels': relationships(notes, link) });
   const base = commit({ 'build_deck.py': 'v1\n', '.docs/deck.pptx': before });
   const [patch, summary] = capture(base, { 'build_deck.py': 'v2\n', '.docs/deck.pptx': after }).split(/^(?=waza-pptx-summary-v1: )/m);
   assert.match(patch, /^-v1\n\+v2\n$/m);
-  const lines = summary.split('\n');
+  const lines = summary.split('\n'), external = 'r:id="hyperlink external https://example.invalid/"';
   assert.deepEqual(lines.slice(1, 3), ['== ".docs/deck.pptx"', JSON.stringify(['blob', id(before), id(after), before.length, after.length])]);
   assert.deepEqual(lines.filter(line => line.startsWith('["part"')).map(line => JSON.parse(line)).map(([, op, name, , , kind]) => [op, name, kind]),
     [['~', 'ppt/media/image1.png', 'png'], ['~', 'ppt/notesSlides/notesSlide1.xml', 'xml'], ['~', 'ppt/slides/_rels/slide1.xml.rels', 'xml'],
       ['~', 'ppt/slides/slide1.xml', 'xml'], ['~', 'ppt/slides/slide2.xml', 'xml']]);
   assert.deepEqual(lines.filter(line => line.startsWith('["rel"')),
     [JSON.stringify(['rel', '+', 'ppt/slides/_rels/slide1.xml.rels', relationships(link).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')])]);
-  assert.deepEqual(lines.filter(line => /^\["[-+]"/.test(line)), [['-', 2, 'body', 'waza run'], ['+', 2, 'body', 'waza run --strict & more'],
-    ['+', 3, 'attr', 'p:cNvPr name="x"'], ['+', 3, 'ref', 'a:hlinkClick r:id hyperlink external https://example.invalid/'], ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']]
-    .map(record => JSON.stringify(record)));
+  assert.deepEqual(lines.filter(line => /^\["(?:[-+]|slide)"/.test(line)), jsonLines([['slide', 2, 2], ['-', 2, 'body', 'waza run'],
+    ['+', 2, 'body', 'waza run --strict & more'], ['slide', 3, 3], ['+', 3, 'element', 'p:cNvPr name="x"'], ['+', 3, 'element', `a:hlinkClick ${external}`],
+    ['-', 3, 'notes', 'Old notes'], ['+', 3, 'notes', 'New notes']]));
   assert.throws(() => capture(base, { '.docs/deck.pptx': after }), /Empty or binary diff/);
+  const files = deckFiles(slides), override = parts => pptx(slides, parts), unclosed = relationships(notes).replace('</Relationships>', '');
   const rejected = [['deck.pptx', after, /is not an allowlisted raster image/], ['.docs/cut.pptx', after.subarray(0, -1), /not a single-disk zip/],
     ['.docs/slip.pptx', zip({ '../slip.xml': '<x/>' }), /unsafe or duplicate part name "\.\.\/slip\.xml"/],
     ['.docs/root.pptx', zip({ '/root.xml': '<x/>' }), /unsafe or duplicate part name/],
     ['.docs/bomb.pptx', zip({ 'bomb.xml': Buffer.alloc(17 * 1024 * 1024) }), /parts exceed 16 MiB decompressed/],
     ['.docs/locked.pptx', zip({ 'a.xml': '<x/>' }, 1), /unsupported or inconsistent zip entry/],
-    ['.docs/payload.pptx', pptx(slides, { 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not slide, notes or relationship XML/],
-    ['.docs/layout.pptx', pptx(slides, { 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
+    ['.docs/payload.pptx', override({ 'ppt/embeddings/payload.bin': 'MZ\0' }), /"ppt\/embeddings\/payload\.bin" is not slide, notes or relationship XML/],
+    ['.docs/layout.pptx', override({ 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/],
     ['.docs/empty.pptx', zip({}), /missing part "ppt\/presentation\.xml"/],
-    ['.docs/twice.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /has a missing or duplicate relationship Id/],
+    // A byte-order mark is part of an entry name, so a part named with one does not stand in for the part it imitates.
+    ['.docs/bom.pptx', zip(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name.replace(/^ppt\/presentation/, '\uFEFF$&'), bytes]))),
+      /missing part "ppt\/presentation\.xml"/],
+    ['.docs/unread.pptx', override({ 'ppt/slides/slide99.xml': '<not-xml' }), /"ppt\/slides\/slide99\.xml" is not a slide or notes page of the deck/],
+    ['.docs/commented.pptx', override({ '_rels/.rels': relationships().replace('</Relationships>', '<!--<Relationship Id="rId9" Type="t" Target="x"/>--></Relationships>') }),
+      /_rels\/\.rels has a DTD, comment or CDATA section/],
+    ['.docs/twice.pptx', override({ 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link, link) }), /repeats relationship Id "rId2"/],
+    ['.docs/missing.pptx', override({ 'ppt/slides/_rels/slide1.xml.rels': relationships(notes, ['rId2', 'image', '../media/missing.png']) }),
+      /targets missing part "ppt\/media\/missing\.png"/],
     ['.docs/nested.pptx', pptx([[['<a:t>nested</a:t>'], '']]), /has markup inside a text run/],
     // Unclosed tags made the old backtracking patterns quadratic; the linear tokenizer rejects them at once.
     ['.docs/stray.pptx', pptx([[['x'], '', '<a:p '.repeat(1 << 18)]]), /has a stray angle bracket/],
     ['.docs/open.pptx', pptx([[['x'], '', '<a:p>'.repeat(1 << 18)]]), /has a nested or unmatched paragraph/],
     ['.docs/hidden.pptx', pptx([[['shown'], '', `<p:nvSpPr><p:cNvPr id="2" name="x" hidden = '1'/></p:nvSpPr>`]]), /has a hidden shape or slide/],
-    ['.docs/prefixed.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link)
-      .replace(/<Relationship /, '<pr:Relationship ') }), /has an unparsed relationship/],
-    ['.docs/foreign.pptx', pptx(slides, { 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link).replace('package/2006', 'other') }),
-      /is not in the package relationships namespace/],
-    ['.docs/forged.pptx', pptx(slides, { 'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml" Type="x']) }), /repeats Type/],
+    ['.docs/aliased.pptx', pptx([[['x'], '', '<p:nvSpPr xmlns:x="http://schemas.openxmlformats.org/drawingml/2006/mai&#110;"/>']]),
+      /binds a namespace noncanonically/],
+    ['.docs/math.pptx', pptx([[['x'], '', '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>']]),
+      /has text outside a text run/],
+    ['.docs/spaced.pptx', pptx([[['x'], '', '<p:nvSpPr>\u00a0</p:nvSpPr>']]), /has text outside a text run/],
+    ['.docs/crossed.pptx', override({ 'ppt/slides/slide1.xml': `<p:sld ${namespaces}><p:cSld></p:bad></p:sld>` }), /slide1\.xml has an unmatched closing tag/],
+    ['.docs/unbound.pptx', pptx([[['x'], '', '<q:extra/>']]), /slide1\.xml uses the unbound prefix q/],
+    ['.docs/unbound-notes.pptx', override({ 'ppt/notesSlides/notesSlide1.xml': `<p:notes ${namespaces}><q:extra/></p:notes>` }),
+      /notesSlide1\.xml uses the unbound prefix q/],
+    ['.docs/unbound-rels.pptx', override({ 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link).replace(/<Relationship /, '<pr:Relationship ') }),
+      /uses the unbound prefix pr/],
+    ['.docs/unclosed.pptx', override({ 'ppt/slides/_rels/slide1.xml.rels': unclosed }), /has no complete root element/],
+    ['.docs/foreign.pptx', override({ 'ppt/notesSlides/_rels/notesSlide1.xml.rels': relationships(link).replace('package/2006', 'other') }),
+      /is not a package relationships part/],
+    ['.docs/forged.pptx', override({ 'ppt/slides/_rels/slide1.xml.rels': relationships(['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml" Type="x']) }), /repeats Type/],
     ['.docs/dangling.pptx', pptx([[['shown'], '', linked]]), /references a missing relationship "rId2"/]];
   for (const [path, bytes, error] of rejected) {
     assert.throws(() => capture(base, { 'build_deck.py': `${path}\n`, [path]: bytes }), error, path);
   }
   const layout = commit({ '.docs/deck.pptx': pptx(slides, { ...kept, 'ppt/slideLayouts/slideLayout1.xml': '<x/>' }) }, base);
   assert.throws(() => capture(layout, { 'build_deck.py': 'v3\n', '.docs/deck.pptx': before }), /"ppt\/slideLayouts\/slideLayout1\.xml" is not slide/);
-  // A root-relative target resolves from the package root, so switching to it is a reported reference change.
-  const pictured = ref => pptx([[['Pic'], '', `<a:blip r:embed="${ref}"/>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
-    ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], ['rId2', 'image', 'ppt/media/image1.png'], ['rId3', 'image', '/ppt/media/image1.png']) });
-  const pictures = capture(commit({ '.docs/pic.pptx': pictured('rId2') }, base), { 'build_deck.py': 'v4\n', '.docs/pic.pptx': pictured('rId3') });
-  assert.deepEqual(pictures.split('\n').filter(line => /^\["[-+]",\d+,"ref"/.test(line)), [['-', 1, 'ref', 'a:blip r:embed image ppt/slides/ppt/media/image1.png'],
-    ['+', 1, 'ref', 'a:blip r:embed image ppt/media/image1.png']].map(record => JSON.stringify(record)));
-  // A reference inside a paragraph carries its run's span in code points and alternative text is listed, so moving either is reported.
-  const anchored = (runs, alt, role = 'hlinkClick') => pptx([[[runs.map(([text, linked]) => `</a:t></a:r><a:r>${linked ? `<a:rPr><a:${role} r:id="rId2"/></a:rPr>` : ''}<a:t>${text}`)
-    .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(
-    ['rId1', 'notesSlide', '../notesSlides/notesSlide1.xml'], link) });
-  const moved = capture(commit({ '.docs/anchor.pptx': anchored([['😀Before', 1], ['After']], 'Old alt') }, base),
-    { 'build_deck.py': 'v5\n', '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'New alt') });
-  const ref = `r:id ${link[1]} external ${link[2]} at`, changes = diff => diff.split('\n').filter(line => /^\["[-+]",\d+,"(?:ref|attr)"/.test(line));
-  assert.deepEqual(changes(moved), [['-', 1, 'attr', 'p:cNvPr descr="Old alt"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 0-7`],
-    ['+', 1, 'attr', 'p:cNvPr descr="New alt"'], ['+', 1, 'ref', `a:hlinkClick ${ref} 7-12`]].map(record => JSON.stringify(record)));
+  const element = /^\["[-+]",\d+,"element"/;
+  // A root-relative target resolves from the package root, so both forms name the existing image they reference.
+  const pictured = ref => pptx([[['Pic'], '', `<a:blip r:embed="${ref}"/>`]], { 'ppt/media/image1.png': png('a'), 'ppt/media/image2.png': png('b'),
+    'ppt/slides/_rels/slide1.xml.rels': relationships(notes, ['rId2', 'image', '../media/image1.png'], ['rId3', 'image', '/ppt/media/image2.png']) });
+  assert.deepEqual(delta(pictured('rId2'), pictured('rId3'), element), jsonLines([['-', 1, 'element', 'a:blip r:embed="image ppt/media/image1.png"'],
+    ['+', 1, 'element', 'a:blip r:embed="image ppt/media/image2.png"']]));
+  // A link inside a paragraph carries its run's span in code points and alternative text is listed, so moving either is reported.
+  const anchored = (runs, alt, markup = 'a:hlinkClick r:id="rId2"') => pptx([[[runs.map(([text, on]) => `</a:t></a:r><a:r>${on ? `<a:rPr><${markup}/></a:rPr>` : ''}<a:t>${text}`)
+    .join('')], '', `<p:nvSpPr><p:cNvPr id="2" name="x" descr="${alt}"/></p:nvSpPr>`]], { 'ppt/slides/_rels/slide1.xml.rels': relationships(notes, link) });
+  assert.deepEqual(delta(anchored([['😀Before', 1], ['After']], 'Old alt'), anchored([['😀Before'], ['After', 1]], 'New alt'), element), jsonLines([
+    ['-', 1, 'element', 'p:cNvPr name="x" descr="Old alt"'], ['-', 1, 'element', `a:hlinkClick ${external} at 0-7`],
+    ['+', 1, 'element', 'p:cNvPr name="x" descr="New alt"'], ['+', 1, 'element', `a:hlinkClick ${external} at 7-12`]]));
   // The hyperlink's element and a literal tab versus a tab reference both change what a reader shows, so both are reported.
-  const hover = capture(commit({ '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'a\tb') }, base),
-    { 'build_deck.py': 'v6\n', '.docs/anchor.pptx': anchored([['😀Before'], ['After', 1]], 'a&#x9;b', 'hlinkMouseOver') });
-  assert.deepEqual(changes(hover), [['-', 1, 'attr', 'p:cNvPr descr="a b"'], ['-', 1, 'ref', `a:hlinkClick ${ref} 7-12`],
-    ['+', 1, 'attr', 'p:cNvPr descr="a\\tb"'], ['+', 1, 'ref', `a:hlinkMouseOver ${ref} 7-12`]].map(record => JSON.stringify(record)));
+  assert.deepEqual(delta(anchored([['😀Before'], ['After', 1]], 'a\tb'), anchored([['😀Before'], ['After', 1]], 'a&#x9;b', 'a:hlinkMouseOver r:id="rId2"'), element),
+    jsonLines([['-', 1, 'element', 'p:cNvPr name="x" descr="a b"'], ['-', 1, 'element', `a:hlinkClick ${external} at 7-12`],
+      ['+', 1, 'element', 'p:cNvPr name="x" descr="a\\tb"'], ['+', 1, 'element', `a:hlinkMouseOver ${external} at 7-12`]]));
   // Extending a hyperlink over the next text changes its span, so it is reported although the paragraph text is unchanged.
-  const extended = capture(commit({ '.docs/anchor.pptx': anchored([['A', 1], ['B']], 'x') }, base),
-    { 'build_deck.py': 'v9\n', '.docs/anchor.pptx': anchored([['AB', 1]], 'x') });
-  assert.deepEqual(changes(extended), [['-', 1, 'ref', `a:hlinkClick ${ref} 0-1`], ['+', 1, 'ref', `a:hlinkClick ${ref} 0-2`]].map(record => JSON.stringify(record)));
-  // Package metadata is listed tag by tag, so an equal-length title change is not hidden behind unchanged part sizes.
-  const titled = title => pptx(slides, { 'docProps/core.xml': `<cp:coreProperties><dc:title>${title}</dc:title></cp:coreProperties>` });
-  const meta = capture(commit({ '.docs/meta.pptx': titled('Alpha') }, base), { 'build_deck.py': 'v7\n', '.docs/meta.pptx': titled('Omega') });
-  assert.deepEqual(meta.split('\n').filter(line => /^\["[-+]","docProps/.test(line)), [['-', 'docProps/core.xml', 'xml', '<dc:title>Alpha'],
-    ['+', 'docProps/core.xml', 'xml', '<dc:title>Omega']].map(record => JSON.stringify(record)));
-  // Slide boundaries take part in the alignment, so a line moving to the next slide is reported on both slides.
+  assert.deepEqual(delta(anchored([['A', 1], ['B']], 'x'), anchored([['AB', 1]], 'x'), element),
+    jsonLines([['-', 1, 'element', `a:hlinkClick ${external} at 0-1`], ['+', 1, 'element', `a:hlinkClick ${external} at 0-2`]]));
+  // An action-only link has no relationship but still sends a reader elsewhere, so it is anchored to its run like any other.
+  const action = 'a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=nextslide"';
+  assert.deepEqual(delta(anchored([['A', 1], ['B']], 'x', action), anchored([['A'], ['B', 1]], 'x', action), element),
+    jsonLines([['-', 1, 'element', `${action} at 0-1`], ['+', 1, 'element', `${action} at 1-2`]]));
+  // Bullets belong to their paragraph, and visibility is judged from parsed attribute names, so text that reads like one passes.
+  const bulleted = symbol => pptx([[[[`<a:buChar char="${symbol}"/>`, 'show = true']], '', '<p:nvSpPr><p:cNvPr id="2" name="x" descr="hidden=1"/></p:nvSpPr>']]);
+  assert.deepEqual(delta(bulleted('✗'), bulleted('✓')), jsonLines([['slide', 1, 1], ['-', 1, 'title', 'show = true', 'a:buChar char="✗"'],
+    ['+', 1, 'title', 'show = true', 'a:buChar char="✓"']]));
+  // Package metadata is listed tag by tag, so an equal-length title change is not hidden behind unchanged part sizes, and the
+  // package's own relationships are listed like any other relationship part.
+  const titled = (title, extra) => pptx(slides, { 'docProps/core.xml': `<cp:coreProperties><dc:title>${title}</dc:title></cp:coreProperties>`, ...extra });
+  const packaged = ['rId1', 'metadata/core-properties', 'docProps/core.xml'];
+  const meta = delta(titled('Alpha'), titled('Omega', { '_rels/.rels': relationships(packaged) }), /^\["(?:[-+]","docProps|rel")/);
+  assert.deepEqual(meta, jsonLines([['rel', '+', '_rels/.rels', relationships(packaged).replace(/^<Relationships[^>]*>|<\/Relationships>$/g, '')],
+    ['-', 'docProps/core.xml', 'xml', '<dc:title>Alpha'], ['+', 'docProps/core.xml', 'xml', '<dc:title>Omega']]));
+  // Lines align only inside a slide pair, so a line moving to the next slide is reported on both slides.
   const split = (first, second) => pptx([[['One', ...first], ''], [['Two', ...second], '']]);
-  const shifted = capture(commit({ '.docs/split.pptx': split(['A', 'B'], ['C']) }, base), { 'build_deck.py': 'v8\n', '.docs/split.pptx': split(['A'], ['B', 'C']) });
-  assert.deepEqual(shifted.split('\n').filter(line => /^\["[-+]",\d/.test(line)), [['-', 1, 'body', 'B'], ['+', 2, 'body', 'B']].map(record => JSON.stringify(record)));
+  assert.deepEqual(delta(split(['A', 'B'], ['C']), split(['A'], ['B', 'C'])), jsonLines([['slide', 1, 1], ['-', 1, 'body', 'B'], ['slide', 2, 2], ['+', 2, 'body', 'B']]));
+  assert.deepEqual(delta(split(['A', 'B', 'C'], ['D']), split([], ['A', 'B', 'C', 'D'])), jsonLines([['slide', 1, 1], ['-', 1, 'body', 'A'], ['-', 1, 'body', 'B'],
+    ['-', 1, 'body', 'C'], ['slide', 2, 2], ['+', 2, 'body', 'A'], ['+', 2, 'body', 'B'], ['+', 2, 'body', 'C']]));
+  // An inserted slide is listed whole while the slides around it stay paired.
+  assert.deepEqual(delta(split(['A'], ['B']), pptx([[['One', 'A'], ''], [['New', 'X'], ''], [['Two', 'B'], '']])),
+    jsonLines([['slide', null, 2], ['+', 2, 'title', 'New'], ['+', 2, 'body', 'X']]));
 });
 
 test('failure annotations cannot start another workflow command', () => {
