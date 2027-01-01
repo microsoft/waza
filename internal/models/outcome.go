@@ -220,6 +220,16 @@ func (d OutcomeDigest) HasWeightedScore() bool {
 	return !d.weightedScoreDecoded || d.weightedScoreRecorded
 }
 
+// EffectiveScore is the score derived views show: WeightedScore when it is
+// recorded (HasWeightedScore), otherwise AggregateScore for legacy artifacts.
+// A recorded zero stays zero, so saving and reloading cannot change it.
+func (d OutcomeDigest) EffectiveScore() float64 {
+	if d.HasWeightedScore() {
+		return d.WeightedScore
+	}
+	return d.AggregateScore
+}
+
 func (d OutcomeDigest) MarshalJSON() ([]byte, error) {
 	type alias OutcomeDigest
 	var score *float64
@@ -620,6 +630,59 @@ type TestStats struct {
 // HasAvgWeightedScore reports whether decoded task statistics recorded a score.
 func (s TestStats) HasAvgWeightedScore() bool {
 	return !s.weightedScoreDecoded || s.weightedScoreRecorded
+}
+
+// EffectiveScore is AvgWeightedScore when recorded (HasAvgWeightedScore),
+// otherwise AvgScore for legacy artifacts; see OutcomeDigest.EffectiveScore.
+func (s TestStats) EffectiveScore() float64 {
+	if s.HasAvgWeightedScore() {
+		return s.AvgWeightedScore
+	}
+	return s.AvgScore
+}
+
+// ScoreBasis names the score family one cross-artifact comparison uses.
+type ScoreBasis string
+
+const (
+	ScoreBasisWeighted   ScoreBasis = "weighted"
+	ScoreBasisUnweighted ScoreBasis = "unweighted"
+)
+
+// CommonScoreBasis is weighted only when every outcome records weighted_score
+// and every task with stats records avg_weighted_score, so one comparison never
+// mixes weighted and unweighted values.
+func CommonScoreBasis(outcomes ...*EvaluationOutcome) ScoreBasis {
+	for _, o := range outcomes {
+		if o == nil {
+			continue
+		}
+		if !o.Digest.HasWeightedScore() {
+			return ScoreBasisUnweighted
+		}
+		for _, t := range o.TestOutcomes {
+			if t.Stats != nil && !t.Stats.HasAvgWeightedScore() {
+				return ScoreBasisUnweighted
+			}
+		}
+	}
+	return ScoreBasisWeighted
+}
+
+// ScoreOn returns the digest score on basis.
+func (d OutcomeDigest) ScoreOn(basis ScoreBasis) float64 {
+	if basis == ScoreBasisWeighted {
+		return d.EffectiveScore()
+	}
+	return d.AggregateScore
+}
+
+// ScoreOn returns the task score on basis.
+func (s TestStats) ScoreOn(basis ScoreBasis) float64 {
+	if basis == ScoreBasisWeighted {
+		return s.EffectiveScore()
+	}
+	return s.AvgScore
 }
 
 func (s TestStats) MarshalJSON() ([]byte, error) {

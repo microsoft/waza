@@ -19,6 +19,26 @@ func formatDuration(d time.Duration) string {
 	return d.String()
 }
 
+// taskCommentScore is a task's effective score, or the mean of its run scores
+// on the digest's basis when the task has no stats.
+func taskCommentScore(to *models.TestOutcome, weighted bool) float64 {
+	if to.Stats != nil {
+		return to.Stats.EffectiveScore()
+	}
+	if len(to.Runs) == 0 {
+		return 0
+	}
+	total := 0.0
+	for i := range to.Runs {
+		if weighted {
+			total += to.Runs[i].ComputeWeightedRunScore()
+		} else {
+			total += to.Runs[i].ComputeRunScore()
+		}
+	}
+	return total / float64(len(to.Runs))
+}
+
 // FormatGitHubComment formats an EvaluationOutcome as a markdown comment for GitHub PRs
 func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 	var b strings.Builder
@@ -36,7 +56,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 	}
 
 	fmt.Fprintf(&b, "**Status:** %s | **Score:** %.2f | **Duration:** %s\n\n",
-		statusIcon, digest.AggregateScore, formatDuration(duration))
+		statusIcon, digest.EffectiveScore(), formatDuration(duration))
 
 	// Summary stats
 	fmt.Fprintf(&b, "- **Tests:** %d total, %d passed, %d failed, %d errors\n",
@@ -56,17 +76,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 			statusIcon = "❌"
 		}
 
-		// Calculate average score across runs
-		avgScore := 0.0
-		if to.Stats != nil {
-			avgScore = to.Stats.AvgScore
-		} else if len(to.Runs) > 0 {
-			// Fallback if stats not available
-			for _, run := range to.Runs {
-				avgScore += run.ComputeRunScore()
-			}
-			avgScore /= float64(len(to.Runs))
-		}
+		avgScore := taskCommentScore(&to, digest.HasWeightedScore())
 
 		// Collect grader names from first run
 		graderNames := []string{}
@@ -102,7 +112,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 			fmt.Fprintf(&b, "- **%s**: %.0f%% pass rate, score=%.2f±%.2f\n",
 				to.DisplayName,
 				to.Stats.PassRate*100,
-				to.Stats.AvgScore,
+				to.Stats.EffectiveScore(),
 				to.Stats.StdDevScore,
 			)
 		}

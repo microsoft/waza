@@ -87,16 +87,19 @@ type taskComparison struct {
 
 // comparisonReport is the full comparison output.
 type comparisonReport struct {
-	Files          []string         `json:"files"`
-	Models         []string         `json:"models"`
-	AggScores      []float64        `json:"aggregate_scores"`
-	SuccessRates   []float64        `json:"success_rates"`
-	AggScoreDelta  float64          `json:"aggregate_score_delta"`
-	SuccessRDelta  float64          `json:"success_rate_delta"`
-	TaskDeltas     []taskComparison `json:"task_deltas"`
-	TotalTests     []int            `json:"total_tests"`
-	DurationsMs    []int64          `json:"durations_ms"`
-	DurationDeltaM int64            `json:"duration_delta_ms"`
+	Files  []string `json:"files"`
+	Models []string `json:"models"`
+	// ScoreBasis is weighted only when every file records weighted scores;
+	// otherwise all scores and deltas use the unweighted values.
+	ScoreBasis     models.ScoreBasis `json:"score_basis"`
+	AggScores      []float64         `json:"aggregate_scores"`
+	SuccessRates   []float64         `json:"success_rates"`
+	AggScoreDelta  float64           `json:"aggregate_score_delta"`
+	SuccessRDelta  float64           `json:"success_rate_delta"`
+	TaskDeltas     []taskComparison  `json:"task_deltas"`
+	TotalTests     []int             `json:"total_tests"`
+	DurationsMs    []int64           `json:"durations_ms"`
+	DurationDeltaM int64             `json:"duration_delta_ms"`
 
 	// ToolMetrics summarizes per-file tool-use statistics. Added with
 	// schemaVersion 1.1 (issue #366). Entries are null for results declaring
@@ -144,13 +147,15 @@ func loadOutcomeFile(path string) (*models.EvaluationOutcome, error) {
 }
 
 func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome) *comparisonReport {
+	basis := models.CommonScoreBasis(outcomes...)
 	report := &comparisonReport{
-		Files: files,
+		Files:      files,
+		ScoreBasis: basis,
 	}
 
 	for _, o := range outcomes {
 		report.Models = append(report.Models, o.Setup.ModelID)
-		report.AggScores = append(report.AggScores, o.Digest.AggregateScore)
+		report.AggScores = append(report.AggScores, o.Digest.ScoreOn(basis))
 		report.SuccessRates = append(report.SuccessRates, o.Digest.SuccessRate)
 		report.TotalTests = append(report.TotalTests, o.Digest.TotalTests)
 		report.DurationsMs = append(report.DurationsMs, o.Digest.DurationMs)
@@ -202,7 +207,7 @@ func buildComparisonReport(files []string, outcomes []*models.EvaluationOutcome)
 					status = t.Status
 					availability = availabilityStatsMissing
 					if t.Stats != nil {
-						avg, rate := t.Stats.AvgScore, t.Stats.PassRate
+						avg, rate := t.Stats.ScoreOn(basis), t.Stats.PassRate
 						score, passRate = &avg, &rate
 						availability = availabilityObserved
 					}
@@ -293,6 +298,7 @@ func printComparisonTable(r *comparisonReport) {
 	for i, f := range r.Files {
 		fmt.Printf("  [%d] %s  (model: %s)\n", i+1, f, r.Models[i])
 	}
+	fmt.Printf("  Score basis: %s\n", r.ScoreBasis)
 	fmt.Println()
 
 	// Aggregate summary

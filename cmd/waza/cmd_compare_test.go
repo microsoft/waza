@@ -45,6 +45,7 @@ func sampleOutcome(modelID string, score float64, successRate float64, taskScore
 			Errors:         0,
 			SuccessRate:    successRate,
 			AggregateScore: score,
+			WeightedScore:  score,
 			MinScore:       score,
 			MaxScore:       score,
 			DurationMs:     1000,
@@ -55,10 +56,11 @@ func sampleOutcome(modelID string, score float64, successRate float64, taskScore
 				DisplayName: "Sample Task",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					PassRate: successRate,
-					AvgScore: taskScore,
-					MinScore: taskScore,
-					MaxScore: taskScore,
+					PassRate:         successRate,
+					AvgScore:         taskScore,
+					AvgWeightedScore: taskScore,
+					MinScore:         taskScore,
+					MaxScore:         taskScore,
 				},
 			},
 		},
@@ -195,7 +197,7 @@ func TestCompareCommand_LegacyJSONPayloadAndProcessExits(t *testing.T) {
 			var payload map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(output, &payload), "%s", output)
 			require.ElementsMatch(t, []string{
-				"files", "models", "aggregate_scores", "success_rates", "aggregate_score_delta",
+				"files", "models", "score_basis", "aggregate_scores", "success_rates", "aggregate_score_delta",
 				"success_rate_delta", "task_deltas", "total_tests", "durations_ms",
 				"duration_delta_ms", "tool_metrics",
 			}, func() []string {
@@ -209,6 +211,10 @@ func TestCompareCommand_LegacyJSONPayloadAndProcessExits(t *testing.T) {
 			require.NoError(t, json.Unmarshal(output, &report))
 			require.Equal(t, []string{from, to}, report.Files)
 			require.Equal(t, []string{"baseline", "current"}, report.Models)
+			require.Equal(t, models.ScoreBasisWeighted, report.ScoreBasis)
+			table, code := runOfflineComparisonCLI(t, binary, "compare", from, to)
+			require.Equal(t, 0, code, "%s", table)
+			require.Contains(t, string(table), "  Score basis: weighted\n")
 			require.Equal(t, []float64{tc.from, tc.to}, report.AggScores)
 			require.Equal(t, []float64{tc.from, tc.to}, report.SuccessRates)
 			require.Equal(t, tc.to-tc.from, report.AggScoreDelta)
@@ -393,8 +399,8 @@ func TestCompareCommand_ChangingTaskSets(t *testing.T) {
 	t.Run("overlapping with observed zero and missing stats", func(t *testing.T) {
 		baseline := withTask(sampleOutcome("baseline", 0.8, 1.0, 0.8), "zero", &models.TestStats{})
 		baseline = withTask(baseline, "no-stats", nil)
-		current := withTask(sampleOutcome("current", 0.9, 1.0, 0.9), "zero", &models.TestStats{AvgScore: 0.25, PassRate: 0.5})
-		current = withTask(current, "no-stats", &models.TestStats{AvgScore: 0.4, PassRate: 1})
+		current := withTask(sampleOutcome("current", 0.9, 1.0, 0.9), "zero", &models.TestStats{AvgScore: 0.25, AvgWeightedScore: 0.25, PassRate: 0.5})
+		current = withTask(current, "no-stats", &models.TestStats{AvgScore: 0.4, AvgWeightedScore: 0.4, PassRate: 1})
 		current = withTask(current, "new-only", &models.TestStats{})
 		report, _ := run(t, baseline, current)
 		tasks := byID(report)
@@ -445,8 +451,8 @@ func TestCompareCommand_ChangingTaskSets(t *testing.T) {
 		baseline := withTask(sampleOutcome("baseline", 0.8, 1.0, 0.8), "zero", &models.TestStats{})
 		baseline = withTask(baseline, "no-stats", nil)
 		baseline.SchemaVersion = "1.0"
-		current := withTask(sampleOutcome("current", 0.9, 1.0, 0.9), "zero", &models.TestStats{AvgScore: 0.25})
-		current = withTask(current, "no-stats", &models.TestStats{AvgScore: 0.4})
+		current := withTask(sampleOutcome("current", 0.9, 1.0, 0.9), "zero", &models.TestStats{AvgScore: 0.25, AvgWeightedScore: 0.25})
+		current = withTask(current, "no-stats", &models.TestStats{AvgScore: 0.4, AvgWeightedScore: 0.4})
 		current = withTask(current, "new-only", &models.TestStats{})
 		current.TestOutcomes[0].Runs = []models.RunResult{{ToolEvents: []models.ToolEvent{{ToolName: "bash", Success: true}}}}
 		dir := t.TempDir()

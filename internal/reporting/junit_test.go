@@ -32,6 +32,7 @@ func newTestOutcome() *models.EvaluationOutcome {
 			Errors:         0,
 			SuccessRate:    0.67,
 			AggregateScore: 0.75,
+			WeightedScore:  0.75,
 			DurationMs:     3500,
 		},
 		TestOutcomes: []models.TestOutcome{
@@ -39,7 +40,7 @@ func newTestOutcome() *models.EvaluationOutcome {
 				TestID:      "task-1",
 				DisplayName: "explain-function",
 				Status:      models.StatusPassed,
-				Stats:       &models.TestStats{AvgScore: 0.95, AvgDurationMs: 1000},
+				Stats:       &models.TestStats{AvgScore: 0.95, AvgWeightedScore: 0.95, AvgDurationMs: 1000},
 				Runs: []models.RunResult{
 					{
 						RunNumber: 1, Status: models.StatusPassed, DurationMs: 1000,
@@ -53,7 +54,7 @@ func newTestOutcome() *models.EvaluationOutcome {
 				TestID:      "task-2",
 				DisplayName: "explain-class",
 				Status:      models.StatusFailed,
-				Stats:       &models.TestStats{AvgScore: 0.40, AvgDurationMs: 1500},
+				Stats:       &models.TestStats{AvgScore: 0.40, AvgWeightedScore: 0.40, AvgDurationMs: 1500},
 				Runs: []models.RunResult{
 					{
 						RunNumber: 1, Status: models.StatusFailed, DurationMs: 1500,
@@ -68,7 +69,7 @@ func newTestOutcome() *models.EvaluationOutcome {
 				TestID:      "task-3",
 				DisplayName: "explain-module",
 				Status:      models.StatusPassed,
-				Stats:       &models.TestStats{AvgScore: 0.90, AvgDurationMs: 1000},
+				Stats:       &models.TestStats{AvgScore: 0.90, AvgWeightedScore: 0.90, AvgDurationMs: 1000},
 				Runs: []models.RunResult{
 					{
 						RunNumber: 1, Status: models.StatusPassed, DurationMs: 1000,

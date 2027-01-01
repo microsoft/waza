@@ -924,7 +924,7 @@
     {
       "file": "cmd/waza/reporter.go",
       "function": "FormatGitHubComment",
-      "complexity": 26
+      "complexity": 23
     },
     {
       "file": "cmd/waza/runner_operation_child.go",
