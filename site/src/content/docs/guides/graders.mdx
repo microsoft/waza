@@ -1560,6 +1560,28 @@ With the config above and scores of `1.0`, `0.0`, and `1.0`, the composite score
   — weights affect the composite score, not the pass/fail verdict.
 </Aside>
 
+### Which score each output shows
+
+Results JSON records two scores. `summary.aggregate_score` and `tasks[].stats.avg_score` are plain means of grader scores. `summary.weighted_score` and `tasks[].stats.avg_weighted_score` apply the weights above. With default weights they are equal.
+
+These command-line outputs show the weighted score:
+
+- the console summary, with its per-task, group and flaky rows;
+- `--interpret`;
+- the multi-model and multi-skill tables;
+- the GitHub PR comment;
+- the JUnit `score` property;
+- `waza compare`, `waza results compare` and `--recommend`;
+- `waza grade`.
+
+Three rules decide the value:
+
+- **Older results files.** When one of these outputs reads a file without a recorded `weighted_score` (or `avg_weighted_score` for a task), it shows the unweighted score instead. A recorded `0` is a real weighted score and stays `0`.
+- **One basis per comparison.** `waza compare` and `waza results compare` use weighted scores only when every file records weighted suite and task scores. Otherwise every score in that comparison is unweighted. The JSON reports the choice as `score_basis` (`waza compare`) or `ScoreBasis` (`waza results compare`).
+- **Spread.** The stored `min_score`, `max_score`, `std_dev_score`, summary `min_score`, `max_score`, `std_dev` and `groups[].avg_score` stay unweighted. Outputs that print a spread or group average beside a weighted score recompute it: a task's spread from its runs' weighted scores (`n/a` when the file has no runs), and the suite spread from task scores.
+
+The dashboard keeps the two scores apart. Its **W. Score** never substitutes the unweighted value when a file has no weighted score.
+
 ---
 
 ## Combining graders

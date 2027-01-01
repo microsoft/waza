@@ -1585,6 +1585,10 @@ Results are grouped by model. Compare them in the dashboard or with:
 waza compare results-gpt4.json results-sonnet.json
 ```
 
+Comparisons use weighted scores when every file records them, and unweighted
+scores otherwise. See
+[which score each output shows](../site/src/content/docs/guides/graders.mdx#which-score-each-output-shows).
+
 ---
 
 ### CI/CD Integration
