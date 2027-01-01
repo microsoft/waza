@@ -161,12 +161,14 @@ func TestLocalStore_Compare(t *testing.T) {
 
 	o1 := makeOutcome("run-1", "skill-x", "gpt-4o", 6, 10)
 	o1.Digest.AggregateScore = 0.6
+	o1.Digest.WeightedScore = 0.7
 	o1.Measures = map[string]models.MeasureResult{
 		"accuracy": {Value: 0.6},
 		"speed":    {Value: 100},
 	}
 	o2 := makeOutcome("run-2", "skill-x", "gpt-4o", 9, 10)
 	o2.Digest.AggregateScore = 0.9
+	o2.Digest.WeightedScore = 0.95
 	o2.Measures = map[string]models.MeasureResult{
 		"accuracy": {Value: 0.9},
 		"speed":    {Value: 80},
@@ -183,10 +185,9 @@ func TestLocalStore_Compare(t *testing.T) {
 	if report.PassDelta != 30.0 {
 		t.Errorf("PassDelta = %v, want 30.0", report.PassDelta)
 	}
-	wantScoreDelta := 0.3
-	if diff := report.ScoreDelta - wantScoreDelta; diff < -0.001 || diff > 0.001 {
-		t.Errorf("ScoreDelta = %v, want ~%v", report.ScoreDelta, wantScoreDelta)
-	}
+	require.Equal(t, models.ScoreBasisWeighted, report.ScoreBasis)
+	require.Equal(t, [2]float64{0.7, 0.95}, [2]float64{report.Score1, report.Score2})
+	require.InDelta(t, 0.25, report.ScoreDelta, 1e-9)
 	if len(report.Metrics) != 2 {
 		t.Fatalf("Metrics has %d entries, want 2", len(report.Metrics))
 	}

@@ -36,4 +36,7 @@ func TestPersistedScoreStatsStayUnweighted(t *testing.T) {
 	require.InDelta(t, 0.75, digest.MinScore, 1e-9)
 	require.InDelta(t, 0.75, digest.MaxScore, 1e-9)
 	require.InDelta(t, 0.75, digest.Groups[0].AvgScore, 1e-9)
+
+	// Session-log task_complete events carry the same effective task score.
+	require.Equal(t, stats.EffectiveScore(), testOutcomeDetails(&models.TestOutcome{Stats: stats})["score"])
 }

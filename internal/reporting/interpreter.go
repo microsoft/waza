@@ -58,9 +58,10 @@ func FormatSummaryReport(outcome *models.EvaluationOutcome) string {
 
 	b.WriteString("=== Interpretation ===\n\n")
 
-	fmt.Fprintf(&b, "Overall Score: %.2f — %s\n", d.AggregateScore, InterpretScore(d.AggregateScore))
-	if d.WeightedScore != d.AggregateScore {
-		fmt.Fprintf(&b, "Weighted Score: %.2f — %s\n", d.WeightedScore, InterpretScore(d.WeightedScore))
+	score := d.EffectiveScore()
+	fmt.Fprintf(&b, "Overall Score: %.2f — %s\n", score, InterpretScore(score))
+	if score != d.AggregateScore {
+		fmt.Fprintf(&b, "Unweighted Score: %.2f — %s\n", d.AggregateScore, InterpretScore(d.AggregateScore))
 	}
 	fmt.Fprintf(&b, "Pass Rate:     %s\n", InterpretPassRate(d.SuccessRate))
 	fmt.Fprintf(&b, "Duration:      %v\n", duration)
@@ -87,7 +88,8 @@ func FormatSummaryReport(outcome *models.EvaluationOutcome) string {
 			}
 			fmt.Fprintf(&b, "  %s %s: %s\n", icon, to.DisplayName, to.Status)
 			if to.Stats != nil {
-				fmt.Fprintf(&b, "    Score: %.2f — %s\n", to.Stats.AvgScore, InterpretScore(to.Stats.AvgScore))
+				taskScore := to.Stats.EffectiveScore()
+				fmt.Fprintf(&b, "    Score: %.2f — %s\n", taskScore, InterpretScore(taskScore))
 				fmt.Fprintf(&b, "    %s\n", InterpretFlaky(to.Stats.Flaky, to.Stats.PassRate))
 			}
 			for _, run := range to.Runs {

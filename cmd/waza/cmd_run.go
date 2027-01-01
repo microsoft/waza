@@ -749,7 +749,7 @@ func printSkillRunSummary(results []skillRunResult) {
 				if mr.outcome != nil {
 					totalPassed += mr.outcome.Digest.Succeeded
 					totalTests += mr.outcome.Digest.TotalTests
-					sumScore += mr.outcome.Digest.AggregateScore
+					sumScore += mr.outcome.Digest.EffectiveScore()
 					validOutcomes++
 				}
 			}
@@ -1941,6 +1941,39 @@ func printRecordedStatistics(w *bytes.Buffer, s *models.StatisticalSummary) {
 	}
 }
 
+// spreadText formats a score spread for display; an unavailable spread
+// (weighted scores that cannot be recomputed) prints n/a rather than a
+// persisted unweighted value.
+func spreadText(s models.ScoreSpread, ok bool, stdDevFormat string) (minScore, maxScore, stdDev string) {
+	if !ok {
+		return "n/a", "n/a", "n/a"
+	}
+	return fmt.Sprintf("%.2f", s.Min), fmt.Sprintf("%.2f", s.Max), fmt.Sprintf(stdDevFormat, s.StdDev)
+}
+
+func printGroupSummary(w *bytes.Buffer, outcome *models.EvaluationOutcome) {
+	groups := outcome.Digest.Groups
+	if len(groups) == 0 {
+		return
+	}
+	scores := outcome.EffectiveGroupScores()
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	fmt.Fprintln(w, " RESULTS BY GROUP")
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	for _, g := range groups {
+		pct := 0.0
+		if g.Total > 0 {
+			pct = float64(g.Passed) / float64(g.Total) * 100
+		}
+		avg := "n/a"
+		if score, ok := scores[g.Name]; ok {
+			avg = fmt.Sprintf("%.2f", score)
+		}
+		fmt.Fprintf(w, "  %-20s %d/%d passed (%.0f%%)  avg: %s\n", g.Name+":", g.Passed, g.Total, pct, avg)
+	}
+	fmt.Fprintln(w)
+}
+
 func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	var summary bytes.Buffer
 	w := &summary
@@ -1957,30 +1990,18 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	fmt.Fprintf(w, "Errors:         %d\n", digest.Errors)
 	fmt.Fprintf(w, "Success Rate:   %.1f%%\n", digest.SuccessRate*100)
 	fmt.Fprintf(w, "Aggregate Score: %.2f\n", digest.EffectiveScore())
-	fmt.Fprintf(w, "Min Score:      %.2f\n", digest.MinScore)
-	fmt.Fprintf(w, "Max Score:      %.2f\n", digest.MaxScore)
-	fmt.Fprintf(w, "Std Dev:        %.4f\n", digest.StdDev)
+	spread, spreadOK := outcome.EffectiveScoreSpread()
+	minScore, maxScore, stdDev := spreadText(spread, spreadOK, "%.4f")
+	fmt.Fprintf(w, "Min Score:      %s\n", minScore)
+	fmt.Fprintf(w, "Max Score:      %s\n", maxScore)
+	fmt.Fprintf(w, "Std Dev:        %s\n", stdDev)
 	printRecordedStatistics(w, digest.Statistics)
 
 	duration := time.Duration(digest.DurationMs) * time.Millisecond
 	fmt.Fprintf(w, "Duration:       %v\n", duration)
 	fmt.Fprintln(w)
 
-	// Grouped results summary
-	if len(digest.Groups) > 0 {
-		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
-		fmt.Fprintln(w, " RESULTS BY GROUP")
-		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
-		for _, g := range digest.Groups {
-			pct := 0.0
-			if g.Total > 0 {
-				pct = float64(g.Passed) / float64(g.Total) * 100
-			}
-			fmt.Fprintf(w, "  %-20s %d/%d passed (%.0f%%)  avg: %.2f\n",
-				g.Name+":", g.Passed, g.Total, pct, g.AvgScore)
-		}
-		fmt.Fprintln(w)
-	}
+	printGroupSummary(w, outcome)
 
 	// Per-task breakdown
 	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
@@ -1997,10 +2018,11 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 			if ci := to.Stats.PassRateCI; ci != nil {
 				passRate += fmt.Sprintf(" [CI95 %.0f-%.0f%%]", ci.Lower*100, ci.Upper*100)
 			}
-			fmt.Fprintf(w, "      pass_rate=%s  avg=%.2f  min=%.2f  max=%.2f  stddev=%.4f  avg_dur=%dms\n",
+			taskSpread, taskSpreadOK := to.EffectiveScoreSpread()
+			taskMin, taskMax, taskStdDev := spreadText(taskSpread, taskSpreadOK, "%.4f")
+			fmt.Fprintf(w, "      pass_rate=%s  avg=%.2f  min=%s  max=%s  stddev=%s  avg_dur=%dms\n",
 				passRate, to.Stats.EffectiveScore(),
-				to.Stats.MinScore, to.Stats.MaxScore,
-				to.Stats.StdDevScore, to.Stats.AvgDurationMs)
+				taskMin, taskMax, taskStdDev, to.Stats.AvgDurationMs)
 		}
 	}
 	fmt.Fprintln(w)
@@ -2038,12 +2060,14 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	if len(flakyTasks) > 0 {
 		fmt.Fprintln(w, "\u26a0 Flaky Tasks (inconsistent pass/fail across trials):")
 		for _, to := range flakyTasks {
-			fmt.Fprintf(w, "  - %s  pass_rate=%.0f%%  flakiness=%.1f%%  score=%.2f\u00b1%.2f  CI95=[%.2f, %.2f]\n",
+			taskSpread, taskSpreadOK := to.EffectiveScoreSpread()
+			_, _, sigma := spreadText(taskSpread, taskSpreadOK, "%.2f")
+			fmt.Fprintf(w, "  - %s  pass_rate=%.0f%%  flakiness=%.1f%%  score=%.2f\u00b1%s  CI95=[%.2f, %.2f]\n",
 				to.DisplayName,
 				to.Stats.PassRate*100,
 				to.Stats.FlakinessPercent,
 				to.Stats.EffectiveScore(),
-				to.Stats.StdDevScore,
+				sigma,
 				to.Stats.CI95Lo,
 				to.Stats.CI95Hi,
 			)

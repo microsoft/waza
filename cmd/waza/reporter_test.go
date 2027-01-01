@@ -248,6 +248,7 @@ func TestFormatGitHubComment_FlakyTasks(t *testing.T) {
 					AvgWeightedScore: 0.50,
 					PassRate:         0.60,
 					StdDevScore:      0.20,
+					TotalRuns:        2,
 					Flaky:            true,
 				},
 				Runs: []models.RunResult{
@@ -258,10 +259,18 @@ func TestFormatGitHubComment_FlakyTasks(t *testing.T) {
 						Validations: map[string]models.GraderResults{
 							"code": {
 								Name:     "code",
-								Score:    0.50,
+								Score:    0.30,
 								Passed:   false,
 								Feedback: "Intermittent failure",
 							},
+						},
+					},
+					{
+						RunNumber:  2,
+						Status:     models.StatusPassed,
+						DurationMs: 15000,
+						Validations: map[string]models.GraderResults{
+							"code": {Name: "code", Score: 0.70, Passed: true},
 						},
 					},
 				},

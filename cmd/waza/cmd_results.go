@@ -214,8 +214,8 @@ Examples:
 
 			// Score delta
 			scoreIndicator := deltaIndicator(report.ScoreDelta)
-			_, _ = fmt.Fprintf(out, "  Score:     %.3f → %.3f (%s%.3f)\n\n",
-				report.Run1.PassRate/100, report.Run2.PassRate/100, scoreIndicator, report.ScoreDelta)
+			_, _ = fmt.Fprintf(out, "  Score:     %.3f → %.3f (%s%.3f, %s)\n\n",
+				report.Score1, report.Score2, scoreIndicator, report.ScoreDelta, report.ScoreBasis)
 
 			// Per-metric deltas
 			if len(report.Metrics) > 0 {

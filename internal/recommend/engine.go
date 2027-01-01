@@ -79,6 +79,7 @@ type rawMetrics struct {
 	aggScore   float64
 	passRate   float64
 	stdDev     float64
+	stdDevOK   bool
 	durationMs int64
 }
 
@@ -142,35 +143,63 @@ func (e *Engine) extractMetrics(results []ModelInput) map[int]rawMetrics {
 	metrics := make(map[int]rawMetrics, len(results))
 	for i, mr := range results {
 		d := mr.Outcome.Digest
+		stdDev, stdDevOK := consistencyStdDev(mr.Outcome)
 		metrics[i] = rawMetrics{
 			aggScore:   d.EffectiveScore(),
 			passRate:   d.SuccessRate * 100,
-			stdDev:     d.StdDev,
+			stdDev:     stdDev,
+			stdDevOK:   stdDevOK,
 			durationMs: d.DurationMs,
 		}
 	}
 	return metrics
 }
 
+// consistencyStdDev is the task-score spread on the same basis as aggScore.
+// A digest that records no tasks has nothing to recompute from, so it keeps
+// the recorded value (which the producer writes as 0 for an empty suite). ok
+// is false when a suite's weighted spread cannot be recomputed.
+func consistencyStdDev(outcome *models.EvaluationOutcome) (float64, bool) {
+	if spread, ok := outcome.EffectiveScoreSpread(); ok {
+		return spread.StdDev, true
+	}
+	return outcome.Digest.StdDev, outcome.Digest.TotalTests == 0 && len(outcome.TestOutcomes) == 0
+}
+
+// neutralScore is the normalized score every model receives for a metric that
+// cannot separate them.
+const neutralScore = 5.0
+
+// scoreTieTolerance treats metric differences of floating-point roundoff size,
+// such as weighted sums added in map order, as ties.
+const scoreTieTolerance = 1e-9
+
 // normalizeMetrics scales each metric to a 0–10 range using min-max normalization
 // (speed also has a minimum spread, see normalizeSpeed).
-// When all values are equal, all models receive 5.0 for that metric.
+// When all values are equal, or any model's consistency is unavailable, all
+// models receive neutralScore for that metric.
 // Keyed by array index to handle duplicate ModelIDs correctly.
 func (e *Engine) normalizeMetrics(metrics map[int]rawMetrics) map[int]normalizedMetrics {
 	var aggScores, passRates, stdDevs, durations []float64
+	consistencyKnown := true
 	for _, m := range metrics {
 		aggScores = append(aggScores, m.aggScore)
 		passRates = append(passRates, m.passRate)
 		stdDevs = append(stdDevs, m.stdDev)
 		durations = append(durations, float64(m.durationMs))
+		consistencyKnown = consistencyKnown && m.stdDevOK
 	}
 
 	result := make(map[int]normalizedMetrics, len(metrics))
 	for i, m := range metrics {
+		consistency := neutralScore
+		if consistencyKnown {
+			consistency = normalizeLowerBetter(m.stdDev, stdDevs)
+		}
 		result[i] = normalizedMetrics{
 			aggScore:    normalizeHigherBetter(m.aggScore, aggScores),
 			passRate:    normalizeHigherBetter(m.passRate, passRates),
-			consistency: normalizeLowerBetter(m.stdDev, stdDevs),
+			consistency: consistency,
 			speed:       normalizeSpeed(float64(m.durationMs), durations),
 		}
 	}
@@ -180,8 +209,8 @@ func (e *Engine) normalizeMetrics(metrics map[int]rawMetrics) map[int]normalized
 // normalizeHigherBetter maps a value to 0–10 where higher raw values are better.
 func normalizeHigherBetter(value float64, all []float64) float64 {
 	minVal, maxVal := minMax(all)
-	if maxVal == minVal {
-		return 5.0
+	if maxVal-minVal <= scoreTieTolerance {
+		return neutralScore
 	}
 	return ((value - minVal) / (maxVal - minVal)) * 10
 }
@@ -189,8 +218,8 @@ func normalizeHigherBetter(value float64, all []float64) float64 {
 // normalizeLowerBetter maps a value to 0–10 where lower raw values are better.
 func normalizeLowerBetter(value float64, all []float64) float64 {
 	minVal, maxVal := minMax(all)
-	if maxVal == minVal {
-		return 5.0
+	if maxVal-minVal <= scoreTieTolerance {
+		return neutralScore
 	}
 	return ((maxVal - value) / (maxVal - minVal)) * 10
 }

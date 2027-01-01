@@ -91,12 +91,33 @@ func (s ResultSummary) MarshalJSON() ([]byte, error) {
 }
 
 // ComparisonReport holds the result of comparing two evaluation runs.
+// Score1, Score2 and ScoreDelta share ScoreBasis: weighted only when both
+// runs recorded weighted suite and task scores (models.CommonScoreBasis).
 type ComparisonReport struct {
 	Run1       ResultSummary
 	Run2       ResultSummary
 	PassDelta  float64
+	ScoreBasis models.ScoreBasis
+	Score1     float64
+	Score2     float64
 	ScoreDelta float64
 	Metrics    map[string]MetricDelta
+}
+
+// newComparisonReport builds the report shared by every store's Compare.
+func newComparisonReport(o1, o2 *models.EvaluationOutcome, s1, s2 ResultSummary) *ComparisonReport {
+	basis := models.CommonScoreBasis(o1, o2)
+	score1, score2 := o1.Digest.ScoreOn(basis), o2.Digest.ScoreOn(basis)
+	return &ComparisonReport{
+		Run1:       s1,
+		Run2:       s2,
+		PassDelta:  s2.PassRate - s1.PassRate,
+		ScoreBasis: basis,
+		Score1:     score1,
+		Score2:     score2,
+		ScoreDelta: score2 - score1,
+		Metrics:    buildMetricDeltas(o1, o2),
+	}
 }
 
 // MetricDelta captures the difference for a single metric between two runs.

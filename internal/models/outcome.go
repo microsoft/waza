@@ -685,6 +685,128 @@ func (s TestStats) ScoreOn(basis ScoreBasis) float64 {
 	return s.AvgScore
 }
 
+// ScoreSpread is the minimum, maximum and population standard deviation of
+// a set of scores.
+type ScoreSpread struct {
+	Min, Max, StdDev float64
+}
+
+func spreadOf(scores []float64) ScoreSpread {
+	spread := ScoreSpread{Min: scores[0], Max: scores[0], StdDev: ComputeStdDev(scores)}
+	for _, s := range scores[1:] {
+		spread.Min = min(spread.Min, s)
+		spread.Max = max(spread.Max, s)
+	}
+	return spread
+}
+
+// EffectiveScoreSpread is the spread of the task's run scores on the basis of
+// Stats.EffectiveScore. Persisted min/max/std are unweighted, so a weighted
+// spread is recomputed from the runs and is unavailable unless every recorded
+// run (total_runs) is present.
+func (t *TestOutcome) EffectiveScoreSpread() (ScoreSpread, bool) {
+	if t.Stats == nil {
+		return ScoreSpread{}, false
+	}
+	if !t.Stats.HasAvgWeightedScore() {
+		return ScoreSpread{t.Stats.MinScore, t.Stats.MaxScore, t.Stats.StdDevScore}, true
+	}
+	if len(t.Runs) == 0 || len(t.Runs) != t.Stats.TotalRuns {
+		return ScoreSpread{}, false
+	}
+	scores := make([]float64, len(t.Runs))
+	for i := range t.Runs {
+		scores[i] = t.Runs[i].ComputeWeightedRunScore()
+	}
+	return spreadOf(scores), true
+}
+
+// weightedTaskScore is the task's weighted mean score: the recorded
+// avg_weighted_score, or the mean weighted run score of a legacy task without
+// stats. scored is false for a task with neither stats nor runs; ok is false
+// when stats lack a recorded weighted mean.
+func (t *TestOutcome) weightedTaskScore() (score float64, scored, ok bool) {
+	if t.Stats != nil {
+		return t.Stats.AvgWeightedScore, true, t.Stats.HasAvgWeightedScore()
+	}
+	if len(t.Runs) == 0 {
+		return 0, false, true
+	}
+	for i := range t.Runs {
+		score += t.Runs[i].ComputeWeightedRunScore()
+	}
+	return score / float64(len(t.Runs)), true, true
+}
+
+// EffectiveScoreSpread is the spread of per-task effective scores, counting
+// tasks without a score as 0 like the persisted digest spread. A weighted
+// spread is unavailable unless every recorded task (total_tests) is present
+// and each task's stats record a weighted mean.
+func (o *EvaluationOutcome) EffectiveScoreSpread() (ScoreSpread, bool) {
+	if !o.Digest.HasWeightedScore() {
+		return ScoreSpread{o.Digest.MinScore, o.Digest.MaxScore, o.Digest.StdDev}, true
+	}
+	if len(o.TestOutcomes) == 0 || len(o.TestOutcomes) != o.Digest.TotalTests {
+		return ScoreSpread{}, false
+	}
+	scores := make([]float64, len(o.TestOutcomes))
+	for i := range o.TestOutcomes {
+		score, _, ok := o.TestOutcomes[i].weightedTaskScore()
+		if !ok {
+			return ScoreSpread{}, false
+		}
+		scores[i] = score
+	}
+	return spreadOf(scores), true
+}
+
+// EffectiveGroupScores maps each digest group to the mean effective score of
+// its scored tasks, computed in one pass like the persisted (unweighted)
+// groups[].avg_score. A group is absent unless all of its recorded tasks
+// (total) are present and their stats record weighted means.
+func (o *EvaluationOutcome) EffectiveGroupScores() map[string]float64 {
+	scores := make(map[string]float64, len(o.Digest.Groups))
+	if !o.Digest.HasWeightedScore() {
+		for _, g := range o.Digest.Groups {
+			scores[g.Name] = g.AvgScore
+		}
+		return scores
+	}
+	type groupTotal struct {
+		sum          float64
+		tasks, count int
+		unavailable  bool
+	}
+	totals := make(map[string]*groupTotal, len(o.Digest.Groups))
+	for i := range o.TestOutcomes {
+		to := &o.TestOutcomes[i]
+		total := totals[to.Group]
+		if total == nil {
+			total = &groupTotal{}
+			totals[to.Group] = total
+		}
+		score, scored, ok := to.weightedTaskScore()
+		total.tasks++
+		total.unavailable = total.unavailable || !ok
+		if scored {
+			total.sum += score
+			total.count++
+		}
+	}
+	for _, g := range o.Digest.Groups {
+		total := totals[g.Name]
+		if total == nil || total.unavailable || total.tasks != g.Total {
+			continue
+		}
+		score := 0.0
+		if total.count > 0 {
+			score = total.sum / float64(total.count)
+		}
+		scores[g.Name] = score
+	}
+	return scores
+}
+
 func (s TestStats) MarshalJSON() ([]byte, error) {
 	type alias TestStats
 	var score *float64

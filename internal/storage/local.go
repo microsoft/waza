@@ -146,15 +146,7 @@ func (ls *LocalStore) Compare(ctx context.Context, runID1, runID2 string) (*Comp
 	s1 := outcomeToResultSummary(o1, ls.dir)
 	s2 := outcomeToResultSummary(o2, ls.dir)
 
-	report := &ComparisonReport{
-		Run1:       s1,
-		Run2:       s2,
-		PassDelta:  s2.PassRate - s1.PassRate,
-		ScoreDelta: o2.Digest.AggregateScore - o1.Digest.AggregateScore,
-		Metrics:    buildMetricDeltas(o1, o2),
-	}
-
-	return report, nil
+	return newComparisonReport(o1, o2, s1, s2), nil
 }
 
 // load reads all JSON result files from the configured directory.
