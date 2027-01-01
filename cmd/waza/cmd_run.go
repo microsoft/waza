@@ -1941,14 +1941,37 @@ func printRecordedStatistics(w *bytes.Buffer, s *models.StatisticalSummary) {
 	}
 }
 
-// spreadText formats a score spread for display; an unavailable spread (a
-// weighted run without per-run scores) prints n/a rather than a persisted
-// unweighted value.
+// spreadText formats a score spread for display; an unavailable spread
+// (weighted scores that cannot be recomputed) prints n/a rather than a
+// persisted unweighted value.
 func spreadText(s models.ScoreSpread, ok bool, stdDevFormat string) (minScore, maxScore, stdDev string) {
 	if !ok {
 		return "n/a", "n/a", "n/a"
 	}
 	return fmt.Sprintf("%.2f", s.Min), fmt.Sprintf("%.2f", s.Max), fmt.Sprintf(stdDevFormat, s.StdDev)
+}
+
+func printGroupSummary(w *bytes.Buffer, outcome *models.EvaluationOutcome) {
+	groups := outcome.Digest.Groups
+	if len(groups) == 0 {
+		return
+	}
+	scores := outcome.EffectiveGroupScores()
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	fmt.Fprintln(w, " RESULTS BY GROUP")
+	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
+	for _, g := range groups {
+		pct := 0.0
+		if g.Total > 0 {
+			pct = float64(g.Passed) / float64(g.Total) * 100
+		}
+		avg := "n/a"
+		if score, ok := scores[g.Name]; ok {
+			avg = fmt.Sprintf("%.2f", score)
+		}
+		fmt.Fprintf(w, "  %-20s %d/%d passed (%.0f%%)  avg: %s\n", g.Name+":", g.Passed, g.Total, pct, avg)
+	}
+	fmt.Fprintln(w)
 }
 
 func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
@@ -1978,21 +2001,7 @@ func printSummary(output io.Writer, outcome *models.EvaluationOutcome) error {
 	fmt.Fprintf(w, "Duration:       %v\n", duration)
 	fmt.Fprintln(w)
 
-	// Grouped results summary
-	if len(digest.Groups) > 0 {
-		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
-		fmt.Fprintln(w, " RESULTS BY GROUP")
-		fmt.Fprintln(w, "-"+strings.Repeat("-", 50))
-		for _, g := range digest.Groups {
-			pct := 0.0
-			if g.Total > 0 {
-				pct = float64(g.Passed) / float64(g.Total) * 100
-			}
-			fmt.Fprintf(w, "  %-20s %d/%d passed (%.0f%%)  avg: %.2f\n",
-				g.Name+":", g.Passed, g.Total, pct, outcome.EffectiveGroupScore(g))
-		}
-		fmt.Fprintln(w)
-	}
+	printGroupSummary(w, outcome)
 
 	// Per-task breakdown
 	fmt.Fprintln(w, "-"+strings.Repeat("-", 50))

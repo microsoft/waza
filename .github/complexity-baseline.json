@@ -674,7 +674,7 @@
     {
       "file": "cmd/waza/cmd_run.go",
       "function": "printSummary",
-      "complexity": 23
+      "complexity": 20
     },
     {
       "file": "cmd/waza/cmd_run.go",

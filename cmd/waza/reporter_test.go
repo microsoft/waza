@@ -248,6 +248,7 @@ func TestFormatGitHubComment_FlakyTasks(t *testing.T) {
 					AvgWeightedScore: 0.50,
 					PassRate:         0.60,
 					StdDevScore:      0.20,
+					TotalRuns:        2,
 					Flaky:            true,
 				},
 				Runs: []models.RunResult{

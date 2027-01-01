@@ -23,12 +23,58 @@ func makeOutcome(aggScore float64, successRate float64, stdDev float64, duration
 // Consistency is the task-score spread on the basis of the aggregate score.
 func TestConsistencyStdDevUsesEffectiveScores(t *testing.T) {
 	weighted := makeOutcome(0.5, 1, 0.9, 1)
+	weighted.Digest.TotalTests = 2
 	weighted.TestOutcomes = []models.TestOutcome{
 		{Stats: &models.TestStats{AvgScore: 0.5, AvgWeightedScore: 0.2}},
 		{Stats: &models.TestStats{AvgScore: 0.5, AvgWeightedScore: 0.8}},
 	}
-	require.InDelta(t, 0.3, consistencyStdDev(weighted), 1e-12)
-	require.Equal(t, 0.9, consistencyStdDev(makeOutcome(0.5, 1, 0.9, 1)), "a digest without tasks keeps its recorded spread")
+	stdDev, ok := consistencyStdDev(weighted)
+	require.True(t, ok)
+	require.InDelta(t, 0.3, stdDev, 1e-12)
+	stdDev, ok = consistencyStdDev(makeOutcome(0.5, 1, 0.9, 1))
+	require.True(t, ok)
+	require.Equal(t, 0.9, stdDev, "a digest without tasks keeps its recorded spread")
+	summaryOnly := makeOutcome(0.5, 1, 0.9, 1)
+	summaryOnly.Digest.TotalTests = 2
+	_, ok = consistencyStdDev(summaryOnly)
+	require.False(t, ok, "a digest that records tasks it does not include has no weighted spread")
+
+	mixed, err := models.ParseEvaluationOutcome([]byte(`{"summary":{"total_tests":1,"weighted_score":0.5,"std_dev":0.9},"tasks":[{"test_id":"t","stats":{"avg_score":0.5}}]}`), "mixed.json")
+	require.NoError(t, err)
+	_, ok = consistencyStdDev(mixed)
+	require.False(t, ok, "a weighted suite whose task lacks a weighted mean has no weighted spread")
+
+	rec := NewEngine().Recommend([]ModelInput{{ModelID: "mixed", Outcome: mixed}, {ModelID: "weighted", Outcome: weighted}})
+	require.NotNil(t, rec)
+	for _, score := range rec.ModelScores {
+		require.Equal(t, neutralScore, score.Scores["consistency_normalized"], score.ModelID)
+	}
+}
+
+// Task spreads that differ only by floating-point roundoff must not decide
+// the recommendation.
+func TestRecommend_RoundoffConsistencyIsATie(t *testing.T) {
+	withTaskScores := func(scores ...float64) *models.EvaluationOutcome {
+		outcome := makeOutcome(0.75, 1, 0, 1000)
+		outcome.Digest.TotalTests = len(scores)
+		for _, s := range scores {
+			outcome.TestOutcomes = append(outcome.TestOutcomes, models.TestOutcome{Stats: &models.TestStats{AvgWeightedScore: s}})
+		}
+		return outcome
+	}
+	a, b := withTaskScores(0.5, 1), withTaskScores(0.5000000000000001, 1)
+	stdA, okA := consistencyStdDev(a)
+	stdB, okB := consistencyStdDev(b)
+	require.True(t, okA && okB)
+	require.NotEqual(t, stdA, stdB, "setup must produce roundoff-sized spread differences")
+
+	rec := NewEngine().Recommend([]ModelInput{{ModelID: "m-b", Outcome: b}, {ModelID: "m-a", Outcome: a}})
+	require.NotNil(t, rec)
+	require.Equal(t, "m-b", rec.RecommendedModel)
+	require.Zero(t, rec.WinnerMarginPct)
+	for _, score := range rec.ModelScores {
+		require.Equal(t, neutralScore, score.Scores["consistency_normalized"], score.ModelID)
+	}
 }
 
 func TestRecommend_TwoModels(t *testing.T) {
