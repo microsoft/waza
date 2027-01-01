@@ -312,7 +312,7 @@ implementations. See [Dependency Recovery](/waza/guides/dependency-recovery/).
 | `--discover` | | bool | false | Auto skill discovery — walks directory tree for SKILL.md + eval.yaml (root/tests/evals) |
 | `--strict` | | bool | false | Fail if any SKILL.md lacks eval coverage (use with `--discover`) |
 | `--suggest` | | bool | false | Generate a Copilot suggestion report based on test outcomes |
-| `--recommend` | | bool | false | Generate heuristic recommendation after multi-model run |
+| `--recommend` | | bool | false | Generate heuristic recommendation after multi-model run; its score and consistency components use the [weighted score](/waza/guides/graders/#which-score-each-output-shows) |
 | `--session-log` | | bool | false | Enable session event logging (NDJSON); write or close failures warn on stderr without changing the run's exit status or results |
 | `--session-dir` | | string | `.` | Directory for session log files |
 | `--no-summary` | | bool | false | Skip combined summary.json for multi-skill runs |
@@ -924,6 +924,13 @@ unavailable, the additive `availability` array gives a per-file reason:
 `observed`, `task_missing` or `stats_missing`. Fully observed entries keep the
 previous shape and numeric values. Table output shows unavailable values and
 deltas as `n/a`.
+
+**Score basis:** suite and task scores are
+[weighted](/waza/guides/graders/#which-score-each-output-shows) when every file
+records weighted suite and task scores. If any file lacks one, as older results
+files do, all scores in the report are unweighted. JSON reports the choice as
+`score_basis` (`weighted` or `unweighted`) and the table prints a
+`Score basis:` line.
 
 ### Examples
 
@@ -1774,6 +1781,11 @@ Compare two evaluation runs side by side.
 waza results compare run-id-1 run-id-2
 waza results compare run-id-1 run-id-2 --format json
 ```
+
+The `Score:` line prints both runs' scores and their delta on one basis:
+[weighted](/waza/guides/graders/#which-score-each-output-shows) when both runs
+record weighted suite and task scores, otherwise unweighted. JSON output names
+it `ScoreBasis`, with `Score1`, `Score2` and `ScoreDelta`.
 
 #### Flags
 

@@ -107,6 +107,8 @@ pass@k is the chance that a successful result exists among *k* trials, not evide
 
 With only a few trials a bootstrap interval is too narrow, so prefer `pass_rate_ci` when judging pass/fail reliability.
 
+Both `bootstrap_ci` intervals use weighted scores, and so do the task `ci95_lo` and `ci95_hi`, which copy the task interval's bounds. The stored `avg_score`, `min_score`, `max_score`, `std_dev_score`, `score_variance` and summary `aggregate_score`, `min_score`, `max_score`, `std_dev` are unweighted; `avg_weighted_score` and `weighted_score` are their weighted counterparts. See [which score each output shows](/waza/guides/graders/#which-score-each-output-shows).
+
 ---
 
 ## Significance (`is_significant`, no longer populated)
