@@ -371,7 +371,7 @@ func testOutcomeDetails(o *models.TestOutcome) map[string]any {
 	score := 0.0
 	durationMs := int64(0)
 	if o.Stats != nil {
-		score = o.Stats.AvgScore
+		score = o.Stats.EffectiveScore()
 		durationMs = o.Stats.AvgDurationMs
 	}
 	return map[string]any{

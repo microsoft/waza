@@ -685,6 +685,79 @@ func (s TestStats) ScoreOn(basis ScoreBasis) float64 {
 	return s.AvgScore
 }
 
+// ScoreSpread is the minimum, maximum and population standard deviation of
+// a set of scores.
+type ScoreSpread struct {
+	Min, Max, StdDev float64
+}
+
+func spreadOf(scores []float64) ScoreSpread {
+	spread := ScoreSpread{Min: scores[0], Max: scores[0], StdDev: ComputeStdDev(scores)}
+	for _, s := range scores[1:] {
+		spread.Min = min(spread.Min, s)
+		spread.Max = max(spread.Max, s)
+	}
+	return spread
+}
+
+// EffectiveScoreSpread is the spread of the task's run scores on the basis of
+// Stats.EffectiveScore. Persisted min/max/std are unweighted, so a weighted
+// spread is recomputed from the runs and is unavailable without them.
+func (t *TestOutcome) EffectiveScoreSpread() (ScoreSpread, bool) {
+	if t.Stats == nil {
+		return ScoreSpread{}, false
+	}
+	if !t.Stats.HasAvgWeightedScore() {
+		return ScoreSpread{t.Stats.MinScore, t.Stats.MaxScore, t.Stats.StdDevScore}, true
+	}
+	if len(t.Runs) == 0 {
+		return ScoreSpread{}, false
+	}
+	scores := make([]float64, len(t.Runs))
+	for i := range t.Runs {
+		scores[i] = t.Runs[i].ComputeWeightedRunScore()
+	}
+	return spreadOf(scores), true
+}
+
+// EffectiveScoreSpread is the spread of per-task effective scores, counting
+// tasks without stats as 0 like the persisted digest spread. A weighted
+// spread is unavailable when there are no tasks.
+func (o *EvaluationOutcome) EffectiveScoreSpread() (ScoreSpread, bool) {
+	if !o.Digest.HasWeightedScore() {
+		return ScoreSpread{o.Digest.MinScore, o.Digest.MaxScore, o.Digest.StdDev}, true
+	}
+	if len(o.TestOutcomes) == 0 {
+		return ScoreSpread{}, false
+	}
+	scores := make([]float64, len(o.TestOutcomes))
+	for i := range o.TestOutcomes {
+		if stats := o.TestOutcomes[i].Stats; stats != nil {
+			scores[i] = stats.EffectiveScore()
+		}
+	}
+	return spreadOf(scores), true
+}
+
+// EffectiveGroupScore is the mean effective score of the group's tasks with
+// stats, computed like the persisted (unweighted) groups[].avg_score.
+func (o *EvaluationOutcome) EffectiveGroupScore(group GroupStats) float64 {
+	if !o.Digest.HasWeightedScore() {
+		return group.AvgScore
+	}
+	total, count := 0.0, 0
+	for i := range o.TestOutcomes {
+		if to := &o.TestOutcomes[i]; to.Group == group.Name && to.Stats != nil {
+			total += to.Stats.EffectiveScore()
+			count++
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return total / float64(count)
+}
+
 func (s TestStats) MarshalJSON() ([]byte, error) {
 	type alias TestStats
 	var score *float64

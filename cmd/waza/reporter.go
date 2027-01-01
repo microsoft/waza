@@ -62,8 +62,9 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 	fmt.Fprintf(&b, "- **Tests:** %d total, %d passed, %d failed, %d errors\n",
 		digest.TotalTests, digest.Succeeded, digest.Failed, digest.Errors)
 	fmt.Fprintf(&b, "- **Success Rate:** %.1f%%\n", digest.SuccessRate*100)
-	fmt.Fprintf(&b, "- **Score Range:** %.2f - %.2f (σ=%.4f)\n\n",
-		digest.MinScore, digest.MaxScore, digest.StdDev)
+	spread, spreadOK := outcome.EffectiveScoreSpread()
+	minScore, maxScore, stdDev := spreadText(spread, spreadOK, "%.4f")
+	fmt.Fprintf(&b, "- **Score Range:** %s - %s (σ=%s)\n\n", minScore, maxScore, stdDev)
 
 	// Per-task breakdown table
 	b.WriteString("### Task Results\n\n")
@@ -109,11 +110,13 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 		b.WriteString("### ⚠️ Flaky Tasks\n\n")
 		b.WriteString("The following tasks showed inconsistent results across runs:\n\n")
 		for _, to := range flakyTasks {
-			fmt.Fprintf(&b, "- **%s**: %.0f%% pass rate, score=%.2f±%.2f\n",
+			taskSpread, taskSpreadOK := to.EffectiveScoreSpread()
+			_, _, sigma := spreadText(taskSpread, taskSpreadOK, "%.2f")
+			fmt.Fprintf(&b, "- **%s**: %.0f%% pass rate, score=%.2f±%s\n",
 				to.DisplayName,
 				to.Stats.PassRate*100,
 				to.Stats.EffectiveScore(),
-				to.Stats.StdDevScore,
+				sigma,
 			)
 		}
 		b.WriteString("\n")

@@ -20,6 +20,17 @@ func makeOutcome(aggScore float64, successRate float64, stdDev float64, duration
 	}
 }
 
+// Consistency is the task-score spread on the basis of the aggregate score.
+func TestConsistencyStdDevUsesEffectiveScores(t *testing.T) {
+	weighted := makeOutcome(0.5, 1, 0.9, 1)
+	weighted.TestOutcomes = []models.TestOutcome{
+		{Stats: &models.TestStats{AvgScore: 0.5, AvgWeightedScore: 0.2}},
+		{Stats: &models.TestStats{AvgScore: 0.5, AvgWeightedScore: 0.8}},
+	}
+	require.InDelta(t, 0.3, consistencyStdDev(weighted), 1e-12)
+	require.Equal(t, 0.9, consistencyStdDev(makeOutcome(0.5, 1, 0.9, 1)), "a digest without tasks keeps its recorded spread")
+}
+
 func TestRecommend_TwoModels(t *testing.T) {
 	engine := NewEngine()
 	results := []ModelInput{

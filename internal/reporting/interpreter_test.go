@@ -6,6 +6,7 @@ import (
 
 	"github.com/microsoft/waza/internal/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInterpretScore(t *testing.T) {
@@ -81,6 +82,7 @@ func TestFormatSummaryReport(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    0.67,
 			AggregateScore: 0.75,
+			WeightedScore:  0.92,
 			DurationMs:     1500,
 		},
 		TestOutcomes: []models.TestOutcome{
@@ -88,18 +90,20 @@ func TestFormatSummaryReport(t *testing.T) {
 				DisplayName: "Task A",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					AvgScore: 0.95,
-					PassRate: 1.0,
-					Flaky:    false,
+					AvgScore:         0.95,
+					AvgWeightedScore: 0.95,
+					PassRate:         1.0,
+					Flaky:            false,
 				},
 			},
 			{
 				DisplayName: "Task B",
 				Status:      models.StatusFailed,
 				Stats: &models.TestStats{
-					AvgScore: 0.40,
-					PassRate: 0.5,
-					Flaky:    true,
+					AvgScore:         0.40,
+					AvgWeightedScore: 0.88,
+					PassRate:         0.5,
+					Flaky:            true,
 				},
 			},
 		},
@@ -108,13 +112,19 @@ func TestFormatSummaryReport(t *testing.T) {
 	report := FormatSummaryReport(outcome)
 
 	assert.Contains(t, report, "=== Interpretation ===")
-	assert.Contains(t, report, "Good (70-90%)")
+	assert.Contains(t, report, "Overall Score: 0.92 — Excellent (>90%)\nUnweighted Score: 0.75 — Good (70-90%)\n")
 	assert.Contains(t, report, "2 passed, 1 failed, 0 errors out of 3 total")
 	assert.Contains(t, report, "Task A")
 	assert.Contains(t, report, "Task B")
-	assert.Contains(t, report, "Excellent (>90%)")
+	assert.Contains(t, report, "    Score: 0.88 — Good (70-90%)\n")
 	assert.Contains(t, report, "flaky")
 	assert.Contains(t, report, "consistent")
+
+	legacy, err := models.ParseEvaluationOutcome([]byte(`{"summary":{"aggregate_score":0.75},"tasks":[{"id":"t","stats":{"avg_score":0.4}}]}`), "legacy.json")
+	require.NoError(t, err)
+	legacyReport := FormatSummaryReport(legacy)
+	assert.Contains(t, legacyReport, "Overall Score: 0.75 — Good (70-90%)\nPass Rate:")
+	assert.Contains(t, legacyReport, "    Score: 0.40 — ")
 }
 
 func TestFormatSummaryReport_Empty(t *testing.T) {

@@ -145,11 +145,21 @@ func (e *Engine) extractMetrics(results []ModelInput) map[int]rawMetrics {
 		metrics[i] = rawMetrics{
 			aggScore:   d.EffectiveScore(),
 			passRate:   d.SuccessRate * 100,
-			stdDev:     d.StdDev,
+			stdDev:     consistencyStdDev(mr.Outcome),
 			durationMs: d.DurationMs,
 		}
 	}
 	return metrics
+}
+
+// consistencyStdDev is the task-score spread on the same basis as aggScore.
+// A weighted digest without tasks has nothing to recompute from, so it keeps
+// the recorded value (which the producer writes as 0 for an empty suite).
+func consistencyStdDev(outcome *models.EvaluationOutcome) float64 {
+	if spread, ok := outcome.EffectiveScoreSpread(); ok {
+		return spread.StdDev
+	}
+	return outcome.Digest.StdDev
 }
 
 // normalizeMetrics scales each metric to a 0–10 range using min-max normalization

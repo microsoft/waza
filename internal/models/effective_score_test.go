@@ -50,3 +50,32 @@ func TestEffectiveScore_SaveLoadParity(t *testing.T) {
 		require.Equal(t, written.TestOutcomes[0].Stats.EffectiveScore(), reloaded.TestOutcomes[0].Stats.EffectiveScore())
 	}
 }
+
+// Weighted spreads and group scores follow their persisted unweighted
+// counterparts: tasks without stats count as 0 in the suite spread and are
+// skipped by the group mean.
+func TestEffectiveScoreSpreadEdges(t *testing.T) {
+	outcome := EvaluationOutcome{
+		Digest: OutcomeDigest{WeightedScore: 0.4},
+		TestOutcomes: []TestOutcome{
+			{Group: "g", Stats: &TestStats{AvgWeightedScore: 0.8}},
+			{Group: "g"},
+			{Group: "empty"},
+		},
+	}
+	spread, ok := outcome.EffectiveScoreSpread()
+	require.True(t, ok)
+	require.Equal(t, 0.0, spread.Min)
+	require.Equal(t, 0.8, spread.Max)
+	require.InDelta(t, ComputeStdDev([]float64{0.8, 0, 0}), spread.StdDev, 1e-12)
+	require.Equal(t, 0.8, outcome.EffectiveGroupScore(GroupStats{Name: "g", AvgScore: 0.1}))
+	require.Equal(t, 0.0, outcome.EffectiveGroupScore(GroupStats{Name: "empty", AvgScore: 0.1}))
+
+	_, ok = outcome.TestOutcomes[1].EffectiveScoreSpread()
+	require.False(t, ok, "a task without stats has no spread")
+	_, ok = outcome.TestOutcomes[0].EffectiveScoreSpread()
+	require.False(t, ok, "a weighted task without runs has no recomputable spread")
+	outcome.TestOutcomes = nil
+	_, ok = outcome.EffectiveScoreSpread()
+	require.False(t, ok, "a weighted suite without tasks has no recomputable spread")
+}

@@ -343,15 +343,7 @@ func (abs *AzureBlobStore) Compare(ctx context.Context, runID1, runID2 string) (
 	s1 := abs.outcomeToResultSummary(o1)
 	s2 := abs.outcomeToResultSummary(o2)
 
-	report := &ComparisonReport{
-		Run1:       s1,
-		Run2:       s2,
-		PassDelta:  s2.PassRate - s1.PassRate,
-		ScoreDelta: o2.Digest.AggregateScore - o1.Digest.AggregateScore,
-		Metrics:    buildMetricDeltas(o1, o2),
-	}
-
-	return report, nil
+	return newComparisonReport(o1, o2, s1, s2), nil
 }
 
 // blobToResultSummary converts a blob item to a ResultSummary using metadata.
