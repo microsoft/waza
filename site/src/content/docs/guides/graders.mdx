@@ -1576,8 +1576,8 @@ These command-line outputs show the weighted score:
 
 Four rules decide the value:
 
-- **Older results files.** When one of these outputs reads a file without a recorded `weighted_score` (or `avg_weighted_score` for a task), it shows the unweighted score instead. A recorded `0` is a real weighted score and stays `0`.
-- **One basis per comparison.** `waza compare` and `waza results compare` use weighted scores only when every file records weighted suite and task scores. Otherwise every score in that comparison is unweighted. The JSON reports the choice as `score_basis` (`waza compare`) or `ScoreBasis` (`waza results compare`).
+- **Older results files.** When one of these outputs reads a stored score from a file without a recorded `weighted_score` (or `avg_weighted_score` for a task), it shows the unweighted score instead. A recorded `0` is a real weighted score and stays `0`. `waza grade` is the exception: it regrades the runs and computes weighted scores afresh.
+- **One basis per comparison.** `waza compare` and `waza results compare` use weighted scores only when every file records a weighted suite score and every task with stats records `avg_weighted_score`. Otherwise every score in that comparison is unweighted. The JSON reports the choice as `score_basis` (`waza compare`) or `ScoreBasis` (`waza results compare`).
 - **Spread.** The stored `min_score`, `max_score`, `std_dev_score`, `score_variance`, summary `min_score`, `max_score`, `std_dev` and `groups[].avg_score` stay unweighted. Outputs that print a spread or group average beside a weighted score recompute it from weighted scores: a task's spread from its runs, and the suite spread and group averages from task scores. A task without `stats` is scored from its runs; with no runs either, it counts as 0 in the suite spread and is skipped by its group's average, as in the stored values.
 - **Incomplete evidence.** A recomputed value prints `n/a`, never an unweighted number:
   - a task's spread, when its runs don't match its `total_runs` or it has none;
