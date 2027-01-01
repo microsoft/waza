@@ -1508,6 +1508,37 @@ async function writeDigest(github, directory, input, receiptPath, now = new Date
   return `Planning digest: ${summary.open_issues} open issues${summary.focus ? `, focused on #${summary.focus}` : ''} in ${chunks.length} files at ${summary.snapshot}.`;
 }
 
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function parseProposal(text, encoding) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Planner proposal is not valid ${encoding} JSON.`);
+  }
+}
+
+function requireProposalObject(value) {
+  if (!isPlainObject(value)) throw new Error('Planner proposal is not a JSON object.');
+  return value;
+}
+
+// Safe-job inputs are strings, so an agent can add one escaping layer; undo at most one and never more.
+function decodeProposal(text) {
+  let first;
+  try {
+    first = JSON.parse(text);
+  } catch {
+    if (!text.trim().startsWith('{\\"')) throw new Error('Planner proposal is not valid JSON.');
+    const inner = parseProposal(`"${text}"`, 'escaped');
+    console.log('::notice::Planner proposal was over-escaped; undid one escaping layer.');
+    return requireProposalObject(parseProposal(inner, 'escaped'));
+  }
+  if (typeof first !== 'string') return requireProposalObject(first);
+  console.log('::notice::Planner proposal was a quoted JSON string; undid one quoting layer.');
+  return requireProposalObject(parseProposal(first, 'quoted'));
+}
+
 async function apply(type, github, context) {
   if (type !== 'apply_triage' && type !== 'apply_release_plan') throw new Error('Unsupported structured planning request type.');
   const { items } = JSON.parse(fs.readFileSync(process.env.GH_AW_AGENT_OUTPUT, 'utf8'));
@@ -1515,7 +1546,7 @@ async function apply(type, github, context) {
   if (selected.length !== 1 || typeof selected[0].proposal !== 'string') throw new Error('Exactly one structured planning request is required.');
   const staged = process.env.GH_AW_SAFE_OUTPUTS_STAGED === 'true';
   const enabled = process.env.WAZA_PLANNING_WRITES === 'true' && !staged;
-  const proposal = JSON.parse(selected[0].proposal);
+  const proposal = decodeProposal(selected[0].proposal);
   if (type === 'apply_triage') return triage(github, context, proposal, enabled);
   const focus = focusNumber(context.payload.inputs?.issue_number);
   const receipt = focus ? undefined :

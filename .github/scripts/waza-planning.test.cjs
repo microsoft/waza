@@ -1316,6 +1316,86 @@ test('unverified open-release members lead the cohort, so a nine-member release 
   assert.deepEqual(await sweep(), [27, 28, 29, 3, 4, 5, 6, 7], 'verified members do not repeat');
   assert(tracker.labels.some(l => l.name === 'release:ready'), 'the nine-member release is ready after the second sweep');
 });
+
+test('apply undoes at most one proposal encoding layer and still runs the validators', async t => {
+  // Replays run 53176535237: the agent escaped every quote in its proposal one extra time.
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'planner-decode-'));
+  const vars = { RUNNER_TEMP: dir, WAZA_PLANNING_WRITES: 'true', GH_AW_SAFE_OUTPUTS_STAGED: 'false',
+    GH_AW_AGENT_OUTPUT: path.join(dir, 'proposal.json') };
+  const prior = Object.fromEntries(Object.keys(vars).map(key => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const log = t.mock.method(console, 'log', () => {});
+  const notices = () => log.mock.calls.map(call => String(call.arguments[0])).filter(line => line.startsWith('::notice::'));
+  const overEscape = text => JSON.stringify(text).slice(1, -1);
+  const summary = 'Ships "quoted" C:\\path\\waza\nnext line café';
+  const encode = proposal => JSON.stringify(proposal).replace('é', '\\u00e9');
+  const focused = context('workflow_dispatch', { inputs: { issue_number: '42' } });
+  const plan = fullPlan([{ ...keep(42), release: 'v0.42.7', evidence: 'Verified release scope.' }],
+    { releases: [{ version: 'v0.42.7', summary }] });
+  const triageRun = context('issues', { issue: { number: 42 } });
+  const labels = { issue: 42, labels: ['type:bug', 'area:cli'] };
+  const requests = {
+    apply_release_plan: { run: focused, make: () => fake({ issues: [issue(42)], repoLabels: plannerLabels() }) },
+    apply_triage: { run: triageRun, make: () => fake({ issues: [issue(42, ['area:cli'])], repoLabels: names(['type:bug']) }) },
+  };
+  const applyText = async (type, text) => {
+    fs.writeFileSync(vars.GH_AW_AGENT_OUTPUT, JSON.stringify({ items: [{ type, proposal: text }] }));
+    const f = requests[type].make();
+    log.mock.resetCalls();
+    const result = await apply(type, f.github, requests[type].run);
+    return { result, writes: f.writes, issues: f.issues };
+  };
+
+  for (const [type, proposal] of [['apply_release_plan', plan], ['apply_triage', labels]]) {
+    const clean = encode(proposal);
+    const expected = await applyText(type, clean);
+    assert.notDeepEqual(expected.writes, [], `${type} clean proposal writes`);
+    assert.deepEqual(notices(), [], 'a clean proposal emits no notice');
+    for (const [encoding, text] of [['escaped', overEscape(clean)], ['quoted', JSON.stringify(clean)]]) {
+      assert(text.startsWith(encoding === 'escaped' ? '{\\"' : '"{'), `${encoding} fixture has one extra layer`);
+      assert.deepEqual(await applyText(type, text), expected, `${type} ${encoding} proposal applies like the clean one`);
+      assert.equal(notices().length, 1);
+      assert(!notices()[0].includes('42') && !notices()[0].includes('v0.42'), 'the notice names only the encoding');
+    }
+  }
+  const tracker = (await applyText('apply_release_plan', overEscape(encode(plan)))).issues.find(i => i.title === 'Release v0.42.7');
+  assert(tracker.body.includes(summary), 'quotes, backslashes, newlines and \\u escapes survive decoding');
+
+  await assert.rejects(applyText('apply_triage', overEscape(encode({ ...labels, labels: ['release:ready'] }))), /ownership/);
+  await assert.rejects(applyText('apply_release_plan', overEscape(encode({ ...plan, releases: [] }))),
+    /Release mapping is missing its release summary/);
+
+  const escaped = overEscape(encode(plan));
+  for (const [text, message] of [
+    [escaped.slice(0, -5), /^Planner proposal is not valid escaped JSON\.$/],
+    [escaped.slice(0, -1) + '\\', /^Planner proposal is not valid escaped JSON\.$/],
+    [overEscape(escaped), /^Planner proposal is not valid JSON\.$/],
+    [JSON.stringify(JSON.stringify(encode(plan))), /^Planner proposal is not a JSON object\.$/],
+    [JSON.stringify('not json'), /^Planner proposal is not valid quoted JSON\.$/],
+    [overEscape(JSON.stringify(['a'])), /^Planner proposal is not valid JSON\.$/],
+    [overEscape(JSON.stringify(JSON.stringify([1, 2]))), /^Planner proposal is not valid JSON\.$/],
+    ['[1,2]', /^Planner proposal is not a JSON object\.$/],
+    ['null', /^Planner proposal is not a JSON object\.$/],
+    ['true', /^Planner proposal is not a JSON object\.$/],
+    ['7', /^Planner proposal is not a JSON object\.$/],
+    [JSON.stringify('[1,2]'), /^Planner proposal is not a JSON object\.$/],
+    ['garbage', /^Planner proposal is not valid JSON\.$/],
+    ['', /^Planner proposal is not valid JSON\.$/],
+  ]) {
+    for (const type of Object.keys(requests)) {
+      await assert.rejects(applyText(type, text), error => !(error instanceof SyntaxError) && message.test(error.message), text);
+    }
+  }
+});
 test('sweep rotation wraps at its cycle ceiling despite sustained intake', () => {
   const snapshot = '2026-12-11T00:00:00Z';
   const plan = n => issue(99, ['agent:tracking'], { title: 'Release plan (maintained by release planner)', body: `Plan.\n\n<!-- waza-planner-cursor:v1 ${n} -->` });
