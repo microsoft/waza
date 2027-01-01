@@ -19,6 +19,26 @@ func formatDuration(d time.Duration) string {
 	return d.String()
 }
 
+// taskCommentScore is a task's effective score, or the mean of its run scores
+// on the digest's basis when the task has no stats.
+func taskCommentScore(to *models.TestOutcome, weighted bool) float64 {
+	if to.Stats != nil {
+		return to.Stats.EffectiveScore()
+	}
+	if len(to.Runs) == 0 {
+		return 0
+	}
+	total := 0.0
+	for i := range to.Runs {
+		if weighted {
+			total += to.Runs[i].ComputeWeightedRunScore()
+		} else {
+			total += to.Runs[i].ComputeRunScore()
+		}
+	}
+	return total / float64(len(to.Runs))
+}
+
 // FormatGitHubComment formats an EvaluationOutcome as a markdown comment for GitHub PRs
 func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 	var b strings.Builder
@@ -56,21 +76,7 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 			statusIcon = "❌"
 		}
 
-		// Calculate average score across runs
-		avgScore := 0.0
-		if to.Stats != nil {
-			avgScore = to.Stats.EffectiveScore()
-		} else if len(to.Runs) > 0 {
-			// Fallback if stats not available, on the digest's score basis
-			for _, run := range to.Runs {
-				if digest.HasWeightedScore() {
-					avgScore += run.ComputeWeightedRunScore()
-				} else {
-					avgScore += run.ComputeRunScore()
-				}
-			}
-			avgScore /= float64(len(to.Runs))
-		}
+		avgScore := taskCommentScore(&to, digest.HasWeightedScore())
 
 		// Collect grader names from first run
 		graderNames := []string{}
