@@ -151,6 +151,13 @@ func TestWeightedScoreSpreadDisplay(t *testing.T) {
 	} {
 		require.Contains(t, console.String(), want)
 	}
+
+	mixed, err := models.ParseEvaluationOutcome([]byte(`{"summary":{"total_tests":1,"failed":1,"aggregate_score":0.35,"weighted_score":0.35,"min_score":0.2,"max_score":0.5,"std_dev":0.15,"groups":[{"name":"g","passed":0,"total":1,"avg_score":0.35}]},"tasks":[{"test_id":"t","display_name":"mixed","status":"failed","group":"g","stats":{"avg_score":0.2,"pass_rate":0.5}}]}`), "mixed.json")
+	require.NoError(t, err)
+	console.Reset()
+	require.NoError(t, printSummary(&console, mixed))
+	require.Contains(t, console.String(), "Min Score:      n/a\nMax Score:      n/a\nStd Dev:        n/a\n")
+	require.Contains(t, console.String(), "(0%)  avg: n/a\n")
 }
 
 // results compare prints both scores, not pass rates, on one basis in the

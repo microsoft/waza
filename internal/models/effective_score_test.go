@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/microsoft/waza/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,11 +53,11 @@ func TestEffectiveScore_SaveLoadParity(t *testing.T) {
 }
 
 // Weighted spreads and group scores follow their persisted unweighted
-// counterparts: tasks without stats count as 0 in the suite spread and are
-// skipped by the group mean.
+// counterparts: tasks without stats or runs count as 0 in the suite spread
+// and are skipped by the group mean; a digest group without tasks has no score.
 func TestEffectiveScoreSpreadEdges(t *testing.T) {
 	outcome := EvaluationOutcome{
-		Digest: OutcomeDigest{WeightedScore: 0.4},
+		Digest: OutcomeDigest{TotalTests: 3, WeightedScore: 0.4, Groups: []GroupStats{{Name: "g", Total: 2, AvgScore: 0.1}, {Name: "empty", Total: 1, AvgScore: 0.1}, {Name: "no tasks", Total: 1, AvgScore: 0.1}}},
 		TestOutcomes: []TestOutcome{
 			{Group: "g", Stats: &TestStats{AvgWeightedScore: 0.8}},
 			{Group: "g"},
@@ -68,8 +69,7 @@ func TestEffectiveScoreSpreadEdges(t *testing.T) {
 	require.Equal(t, 0.0, spread.Min)
 	require.Equal(t, 0.8, spread.Max)
 	require.InDelta(t, ComputeStdDev([]float64{0.8, 0, 0}), spread.StdDev, 1e-12)
-	require.Equal(t, 0.8, outcome.EffectiveGroupScore(GroupStats{Name: "g", AvgScore: 0.1}))
-	require.Equal(t, 0.0, outcome.EffectiveGroupScore(GroupStats{Name: "empty", AvgScore: 0.1}))
+	require.Equal(t, map[string]float64{"g": 0.8, "empty": 0}, outcome.EffectiveGroupScores())
 
 	_, ok = outcome.TestOutcomes[1].EffectiveScoreSpread()
 	require.False(t, ok, "a task without stats has no spread")
@@ -78,4 +78,44 @@ func TestEffectiveScoreSpreadEdges(t *testing.T) {
 	outcome.TestOutcomes = nil
 	_, ok = outcome.EffectiveScoreSpread()
 	require.False(t, ok, "a weighted suite without tasks has no recomputable spread")
+}
+
+// A weighted spread uses only complete runs and recorded or reconstructible
+// weighted task means.
+func TestEffectiveScoreSpreadRequiresWeightedEvidence(t *testing.T) {
+	run := func(score float64) RunResult {
+		return RunResult{Validations: map[string]GraderResults{"g": {Score: score, Weight: 1}}}
+	}
+	task := TestOutcome{Stats: &TestStats{TotalRuns: 2, AvgWeightedScore: 0.6}, Runs: []RunResult{run(1)}}
+	_, ok := task.EffectiveScoreSpread()
+	require.False(t, ok, "a run list shorter than total_runs has no spread")
+	task.Runs = append(task.Runs, run(0.2))
+	spread, ok := task.EffectiveScoreSpread()
+	require.True(t, ok)
+	require.Equal(t, [2]float64{0.2, 1}, [2]float64{spread.Min, spread.Max})
+	require.InDelta(t, 0.4, spread.StdDev, 1e-12)
+
+	legacy, err := LoadEvaluationOutcome(testutil.RepoFile(t, "internal", "testdata", "compatibility", "v1", "results-1.0.json"))
+	require.NoError(t, err)
+	require.Nil(t, legacy.TestOutcomes[0].Stats, "fixture task must lack stats")
+	spread, ok = legacy.EffectiveScoreSpread()
+	require.True(t, ok)
+	require.Equal(t, ScoreSpread{Min: 1, Max: 1}, spread, "a task without stats is scored from its runs")
+
+	mixed, err := ParseEvaluationOutcome([]byte(`{"summary":{"total_tests":2,"weighted_score":0.5,"groups":[{"name":"g","total":1,"avg_score":0.5},{"name":"h","total":1,"avg_score":0.3}]},
+		"tasks":[{"test_id":"a","group":"g","stats":{"avg_score":0.5}},{"test_id":"b","group":"h","stats":{"avg_score":0.3,"avg_weighted_score":0.9}}]}`), "mixed.json")
+	require.NoError(t, err)
+	_, ok = mixed.EffectiveScoreSpread()
+	require.False(t, ok, "a task without a recorded weighted mean makes the suite spread unavailable")
+	require.Equal(t, map[string]float64{"h": 0.9}, mixed.EffectiveGroupScores())
+
+	partial := legacy
+	partial.Digest.TotalTests = 2
+	partial.TestOutcomes[0].Group = "g"
+	partial.Digest.Groups = []GroupStats{{Name: "g", Total: 2}}
+	_, ok = partial.EffectiveScoreSpread()
+	require.False(t, ok, "a task list shorter than total_tests has no suite spread")
+	require.Empty(t, partial.EffectiveGroupScores(), "a group missing recorded tasks has no score")
+	partial.Digest.Groups[0].Total = 1
+	require.Equal(t, map[string]float64{"g": 1}, partial.EffectiveGroupScores())
 }
