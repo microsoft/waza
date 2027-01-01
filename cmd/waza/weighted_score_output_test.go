@@ -12,10 +12,10 @@ func weightedOutcomeFixture(modelID string, unweighted, weighted float64) *model
 	return &models.EvaluationOutcome{
 		BenchName: "weight-min",
 		Setup:     models.OutcomeSetup{ModelID: modelID},
-		Digest:    models.OutcomeDigest{TotalTests: 1, Failed: 1, AggregateScore: unweighted, WeightedScore: weighted, MinScore: weighted, MaxScore: weighted, DurationMs: 120},
+		Digest:    models.OutcomeDigest{TotalTests: 1, Failed: 1, AggregateScore: unweighted, WeightedScore: weighted, MinScore: unweighted, MaxScore: unweighted, DurationMs: 120},
 		TestOutcomes: []models.TestOutcome{{
 			TestID: "weighted", DisplayName: "Weighted task", Status: models.StatusFailed,
-			Stats: &models.TestStats{AvgScore: unweighted, AvgWeightedScore: weighted, MinScore: weighted, MaxScore: weighted, AvgDurationMs: 120},
+			Stats: &models.TestStats{AvgScore: unweighted, AvgWeightedScore: weighted, MinScore: unweighted, MaxScore: unweighted, AvgDurationMs: 120},
 		}},
 	}
 }
@@ -24,14 +24,26 @@ func TestWeightedScoreReportingAcrossConsolePRAndCompare(t *testing.T) {
 	outcomeA := weightedOutcomeFixture("model-a", 0.50, 0.75)
 	outcomeB := weightedOutcomeFixture("model-b", 0.50, 0.90)
 
+	// Persisted min/max stay unweighted, as the producer writes them.
 	var console bytes.Buffer
 	require.NoError(t, printSummary(&console, outcomeA))
 	require.Contains(t, console.String(), "Aggregate Score: 0.75")
-	require.Contains(t, console.String(), "avg=0.75  min=0.75  max=0.75")
+	require.Contains(t, console.String(), "avg=0.75  min=0.50  max=0.50")
+
+	table := captureStdout(t, func() { printModelComparison([]modelResult{{modelID: "model-b", outcome: outcomeB}}) })
+	require.Regexp(t, `(?m)^model-b +0\.90 `, table)
 
 	comment := FormatGitHubComment(outcomeA)
 	require.Contains(t, comment, "**Score:** 0.75")
 	require.Contains(t, comment, "| Weighted task | 0.75 |")
+
+	// Tasks without stats fall back to their runs on the digest's score basis.
+	for summary, want := range map[string]string{"": "0.50", `,"weighted_score":0.75`: "0.75"} {
+		raw := `{"summary":{"aggregate_score":0.5` + summary + `},"tasks":[{"id":"t","display_name":"No stats","status":"failed","runs":[{"status":"failed","validations":{"keep":{"score":1,"weight":3},"miss":{"score":0,"weight":1}}}]}]}`
+		outcome, err := models.ParseEvaluationOutcome([]byte(raw), "fallback.json")
+		require.NoError(t, err)
+		require.Contains(t, FormatGitHubComment(outcome), "| No stats | "+want+" |", summary)
+	}
 
 	report := buildComparisonReport([]string{"a.json", "b.json"}, []*models.EvaluationOutcome{outcomeA, outcomeB})
 	require.Equal(t, models.ScoreBasisWeighted, report.ScoreBasis)

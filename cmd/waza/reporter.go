@@ -61,9 +61,13 @@ func FormatGitHubComment(outcome *models.EvaluationOutcome) string {
 		if to.Stats != nil {
 			avgScore = to.Stats.EffectiveScore()
 		} else if len(to.Runs) > 0 {
-			// Fallback if stats not available
+			// Fallback if stats not available, on the digest's score basis
 			for _, run := range to.Runs {
-				avgScore += run.ComputeWeightedRunScore()
+				if digest.HasWeightedScore() {
+					avgScore += run.ComputeWeightedRunScore()
+				} else {
+					avgScore += run.ComputeRunScore()
+				}
 			}
 			avgScore /= float64(len(to.Runs))
 		}
