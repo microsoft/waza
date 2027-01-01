@@ -34,6 +34,7 @@ func TestWeightedScoreReportingAcrossConsolePRAndCompare(t *testing.T) {
 	require.Contains(t, comment, "| Weighted task | 0.75 |")
 
 	report := buildComparisonReport([]string{"a.json", "b.json"}, []*models.EvaluationOutcome{outcomeA, outcomeB})
+	require.Equal(t, models.ScoreBasisWeighted, report.ScoreBasis)
 	require.Equal(t, []float64{0.75, 0.90}, report.AggScores)
 	require.InDelta(t, 0.15, report.AggScoreDelta, 1e-9)
 	require.InDelta(t, 0.75, *report.TaskDeltas[0].Scores[0], 1e-9)
@@ -46,18 +47,31 @@ func TestWeightedScoreReportingAcrossConsolePRAndCompare(t *testing.T) {
 	require.NoError(t, printSummary(&flakyOut, outcomeA))
 	require.Contains(t, flakyOut.String(), "score=0.75±0.10  CI95=[0.65, 0.85]")
 
-	// Mixed legacy/current comparison falls back to a common unweighted basis.
-	legacyRaw := []byte(`{"eval_id":"e1","skill":"s","eval_name":"n","timestamp":"2026-01-01T00:00:00Z","config":{"trials_per_task":1,"timeout_seconds":10,"executor":"mock","model":"legacy"},"summary":{"total_tests":1,"succeeded":0,"failed":1,"aggregate_score":0.50},"tasks":[{"id":"weighted","name":"Weighted task","status":"failed","runs":[],"stats":{"avg_score":0.50,"pass_rate":0}}]}`)
-	currentRaw := []byte(`{"eval_id":"e2","skill":"s","eval_name":"n","timestamp":"2026-01-01T00:00:00Z","config":{"trials_per_task":1,"timeout_seconds":10,"executor":"mock","model":"current"},"summary":{"total_tests":1,"succeeded":0,"failed":1,"aggregate_score":0.50,"weighted_score":0.75},"tasks":[{"id":"weighted","name":"Weighted task","status":"failed","runs":[],"stats":{"avg_score":0.50,"avg_weighted_score":0.75,"pass_rate":0}}]}`)
-	legacyOutcome, err := models.ParseEvaluationOutcome(legacyRaw, "legacy.json")
-	require.NoError(t, err)
-	currentOutcome, err := models.ParseEvaluationOutcome(currentRaw, "current.json")
-	require.NoError(t, err)
+	// One basis per comparison: any file missing a weighted suite or task score
+	// moves suite and task scores together to the unweighted basis.
+	parse := func(name, summary, stats string) *models.EvaluationOutcome {
+		raw := `{"eval_id":"e","skill":"s","eval_name":"n","timestamp":"2026-01-01T00:00:00Z","config":{"trials_per_task":1,"timeout_seconds":10,"executor":"mock","model":"` + name + `"},"summary":{"total_tests":1,"succeeded":0,"failed":1,"aggregate_score":0.50` + summary + `},"tasks":[{"id":"weighted","name":"Weighted task","status":"failed","runs":[],"stats":{"avg_score":0.50,"pass_rate":0` + stats + `}}]}`
+		outcome, err := models.ParseEvaluationOutcome([]byte(raw), name+".json")
+		require.NoError(t, err)
+		return outcome
+	}
+	current := parse("current", `,"weighted_score":0.75`, `,"avg_weighted_score":0.75`)
+	for name, other := range map[string]*models.EvaluationOutcome{
+		"legacy":     parse("legacy", "", ""),
+		"suite only": parse("suite-only", `,"weighted_score":0.90`, ""),
+		"task only":  parse("task-only", "", `,"avg_weighted_score":0.90`),
+	} {
+		mixed := buildComparisonReport([]string{"other.json", "current.json"}, []*models.EvaluationOutcome{other, current})
+		require.Equal(t, models.ScoreBasisUnweighted, mixed.ScoreBasis, name)
+		require.Equal(t, []float64{0.50, 0.50}, mixed.AggScores, name)
+		require.Equal(t, floatPtrs(0.50, 0.50), mixed.TaskDeltas[0].Scores, name)
+		require.InDelta(t, 0.0, *mixed.TaskDeltas[0].ScoreDelta, 1e-9, name)
+	}
 
-	mixed := buildComparisonReport([]string{"legacy.json", "current.json"}, []*models.EvaluationOutcome{legacyOutcome, currentOutcome})
-	require.Equal(t, []float64{0.50, 0.50}, mixed.AggScores)
-	require.InDelta(t, 0.0, mixed.AggScoreDelta, 1e-9)
-	require.InDelta(t, 0.50, *mixed.TaskDeltas[0].Scores[0], 1e-9)
-	require.InDelta(t, 0.50, *mixed.TaskDeltas[0].Scores[1], 1e-9)
-	require.InDelta(t, 0.0, *mixed.TaskDeltas[0].ScoreDelta, 1e-9)
+	// A recorded weighted zero stays zero after loading.
+	zero := parse("zero", `,"weighted_score":0`, `,"avg_weighted_score":0`)
+	zeroReport := buildComparisonReport([]string{"zero.json", "current.json"}, []*models.EvaluationOutcome{zero, current})
+	require.Equal(t, models.ScoreBasisWeighted, zeroReport.ScoreBasis)
+	require.Equal(t, []float64{0, 0.75}, zeroReport.AggScores)
+	require.Equal(t, floatPtrs(0, 0.75), zeroReport.TaskDeltas[0].Scores)
 }

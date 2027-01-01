@@ -21,20 +21,20 @@ func ComputeTestStats(runs []models.RunResult) *models.TestStats {
 	minScore := math.Inf(1)
 	maxScore := math.Inf(-1)
 	totalDuration := int64(0)
-	weightedScores := make([]float64, 0, len(runs))
+	scores := make([]float64, 0, len(runs))
 
 	for _, run := range runs {
 		score := run.ComputeRunScore()
 		weightedScore := run.ComputeWeightedRunScore()
 		totalScore += score
 		totalWeightedScore += weightedScore
-		weightedScores = append(weightedScores, weightedScore)
+		scores = append(scores, score)
 
-		if weightedScore < minScore {
-			minScore = weightedScore
+		if score < minScore {
+			minScore = score
 		}
-		if weightedScore > maxScore {
-			maxScore = weightedScore
+		if score > maxScore {
+			maxScore = score
 		}
 
 		switch run.Status {
@@ -57,7 +57,7 @@ func ComputeTestStats(runs []models.RunResult) *models.TestStats {
 		totalDuration += run.DurationMs
 	}
 
-	stdDev := models.ComputeStdDev(weightedScores)
+	stdDev := models.ComputeStdDev(scores)
 
 	stats := &models.TestStats{
 		PassRate:         float64(passed) / float64(len(runs)),
@@ -81,6 +81,11 @@ func ComputeTestStats(runs []models.RunResult) *models.TestStats {
 	}
 
 	if len(runs) >= 2 {
+		weightedScores := make([]float64, 0, len(runs))
+		for _, run := range runs {
+			weightedScores = append(weightedScores, run.ComputeWeightedRunScore())
+		}
+
 		ci := statistics.BootstrapCI(weightedScores, 0.95)
 		stats.BootstrapCI = &ci
 		stats.CI95Lo = ci.Lower
@@ -229,7 +234,7 @@ func computeDigestScoreStats(testOutcomes []models.TestOutcome) (float64, float6
 	for _, to := range testOutcomes {
 		s := 0.0
 		if to.Stats != nil {
-			s = to.Stats.EffectiveScore()
+			s = to.Stats.AvgScore
 		}
 		scores = append(scores, s)
 		if s < minScore {
@@ -268,7 +273,7 @@ func computeGroupStats(outcomes []models.TestOutcome) []models.GroupStats {
 			acc.passed++
 		}
 		if to.Stats != nil {
-			acc.scoreTotal += to.Stats.EffectiveScore()
+			acc.scoreTotal += to.Stats.AvgScore
 			acc.scoreCount++
 		}
 	}

@@ -12,6 +12,7 @@ func makeOutcome(aggScore float64, successRate float64, stdDev float64, duration
 	return &models.EvaluationOutcome{
 		Digest: models.OutcomeDigest{
 			AggregateScore: aggScore,
+			WeightedScore:  aggScore,
 			SuccessRate:    successRate,
 			StdDev:         stdDev,
 			DurationMs:     durationMs,

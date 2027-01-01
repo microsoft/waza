@@ -22,6 +22,7 @@ func TestFormatGitHubComment_PassedEval(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    1.0,
 			AggregateScore: 0.87,
+			WeightedScore:  0.87,
 			MinScore:       0.81,
 			MaxScore:       0.92,
 			StdDev:         0.055,
@@ -33,9 +34,10 @@ func TestFormatGitHubComment_PassedEval(t *testing.T) {
 				DisplayName: "code-explain-python",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					AvgScore:      0.92,
-					PassRate:      1.0,
-					AvgDurationMs: 20000,
+					AvgScore:         0.92,
+					AvgWeightedScore: 0.92,
+					PassRate:         1.0,
+					AvgDurationMs:    20000,
 				},
 				Runs: []models.RunResult{
 					{
@@ -64,9 +66,10 @@ func TestFormatGitHubComment_PassedEval(t *testing.T) {
 				DisplayName: "code-explain-go",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					AvgScore:      0.81,
-					PassRate:      1.0,
-					AvgDurationMs: 25000,
+					AvgScore:         0.81,
+					AvgWeightedScore: 0.81,
+					PassRate:         1.0,
+					AvgDurationMs:    25000,
 				},
 				Runs: []models.RunResult{
 					{
@@ -135,6 +138,7 @@ func TestFormatGitHubComment_FailedEval(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    0.5,
 			AggregateScore: 0.45,
+			WeightedScore:  0.45,
 			MinScore:       0.10,
 			MaxScore:       0.80,
 			StdDev:         0.35,
@@ -146,8 +150,9 @@ func TestFormatGitHubComment_FailedEval(t *testing.T) {
 				DisplayName: "passing-task",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					AvgScore: 0.80,
-					PassRate: 1.0,
+					AvgScore:         0.80,
+					AvgWeightedScore: 0.80,
+					PassRate:         1.0,
 				},
 				Runs: []models.RunResult{
 					{
@@ -170,8 +175,9 @@ func TestFormatGitHubComment_FailedEval(t *testing.T) {
 				DisplayName: "failing-task",
 				Status:      models.StatusFailed,
 				Stats: &models.TestStats{
-					AvgScore: 0.10,
-					PassRate: 0.0,
+					AvgScore:         0.10,
+					AvgWeightedScore: 0.10,
+					PassRate:         0.0,
 				},
 				Runs: []models.RunResult{
 					{
@@ -226,6 +232,7 @@ func TestFormatGitHubComment_FlakyTasks(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    0.0,
 			AggregateScore: 0.50,
+			WeightedScore:  0.50,
 			MinScore:       0.50,
 			MaxScore:       0.50,
 			StdDev:         0.20,
@@ -237,10 +244,11 @@ func TestFormatGitHubComment_FlakyTasks(t *testing.T) {
 				DisplayName: "flaky-task",
 				Status:      models.StatusFailed,
 				Stats: &models.TestStats{
-					AvgScore:    0.50,
-					PassRate:    0.60,
-					StdDevScore: 0.20,
-					Flaky:       true,
+					AvgScore:         0.50,
+					AvgWeightedScore: 0.50,
+					PassRate:         0.60,
+					StdDevScore:      0.20,
+					Flaky:            true,
 				},
 				Runs: []models.RunResult{
 					{
@@ -283,6 +291,7 @@ func TestFormatGitHubComment_EmptyGraders(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    1.0,
 			AggregateScore: 1.0,
+			WeightedScore:  1.0,
 			MinScore:       1.0,
 			MaxScore:       1.0,
 			StdDev:         0.0,
@@ -294,8 +303,9 @@ func TestFormatGitHubComment_EmptyGraders(t *testing.T) {
 				DisplayName: "task-no-graders",
 				Status:      models.StatusPassed,
 				Stats: &models.TestStats{
-					AvgScore: 1.0,
-					PassRate: 1.0,
+					AvgScore:         1.0,
+					AvgWeightedScore: 1.0,
+					PassRate:         1.0,
 				},
 				Runs: []models.RunResult{
 					{
@@ -330,6 +340,7 @@ func TestFormatGitHubComment_WithErrors(t *testing.T) {
 			Errors:         1,
 			SuccessRate:    0.0,
 			AggregateScore: 0.0,
+			WeightedScore:  0.0,
 			MinScore:       0.0,
 			MaxScore:       0.0,
 			StdDev:         0.0,
@@ -341,8 +352,9 @@ func TestFormatGitHubComment_WithErrors(t *testing.T) {
 				DisplayName: "error-task",
 				Status:      models.StatusError,
 				Stats: &models.TestStats{
-					AvgScore: 0.0,
-					PassRate: 0.0,
+					AvgScore:         0.0,
+					AvgWeightedScore: 0.0,
+					PassRate:         0.0,
 				},
 				Runs: []models.RunResult{
 					{
@@ -399,6 +411,7 @@ func TestFormatGitHubComment_DurationFormatting(t *testing.T) {
 					Succeeded:      1,
 					SuccessRate:    1.0,
 					AggregateScore: 1.0,
+					WeightedScore:  1.0,
 					DurationMs:     tt.durationMs,
 				},
 				TestOutcomes: []models.TestOutcome{},
@@ -424,6 +437,7 @@ func TestFormatGitHubComment_MultipleRunsInFailedTask(t *testing.T) {
 			Errors:         0,
 			SuccessRate:    0.0,
 			AggregateScore: 0.33,
+			WeightedScore:  0.33,
 			DurationMs:     30000,
 		},
 		TestOutcomes: []models.TestOutcome{
@@ -432,8 +446,9 @@ func TestFormatGitHubComment_MultipleRunsInFailedTask(t *testing.T) {
 				DisplayName: "multi-run-task",
 				Status:      models.StatusFailed,
 				Stats: &models.TestStats{
-					AvgScore: 0.33,
-					PassRate: 0.33,
+					AvgScore:         0.33,
+					AvgWeightedScore: 0.33,
+					PassRate:         0.33,
 				},
 				Runs: []models.RunResult{
 					{

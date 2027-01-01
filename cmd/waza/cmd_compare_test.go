@@ -197,7 +197,7 @@ func TestCompareCommand_LegacyJSONPayloadAndProcessExits(t *testing.T) {
 			var payload map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(output, &payload), "%s", output)
 			require.ElementsMatch(t, []string{
-				"files", "models", "aggregate_scores", "success_rates", "aggregate_score_delta",
+				"files", "models", "score_basis", "aggregate_scores", "success_rates", "aggregate_score_delta",
 				"success_rate_delta", "task_deltas", "total_tests", "durations_ms",
 				"duration_delta_ms", "tool_metrics",
 			}, func() []string {
@@ -211,6 +211,10 @@ func TestCompareCommand_LegacyJSONPayloadAndProcessExits(t *testing.T) {
 			require.NoError(t, json.Unmarshal(output, &report))
 			require.Equal(t, []string{from, to}, report.Files)
 			require.Equal(t, []string{"baseline", "current"}, report.Models)
+			require.Equal(t, models.ScoreBasisWeighted, report.ScoreBasis)
+			table, code := runOfflineComparisonCLI(t, binary, "compare", from, to)
+			require.Equal(t, 0, code, "%s", table)
+			require.Contains(t, string(table), "  Score basis: weighted\n")
 			require.Equal(t, []float64{tc.from, tc.to}, report.AggScores)
 			require.Equal(t, []float64{tc.from, tc.to}, report.SuccessRates)
 			require.Equal(t, tc.to-tc.from, report.AggScoreDelta)

@@ -718,13 +718,16 @@ func TestRunTest_CacheHitRecomputesStatsFromRuns(t *testing.T) {
 		Stimulus:    models.TaskStimulus{Message: "cached"},
 	}
 
-	// A cache entry written by an older waza: stats carry is_significant and no
-	// pass_rate_ci, while the group reflects an earlier model grouping.
+	// A cache entry written by an older waza: stats carry is_significant, no
+	// pass_rate_ci and no avg_weighted_score, while the group reflects an
+	// earlier model grouping. Plain cache decoding cannot mark the weighted
+	// score absent, so only the recompute keeps it from reading as zero.
 	var legacy models.TestOutcome
 	require.NoError(t, json.Unmarshal([]byte(`{
 		"test_id": "legacy-task", "display_name": "Legacy Task", "group": "mock-model", "status": "failed",
-		"runs": [{"status": "passed"}, {"status": "passed"}, {"status": "failed"}],
-		"stats": {"total_runs": 3, "passed_runs": 2, "is_significant": true}
+		"runs": [{"status": "passed", "validations": {"keep": {"score": 1, "weight": 3}, "miss": {"score": 0, "weight": 1}}},
+			{"status": "passed"}, {"status": "failed"}],
+		"stats": {"total_runs": 3, "passed_runs": 2, "avg_score": 0.5, "is_significant": true}
 	}`), &legacy))
 	key, err := cache.CacheKey(spec, testCase, runner.cfg.FixtureDir())
 	require.NoError(t, err)
@@ -736,6 +739,8 @@ func TestRunTest_CacheHitRecomputesStatsFromRuns(t *testing.T) {
 	require.NotNil(t, outcome.Stats.PassRateCI, "cache hits must carry current stats")
 	assert.InDelta(t, 2.0/3.0, outcome.Stats.PassRateCI.Mean, 1e-9)
 	assert.Equal(t, "smoke", outcome.Group, "cache hits must carry the current group")
+	assert.InDelta(t, 0.25, outcome.Stats.EffectiveScore(), 1e-9, "weighted score derives from cached runs")
+	assert.InDelta(t, 1.0/6.0, outcome.Stats.AvgScore, 1e-9)
 	data, err := json.Marshal(outcome.Stats)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "is_significant")
